@@ -306,7 +306,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 220 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 130 KB anonymous with the SNMP agent, 250 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
