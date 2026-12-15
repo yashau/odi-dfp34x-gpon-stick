@@ -1,5 +1,6 @@
 /* Host unit tests for odi. Run by `make test` under ASan/UBSan. */
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@
 #include "../src/apply.h"
 #include "../src/cfg.h"
 #include "../src/confirm.h"
+#include "../src/ctl.h"
 #include "../src/flash.h"
 #include "../src/fw.h"
 #include "../src/guard.h"
@@ -1362,6 +1364,50 @@ static void test_guard(void)
 		  "port, odi daemon not running");
 }
 
+/* The run lock must not leak into programs odi starts: omci_app (started
+ * under the lock by `config apply` and `odi init`) would hold it for its
+ * lifetime and every later odi command would block. */
+static void test_lock_cloexec(void)
+{
+	char dir[256], link[64], target[512];
+	const char *t = getenv("TMPDIR");
+	int fd, found = 0;
+
+	snprintf(dir, sizeof(dir), "%s/odi-lock-XXXXXX", t ? t : ".");
+	CHECK(mkdtemp(dir) != NULL);
+	setenv("ODI_RUN_DIR", dir, 1); /* P_RUNDIR and P_LOCK are not cached yet */
+	CHECK(lock_run() == 0);
+	for (fd = 3; fd < 256; fd++) {
+		ssize_t n;
+
+		snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+		if ((n = readlink(link, target, sizeof(target) - 1)) <= 0)
+			continue;
+		target[n] = 0;
+		if (strstr(target, "/lock") && strstr(target, dir)) {
+			found = 1;
+			CHECK(fcntl(fd, F_GETFD) & FD_CLOEXEC);
+		}
+	}
+	CHECK(found);
+	unlock_run();
+	CHECK(lock_try_run() == 0);
+	for (fd = 3; fd < 256; fd++) {
+		ssize_t n;
+
+		snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+		if ((n = readlink(link, target, sizeof(target) - 1)) > 0) {
+			target[n] = 0;
+			if (strstr(target, "/lock") && strstr(target, dir))
+				CHECK(fcntl(fd, F_GETFD) & FD_CLOEXEC);
+		}
+	}
+	unlock_run();
+	snprintf(target, sizeof(target), "%s/lock", dir);
+	unlink(target);
+	rmdir(dir);
+}
+
 static void test_storm_drift(void)
 {
 	struct hw *h = fake_hw();
@@ -1400,6 +1446,7 @@ int main(void)
 	test_fw_banks();
 	test_storm_drift();
 	test_guard();
+	test_lock_cloexec();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }

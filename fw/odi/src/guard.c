@@ -261,6 +261,10 @@ int guard_arm(const struct hw *h, int bank, unsigned timeout, int omci, int port
 		if (fd > 2)
 			close(fd);
 	}
+	/* Nothing else from odi init, above all not the run-directory lock
+	 * (a guard holding it would block every odi command, --commit too). */
+	for (fd = 3; fd < 256; fd++)
+		close(fd);
 	guard_loop(h);
 	_exit(0);
 }
