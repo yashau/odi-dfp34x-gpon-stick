@@ -1,6 +1,7 @@
 /* odi: the stick's management CLI. Also /bin/nv when called as nv. */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -353,7 +354,6 @@ static int cmd_config_show(int argc, char **argv)
 			continue;
 		if (strlen(table) != tl || strncmp(table, path, tl)) {
 			printf("%s[%.*s]\n", *table ? "\n" : "", (int)tl, path);
-			table = path;
 			{
 				static char t[TOML_PATH_MAX];
 
@@ -522,7 +522,7 @@ static int cmd_import(int argc, char **argv)
 
 static int cmd_system(int argc, char **argv)
 {
-	struct hw *hw = odi_hw();
+	const struct hw *hw = odi_hw();
 	struct hw_ro ro = hw_readonly(hw);
 	const char *md5 = NULL, *file = NULL;
 	int i, fd = 0, rc, commit = 0;
@@ -564,16 +564,16 @@ static int cmd_daemon(int argc, char **argv)
 
 	for (i = 0; i < argc; i++) {
 		if (!strcmp(argv[i], "--passes") && i + 1 < argc)
-			passes = atoi(argv[++i]);
+			passes = (int)str_num(argv[++i], 0, INT_MAX);
 		else if (!strcmp(argv[i], "--foreground"))
 			fg = 1;
 		else
 			return usage();
 	}
-	if (!fg && !passes && (k = fopen("/dev/kmsg", "w")))
-		o = k;
 	if (daemon_pid())
 		return err1("odi daemon is already running (pid %d)", daemon_pid());
+	if (!fg && !passes && (k = fopen("/dev/kmsg", "w")))
+		o = k;
 	rc = odi_daemon(odi_hw(), passes, o);
 	if (k)
 		fclose(k);
@@ -604,7 +604,7 @@ static int nv_main(int argc, char **argv)
 			}
 		}
 	}
-	argv[0] = (char *)ODI_NV_REAL;
+	argv[0] = exec_arg(ODI_NV_REAL);
 	execv(ODI_NV_REAL, argv);
 	fprintf(stderr, "nv: %s: %s\n", ODI_NV_REAL, strerror(errno));
 	return 127;
@@ -649,6 +649,7 @@ int main(int argc, char **argv)
 	else
 		rc = usage();
 	hw_linux_close();
+	unlock_run();
 	if (fflush(stdout) == EOF)
 		return 1;
 	return rc;

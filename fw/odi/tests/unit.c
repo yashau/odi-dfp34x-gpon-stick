@@ -1,5 +1,6 @@
 /* Host unit tests for odi. Run by `make test` under ASan/UBSan. */
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,6 +56,9 @@ static int coll_cb(void *ud, const char *path, const struct tval *v, struct toml
 		for (i = 0, s = v->s; i < v->n; i++, s += strlen(s) + 1)
 			c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "[%s]", s);
 		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, ";");
+		break;
+	default:
+		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "?;");
 		break;
 	}
 	return 0;
@@ -192,11 +196,22 @@ static void test_registry(void)
 	}
 }
 
+/* cfg_set_args() takes main()'s argv: writable strings. */
+static char *argdup(char *buf, size_t cap, const char *s)
+{
+	if (strlen(s) >= cap) {
+		fprintf(stderr, "argdup: \"%.20s...\" too long\n", s);
+		abort();
+	}
+	memcpy(buf, s, strlen(s) + 1);
+	return buf;
+}
+
 static int set1(struct cfg *c, const char *key, const char *val, char *err, size_t cap)
 {
-	char *argv[1];
+	char a[2048], *argv[1];
 
-	argv[0] = (char *)val;
+	argv[0] = argdup(a, sizeof(a), val);
 	return cfg_set_args(c, K(key), 1, argv, err, cap);
 }
 
@@ -236,7 +251,7 @@ static void test_cfg(void)
 {
 	static char text[CFG_FILE_MAX];
 	char err[256], v[64];
-	char *two[2] = { "lan", "pon" };
+	char lan[] = "lan", pon[] = "pon", *two[2];
 	const char *file =
 		"# a comment\n"
 		"[identity]\n"
@@ -247,6 +262,8 @@ static void test_cfg(void)
 		"[future]\n"
 		"list = [\"a\", \"b\"]\n";
 
+	two[0] = lan;
+	two[1] = pon;
 	CHECK(cfg_load_text(&c1, file, strlen(file), "odi.toml", NULL, err, sizeof(err)) == 0);
 	CHECK_STR(cfg_str(&c1, K("identity.gpon_sn")), "ABCD12345678");
 	CHECK(cfg_int(&c1, K("omci.custom.bdp")) == 200);
@@ -609,7 +626,11 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_STORM_IDX_SET, { 0x18, 1 }, { 0x1c, 7 });
 	rt_enc_storm_idx_get(b, 2, 0);
 	BUF_IS(b, RT_STORM_IDX_GET, { 0, 2 });
-	memcpy(en, "\1\1\0\1\0\1\0", 7);
+	{
+		static const uint8_t pat[7] = { 1, 1, 0, 1, 0, 1, 0 };
+
+		memcpy(en, pat, sizeof(pat));
+	}
 	rt_enc_storm_en_set(b, en);
 	BUF_IS(b, RT_STORM_EN_SET, { 0x20, 0x01010001 }, { 0x24, 0x00010000 });
 	rt_enc_maxpkt_set(b, 2, 1536);
@@ -644,23 +665,31 @@ static void test_rtdrv(void)
 	rt_put32(b + 0x34, 1);
 	CHECK(rt_dec_meter_mode(b) == 1);
 	memset(b, 0, sizeof(b));
-	memcpy(b + 0x20, "\1\0\1\1\0\0\1", 7);
-	rt_dec_storm_en(b, en);
-	CHECK(!memcmp(en, "\1\0\1\1\0\0\1", 7));
+	{
+		static const uint8_t pat[7] = { 1, 0, 1, 1, 0, 0, 1 };
+
+		memcpy(b + 0x20, pat, sizeof(pat));
+		rt_dec_storm_en(b, en);
+		CHECK(!memcmp(en, pat, sizeof(pat)));
+	}
 	rt_put32(b + 0x24c, 1536);
 	CHECK(rt_dec_maxpkt(b) == 1536);
 	rt_put32(b + 0xb4, 8);
 	CHECK(rt_dec_devinfo_meters(b) == 8);
-	memcpy(b, "ABCD\x01\x23\xab\xcd", 8);
-	rt_dec_serial(b, sn);
-	CHECK_STR(sn, "ABCD0123ABCD");
+	{
+		static const uint8_t pat[8] = { 'A', 'B', 'C', 'D', 0x01, 0x23, 0xab, 0xcd };
+
+		memcpy(b, pat, sizeof(pat));
+		rt_dec_serial(b, sn);
+		CHECK_STR(sn, "ABCD0123ABCD");
+	}
 	memset(b, 0, sizeof(b));
 	b[0x28] = 0x12;
 	CHECK(rt_dec_trcv(b)[0] == 0x12);
 
 	/* SFF-8472 scaling */
-	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\x2d\x80", &v) == 0 && v == 45.5);
-	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\xff\x00", &v) == 0 && v == -1.0);
+	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\x2d\x80", &v) == 0 && fabs(v - 45.5) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\xff\x00", &v) == 0 && fabs(v + 1.0) < 1e-9);
 	CHECK(rt_trcv_value(RT_TRCV_VOLT, (const uint8_t *)"\x80\xe8", &v) == 0 && fabs(v - 3.3) < 1e-9);
 	CHECK(rt_trcv_value(RT_TRCV_BIAS, (const uint8_t *)"\x1b\x58", &v) == 0 && fabs(v - 14.0) < 1e-9);
 	CHECK(rt_trcv_value(RT_TRCV_RXPWR, (const uint8_t *)"\x00\x64", &v) == 0 && fabs(v + 20.0) < 1e-9);
@@ -693,6 +722,10 @@ static void test_apply_storm(void)
 	FILE *null = fopen("/dev/null", "w");
 	int i;
 
+	if (!null) {
+		perror("/dev/null");
+		abort();
+	}
 	/* stock defaults: bc, uu, umc at 1000 pps, ports lan and pon */
 	fake_reset();
 	cfg_init(&c1);
@@ -817,6 +850,36 @@ static void test_env(void)
 
 /* ---- atomic writes ---- */
 
+/* ---- util: numbers and /proc/mtd lines ---- */
+
+static void test_util(void)
+{
+	unsigned long size = 0;
+	const char *name = NULL;
+	int idx = -1;
+
+	CHECK(str_num("42", 0, 100) == 42);
+	CHECK(str_num("  -7 trailing", -10, 10) == -7);
+	CHECK(str_num("", -5, 5) == 0);
+	CHECK(str_num("abc", 1, 5) == 1); /* 0 clamps to lo */
+	CHECK(str_num("2000", 0, 1) == 1);
+	CHECK(str_num("99999999999999999999999", 0, INT_MAX) == INT_MAX);
+	CHECK(str_num("-99999999999999999999999", INT_MIN, 0) == INT_MIN);
+	CHECK(str_num("2147483648", INT_MIN, INT_MAX) == INT_MAX);
+
+	CHECK(mtd_line("mtd7: 00800000 00010000 \"r1\"\n", &idx, &size, &name) == 0);
+	CHECK(idx == 7 && size == 0x800000 && name && !strncmp(name, "\"r1\"", 4));
+	CHECK(mtd_line("mtd12: 4000 1000 \"env2\"", &idx, &size, &name) == 0 && idx == 12 &&
+	      size == 0x4000);
+	CHECK(mtd_line("dev:    size   erasesize  name", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd: 00800000 00010000 \"r1\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd-1: 00800000 00010000 \"r1\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd99999999999: 0 0 \"x\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd3 00800000 \"r1\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd3: 00800000 00010000 r1", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd3:", &idx, &size, &name) == -1);
+}
+
 static void test_atomic(void)
 {
 	char dir[256], path[300], buf[16];
@@ -895,10 +958,10 @@ static void test_md5(void)
 
 static int set2(struct cfg *c, const char *key, const char *a, const char *b)
 {
-	char err[200], *argv[2];
+	char err[200], a1[64], b1[64], *argv[2];
 
-	argv[0] = (char *)a;
-	argv[1] = (char *)b;
+	argv[0] = argdup(a1, sizeof(a1), a);
+	argv[1] = argdup(b1, sizeof(b1), b);
 	return cfg_set_args(c, K(key), 2, argv, err, sizeof(err));
 }
 
@@ -1046,11 +1109,15 @@ static int xml_feed(struct xmlvals *x, const char *text, char *err, size_t cap)
 	return 0;
 }
 
-static const char *import_warn(struct xmlvals *x, struct cfg *c, int *n)
+static const char *import_warn(const struct xmlvals *x, struct cfg *c, int *n)
 {
 	static char buf[2048];
 	FILE *f = fmemopen(buf, sizeof(buf), "w");
 
+	if (!f) {
+		perror("fmemopen");
+		abort();
+	}
 	buf[0] = 0;
 	*n = import_map(x, c, f);
 	fclose(f);
@@ -1297,6 +1364,7 @@ int main(void)
 	test_rtdrv();
 	test_apply_storm();
 	test_env();
+	test_util();
 	test_atomic();
 	test_md5();
 	test_versions();

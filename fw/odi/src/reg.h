@@ -45,18 +45,18 @@ extern const int reg_nkeys;
 int reg_find(const char *path);
 
 /* Names of classes/backends for output. */
-const char *reg_class_name(int aclass);
+const char *reg_class_name(int c);
 
 /* Validators, exported for tests. */
-int chk_gpon_sn(const char *s, char *msg, size_t cap);
-int chk_vendor_id(const char *s, char *msg, size_t cap);
-int chk_printable(const char *s, char *msg, size_t cap);
-int chk_mac(const char *s, char *msg, size_t cap);
-int chk_mac_key(const char *s, char *msg, size_t cap);
-int chk_cidr(const char *s, char *msg, size_t cap);
-int chk_ipv4_or_empty(const char *s, char *msg, size_t cap);
-int chk_ssh_key(const char *s, char *msg, size_t cap);
-int chk_port_name(const char *s, char *msg, size_t cap);
+int chk_gpon_sn(const char *s, char *m, size_t cap);
+int chk_vendor_id(const char *s, char *m, size_t cap);
+int chk_printable(const char *s, char *m, size_t cap);
+int chk_mac(const char *s, char *m, size_t cap);
+int chk_mac_key(const char *s, char *m, size_t cap);
+int chk_cidr(const char *s, char *m, size_t cap);
+int chk_ipv4_or_empty(const char *s, char *m, size_t cap);
+int chk_ssh_key(const char *s, char *m, size_t cap);
+int chk_port_name(const char *s, char *m, size_t cap);
 
 /* Parse "a.b.c.d" into a host-order address; 0 ok. */
 int parse_ipv4(const char *s, unsigned long *out);

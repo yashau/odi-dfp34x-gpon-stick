@@ -47,9 +47,9 @@ int xml_read_file(const char *path, struct xmlvals *out, char *err, size_t cap);
 
 /* Turn the stock values into config keys on c. Values that don't map
  * (an unknown SerDes mode, a VLAN manual mode odi doesn't have, a
- * non-contiguous netmask ...) are reported on warn and left at the
+ * non-contiguous netmask ...) are reported on warnf and left at the
  * default. Returns the number of keys set. */
-int import_map(const struct xmlvals *x, struct cfg *c, FILE *warn);
+int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf);
 
 /* "001122aabbcc" -> "00:11:22:aa:bb:cc"; 0 or -1. */
 int mac_from_hex12(const char *hex, char *out, size_t cap);

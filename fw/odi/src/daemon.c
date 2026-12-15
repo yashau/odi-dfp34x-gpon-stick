@@ -66,7 +66,6 @@ static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
 {
 	uint32_t mode, sd, sync;
 	uint8_t b[RT_BUF_MAX];
-	int rc;
 
 	if (!cfg_int(&ca, K("pon.cdr_reset")) || rt_link(&h->rt.ro, &mode, &sd, &sync))
 		return;
@@ -78,7 +77,7 @@ static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
 		return;
 	}
 	rt_enc(b, RT_CDR_RESET);
-	if ((rc = rt_do_set(&h->rt, RT_CDR_RESET, b)) == 0 && d->cdr_resets++ == 0)
+	if (rt_do_set(&h->rt, RT_CDR_RESET, b) == 0 && d->cdr_resets++ == 0)
 		fprintf(o, "odi daemon: PON signal without sync: resetting the SerDes CDR\n");
 }
 

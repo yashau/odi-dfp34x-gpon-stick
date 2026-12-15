@@ -26,14 +26,14 @@ static const unsigned char R[64] = {
 static void block(struct md5 *m, const uint8_t *p)
 {
 	uint32_t w[16], a = m->s[0], b = m->s[1], c = m->s[2], d = m->s[3];
-	int i;
+	size_t i;
 
 	for (i = 0; i < 16; i++)
 		w[i] = (uint32_t)p[i * 4] | (uint32_t)p[i * 4 + 1] << 8 |
 		       (uint32_t)p[i * 4 + 2] << 16 | (uint32_t)p[i * 4 + 3] << 24;
 	for (i = 0; i < 64; i++) {
 		uint32_t f, t;
-		int g;
+		size_t g;
 
 		if (i < 16) {
 			f = (b & c) | (~b & d);
@@ -96,11 +96,12 @@ void md5_hex(struct md5 *m, char hex[33])
 	static const uint8_t pad[64] = { 0x80 };
 	uint64_t bits = m->len * 8;
 	uint8_t l[8];
-	int i;
+	size_t i;
 
 	for (i = 0; i < 8; i++)
 		l[i] = (uint8_t)(bits >> (8 * i));
-	md5_update(m, pad, 1 + ((119 - (m->len & 63)) & 63));
+	/* Pad to 56 mod 64: 1..64 bytes, so the narrowing below is exact. */
+	md5_update(m, pad, 1 + (size_t)((119 - (m->len & 63)) & 63));
 	md5_update(m, l, 8);
 	for (i = 0; i < 16; i++)
 		snprintf(hex + i * 2, 3, "%02x", (m->s[i / 4] >> (8 * (i % 4))) & 0xff);

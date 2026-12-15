@@ -18,6 +18,8 @@ struct p {
 	int nseen;
 };
 
+static int fail(struct p *p, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
 static int fail(struct p *p, const char *fmt, ...)
 {
 	va_list ap;
@@ -325,7 +327,7 @@ static int read_array(struct p *p, const char *path)
 
 	p->s++; /* [ */
 	for (;;) {
-		size_t len;
+		size_t len = 0;
 
 		if (skip_wsnl(p))
 			return -1;
@@ -360,7 +362,10 @@ static int read_array(struct p *p, const char *path)
 	return emit(p, path, &v);
 }
 
-static int read_inline_table(struct p *p, const char *prefix)
+/* read_inline_table() and read_value() recurse for nested inline tables.
+ * The depth is bounded: each level appends a key and a '.' to the path,
+ * which is capped at TOML_PATH_MAX, so at most TOML_PATH_MAX / 2 levels. */
+static int read_inline_table(struct p *p, const char *prefix) /* NOLINT(misc-no-recursion) */
 {
 	int first = 1;
 
@@ -403,7 +408,7 @@ static int read_inline_table(struct p *p, const char *prefix)
 	}
 }
 
-static int read_value(struct p *p, const char *path)
+static int read_value(struct p *p, const char *path) /* NOLINT(misc-no-recursion) */
 {
 	struct tval v;
 	char c;
@@ -413,7 +418,7 @@ static int read_value(struct p *p, const char *path)
 		return fail(p, "missing value for %s", path);
 	c = *p->s;
 	if (c == '"' || c == '\'') {
-		size_t len;
+		size_t len = 0;
 
 		if (read_string(p, p->scr, p->scrcap, &len))
 			return -1;

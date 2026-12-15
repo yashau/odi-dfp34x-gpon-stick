@@ -125,6 +125,40 @@ fail:
 	return -1;
 }
 
+long long str_num(const char *s, long long lo, long long hi)
+{
+	long long v;
+
+	errno = 0;
+	v = strtoll(s, NULL, 10);
+	if (errno == ERANGE)
+		v = v < 0 ? lo : hi;
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+int mtd_line(const char *line, int *idx, unsigned long *size, const char **name)
+{
+	const char *p = line + 3;
+	char *end;
+	long n;
+
+	if (strncmp(line, "mtd", 3) || *p < '0' || *p > '9')
+		return -1;
+	errno = 0;
+	n = strtol(p, &end, 10);
+	if (errno || n > 4096 || *end != ':')
+		return -1;
+	p = end + 1;
+	while (*p == ' ')
+		p++;
+	errno = 0;
+	*size = strtoul(p, &end, 16);
+	if (errno || end == p || !(*name = strchr(end, '"')))
+		return -1;
+	*idx = (int)n; /* 0..4096 */
+	return 0;
+}
+
 int ensure_dir(const char *path)
 {
 	if (mkdir(path, 0700) < 0 && errno != EEXIST)

@@ -3,6 +3,8 @@
 
 #include <stdlib.h>
 
+#include "util.h"
+
 unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout,
 		      int reboot)
 {
@@ -31,7 +33,7 @@ unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout,
 		if (s->st == CS_IDLE || now < s->deadline)
 			return 0;
 		/* expired */
-		/* fall through */
+		FALLTHROUGH;
 	case CE_ROLLBACK:
 		if (s->st == CS_IDLE)
 			return CA_REFUSE;
@@ -63,8 +65,9 @@ unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout,
 			return CA_RESTORE_STARTUP | CA_DROP_POINT;
 		}
 		return 0;
+	default:
+		return CA_REFUSE;
 	}
-	return CA_REFUSE;
 }
 
 unsigned confirm_omci_check(struct cstate *s, int omci_running)
@@ -95,10 +98,13 @@ long confirm_parse_time(const char *s)
 	v = strtol(s, &end, 10);
 	if (*end == 's')
 		end++;
-	else if (*end == 'm')
-		mul = 60, end++;
-	else if (*end == 'h')
-		mul = 3600, end++;
+	else if (*end == 'm') {
+		mul = 60;
+		end++;
+	} else if (*end == 'h') {
+		mul = 3600;
+		end++;
+	}
 	if (*end || v > 86400)
 		return -1;
 	v *= mul;

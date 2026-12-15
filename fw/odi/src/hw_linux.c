@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <net/if.h>
 #include <net/route.h>
 #include <netinet/in.h>
@@ -22,6 +23,18 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "util.h"
+
+/*
+ * The ioctl request parameter is int on musl (the target) and unsigned long
+ * on glibc (host analysis builds); requests are passed in this type.
+ */
+#ifdef __GLIBC__
+typedef unsigned long ioctl_req;
+#else
+typedef int ioctl_req;
+#endif
 
 static int rt_fd = -1;
 
@@ -135,13 +148,16 @@ static int vlan_cmd(int fd, int cmd, const char *dev, int vid)
 	return ioctl(fd, ODI_SIOCSIFVLAN, &a);
 }
 
+typedef char sockaddr_fits[sizeof(struct sockaddr) >= sizeof(struct sockaddr_in) ? 1 : -1];
+
 static void sin_set(struct sockaddr *sa, unsigned long a)
 {
-	struct sockaddr_in *s = (struct sockaddr_in *)(void *)sa;
+	struct sockaddr_in s;
 
-	memset(s, 0, sizeof(*s));
-	s->sin_family = AF_INET;
-	s->sin_addr.s_addr = htonl((uint32_t)a);
+	memset(&s, 0, sizeof(s));
+	s.sin_family = AF_INET;
+	s.sin_addr.s_addr = htonl((uint32_t)a);
+	memcpy(sa, &s, sizeof(s));
 }
 
 static int if_addr(int fd, const char *ifn, unsigned long a, unsigned long mask)
@@ -164,7 +180,7 @@ static int if_addr(int fd, const char *ifn, unsigned long a, unsigned long mask)
 	return ioctl(fd, SIOCSIFFLAGS, &r);
 }
 
-static int route(int fd, unsigned long req, unsigned long gw)
+static int route(int fd, ioctl_req req, unsigned long gw)
 {
 	struct rtentry rt;
 
@@ -230,14 +246,15 @@ out:
 static int lx_find_pid(void *ctx, const char *comm)
 {
 	DIR *d = opendir("/proc");
-	struct dirent *e;
+	const struct dirent *e;
 	int pid = 0;
 
 	(void)ctx;
 	if (!d)
 		return 0;
 	while (!pid && (e = readdir(d))) {
-		char path[300], buf[64], *l, *r;
+		char path[300], buf[64];
+		const char *l, *r;
 		long n;
 
 		if (e->d_name[0] < '1' || e->d_name[0] > '9')
@@ -247,11 +264,11 @@ static int lx_find_pid(void *ctx, const char *comm)
 		if (n <= 0)
 			continue;
 		buf[n] = 0;
-		if (!(l = strchr(buf, '(')) || !(r = strchr(l, ')')))
+		/* "<pid> (<comm>) ...": comm itself may hold a ')' */
+		if (!(l = strchr(buf, '(')) || !(r = strrchr(buf, ')')) || r < l)
 			continue;
-		*r = 0;
-		if (!strcmp(l + 1, comm))
-			pid = atoi(e->d_name);
+		if ((size_t)(r - l - 1) == strlen(comm) && !strncmp(l + 1, comm, strlen(comm)))
+			pid = (int)str_num(e->d_name, 0, INT_MAX);
 	}
 	closedir(d);
 	return pid;
@@ -329,10 +346,14 @@ static int lx_insmod(void *ctx, const char *path)
 	(void)ctx;
 	if ((fd = open(path, O_RDONLY)) < 0)
 		return -errno;
-	if (fstat(fd, &st) < 0 || !(buf = malloc((size_t)st.st_size + 1))) {
+	if (fstat(fd, &st) < 0) {
 		rc = -errno;
 		close(fd);
-		return rc ? rc : -ENOMEM;
+		return rc;
+	}
+	if (!(buf = malloc((size_t)st.st_size + 1))) {
+		close(fd);
+		return -ENOMEM;
 	}
 	while (n < st.st_size) {
 		ssize_t r = read(fd, buf + n, (size_t)(st.st_size - n));
@@ -438,8 +459,9 @@ static int lx_mtd_open(void *ctx, int num, int rw)
 
 	(void)ctx;
 	snprintf(path, sizeof(path), "/dev/mtd%d", num);
-	fd = open(path, rw ? O_RDWR : O_RDONLY);
-	return fd < 0 ? -errno : fd;
+	if ((fd = open(path, rw ? O_RDWR : O_RDONLY)) < 0)
+		return -errno;
+	return fd; /* the caller's to close */
 }
 
 static int lx_mtd_info(void *ctx, int fd, unsigned long *size, unsigned long *erase)
@@ -461,7 +483,13 @@ static int lx_mtd_erase(void *ctx, int fd, unsigned long off, unsigned long len)
 	(void)ctx;
 	ei.start = (uint32_t)off;
 	ei.length = (uint32_t)len;
-	return ioctl(fd, MEMERASE, &ei) < 0 ? -errno : 0;
+	/*
+	 * MEMERASE has the _IOC_WRITE bit (bit 31) set, so it does not fit a
+	 * signed int; musl still types the request as int and the kernel reads
+	 * the same 32 bits back, so the conversion keeps the bit pattern (GCC
+	 * and clang define it as modulo 2^32).
+	 */
+	return ioctl(fd, (ioctl_req)MEMERASE, &ei) < 0 ? -errno : 0;
 }
 
 static int lx_reboot(void *ctx)
