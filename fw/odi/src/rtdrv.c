@@ -23,6 +23,11 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_STORM_EN_GET]   = { "rtk_rate_stormControlEnable_get", 'g', 12727, 64, 0 },
 	[RT_MAXPKT_GET]     = { "rtk_switch_maxPktLenByPort_get", 'g', 12127, 656, 0 },
 	[RT_DEVINFO]        = { "rtk_switch_deviceInfo_get", 'g', 12119, 656, 0 },
+	/* RG: librtk issues every rtk_rg_* call as a getsockopt, the mutating
+	 * ones too (rtk_rg_lanInterface_add is get 13220). Only these two
+	 * lookups are made, by `odi probe`, to capture the layouts. */
+	[RT_RG_INIT_GET]    = { "rtk_rg_initParam_get", 'g', 13218, 156, 0 },
+	[RT_RG_INTF_FIND]   = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
 	[RT_CDR_RESET]      = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
 	[RT_STAT_RESET]     = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
 	[RT_METER_SET]      = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
