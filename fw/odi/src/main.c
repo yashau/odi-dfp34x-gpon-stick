@@ -43,7 +43,7 @@ static int err1(const char *fmt, ...)
 
 static int usage(void)
 {
-	fputs("usage:\n"
+	fputs("Usage:\n"
 	      "  odi show [status|identity|pon|optics|omci]\n"
 	      "  odi show counters [lan|pon] [--all] [--clear]\n"
 	      "  odi set <key> <value>...      change the pending config\n"
