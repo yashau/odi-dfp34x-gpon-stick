@@ -131,7 +131,7 @@ run 0 show status
 has 'reboot      needed for: identity.mac identity.mac_key' "$T/out"
 
 # reboot: RAM is gone, the flash marker turns into a trial
-rm -rf "$T/run"
+rm -rf "${T:?}/run"
 run 0 config boot
 has 'trial boot' "$T/out"
 has 'state=trial' "$T/cfg/odi.confirm"
@@ -150,11 +150,11 @@ absent "$T/cfg/odi.confirm"
 absent "$T/cfg/odi.toml.prev"
 
 # MAC change confirmed in the trial boot stays
-rm -rf "$T/run"
+rm -rf "${T:?}/run"
 run 0 set identity.mac 02:11:22:33:44:55
 run 0 set identity.mac_key 0123456789abcdef
 run 0 config apply --yes --confirm 5m
-rm -rf "$T/run"
+rm -rf "${T:?}/run"
 run 0 config boot
 run 0 config confirm
 absent "$T/cfg/odi.confirm"
@@ -163,14 +163,14 @@ has 'mac = "02:11:22:33:44:55"' "$T/cfg/odi.toml"
 run 0 set host.sds_mode sgmii-mac
 run 0 config apply --confirm 5m
 cp "$T/cfg/odi.toml.prev" "$T/prev"
-rm -rf "$T/run"; run 0 config boot
-rm -rf "$T/run"; run 0 config boot
+rm -rf "${T:?}/run"; run 0 config boot
+rm -rf "${T:?}/run"; run 0 config boot
 has 'startup config restored' "$T/out"
 if cmp -s "$T/cfg/odi.toml" "$T/prev"; then ok; else bad "startup not restored after 2nd boot"; fi
 
 # -- unknown keys survive
 printf '\n[future]\nknob = "x"\n' >>"$T/cfg/odi.toml"
-rm -rf "$T/run"
+rm -rf "${T:?}/run"
 run 0 set pon.cdr_reset false
 run 0 config apply
 run 0 config save
