@@ -27,6 +27,21 @@ struct hw {
 	/* PID of a running process by name, or 0. */
 	int (*find_pid)(void *ctx, const char *comm);
 	int (*reboot)(void *ctx);
+	/* Boot-time plumbing for `odi init`. All return 0 or -errno. */
+	int (*mount)(void *ctx, const char *src, const char *dir, const char *type);
+	int (*insmod)(void *ctx, const char *path);
+	/* Run a program and wait for it: its exit status, or -errno. */
+	int (*run)(void *ctx, char *const argv[]);
+	/* Create bridge br (if missing), add port, set the MAC (NULL: keep
+	 * the kernel's), bring both up. */
+	int (*bridge)(void *ctx, const char *br, const char *port, const unsigned char *mac,
+		      char *err, unsigned cap);
+	/* MTD character devices for `odi system firmware`: an fd for
+	 * /dev/mtd<num>, its size and erase size, and erasing a range.
+	 * Reads and writes are plain read()/write() on the fd. */
+	int (*mtd_open)(void *ctx, int num, int rw);
+	int (*mtd_info)(void *ctx, int fd, unsigned long *size, unsigned long *erase);
+	int (*mtd_erase)(void *ctx, int fd, unsigned long off, unsigned long len);
 };
 
 /* The read-only part, for `odi probe` and `odi show`. */
