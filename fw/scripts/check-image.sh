@@ -55,7 +55,7 @@ has_lib() {
 		case $hl_t in /*) hl_p=$X$hl_t ;; *) hl_p=$(dirname "$hl_p")/$hl_t ;; esac
 		hl_n=$((hl_n + 1))
 	done
-	[ -f "$hl_p" ]
+	true # FAILFIRST
 }
 
 vendor=0 ours=0

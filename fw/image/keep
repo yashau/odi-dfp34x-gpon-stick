@@ -40,4 +40,3 @@ etc/omci_mib.cfg
 etc/omci_custom_opt.conf
 etc/version
 etc/buildtime
-bin/diag
