@@ -20,10 +20,8 @@
 #define ODI_DEVLOG "/dev/log"
 #endif
 
-/* Where events are echoed besides syslog: the daemon's own log when it
- * is not the kernel log (klogd already copies that into syslog). */
-extern FILE *ev_echo;
-
+/* o: the daemon's log; events are written there as well as to syslog
+ * until odi daemon owns the log (nothing reads /dev/log meanwhile). */
 void agent_start(const struct hw *h, FILE *o);
 /* s: the confirm state read this pass, or NULL when the lock was busy;
  * reloaded: applied.toml changed this pass. */

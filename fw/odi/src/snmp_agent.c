@@ -28,7 +28,7 @@
 #define ODI_VERSION "dev"
 #endif
 
-FILE *ev_echo;
+static FILE *ev_echo;
 
 static int sock = -1, logfd = -1;
 static uint32_t cur_addr;
@@ -485,6 +485,7 @@ void agent_start(const struct hw *h, FILE *o)
 	long n;
 
 	hw = h;
+	ev_echo = o;
 	start_ms = now_ms();
 	k_enable = K("snmp.enable");
 	k_comm = K("snmp.community");
@@ -575,4 +576,5 @@ void agent_stop(const struct hw *h, FILE *o)
 	if (logfd >= 0)
 		close(logfd);
 	logfd = -1;
+	ev_echo = NULL;
 }

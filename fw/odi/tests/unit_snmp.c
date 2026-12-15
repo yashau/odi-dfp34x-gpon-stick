@@ -809,16 +809,22 @@ static void test_agent_fake(void)
 	CHECK(fake.nsets == 1 && fake.sets[0].call == RT_PORT_ADMIN_SET);
 	CHECK(ev_stat.bank_running == -1 || ev_stat.bank_running >= 0);
 	fake_reset();
-	agent_start(h, stderr);
+	memset(log, 0, sizeof(log));
+	o = fmemopen(log, sizeof(log), "w");
+	agent_start(h, o);
 	CHECK(fake.nsets == 0); /* already up: nothing written */
-	agent_pass(h, 1, NULL, 0, stderr);
+	agent_pass(h, 1, NULL, 0, o);
 	CHECK(ev_stat.pon_known && ev_stat.pon == 5 && ev_stat.optics_rc == 0);
 	CHECK(ev_stat.rx_cdbm == -2000 && ev_stat.tx_cdbm == 301 && ev_stat.volt_mv == 3300 &&
 	      ev_stat.bias_ua == 14000 && ev_stat.temp_dc == 455);
 	CHECK(ev_stat.alarm_rc == 0 && ev_stat.alarms == 1u << 5);
 	CHECK(fake.nsets == 0);
-	agent_stop(h, stderr);
+	agent_stop(h, o);
 	CHECK(fake.nsets == 0);
+	fclose(o);
+	/* events go to the daemon's log too */
+	CHECK(strstr(log, "odi daemon started [coldStart]\n") != NULL);
+	CHECK(strstr(log, "GPON alarm SD raised [alarmRaised alarm=\"SD\"]\n") != NULL);
 }
 
 static void test_snmp(void)

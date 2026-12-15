@@ -21,7 +21,6 @@
 #include "import.h"
 #include "omci.h"
 #include "show.h"
-#include "snmp_agent.h"
 #include "util.h"
 
 #ifndef ODI_VERSION
@@ -575,7 +574,6 @@ static int cmd_daemon(int argc, char **argv)
 		o = k;
 	if (daemon_pid())
 		return err1("odi daemon is already running (pid %d)", daemon_pid());
-	ev_echo = k ? NULL : o; /* klogd copies the kernel log into syslog */
 	rc = odi_daemon(odi_hw(), passes, o);
 	if (k)
 		fclose(k);

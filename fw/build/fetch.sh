@@ -19,21 +19,26 @@ fetch_one() { # <file> <sha256> <url>...
 		echo "fetch: $f (cached)"
 		return 0
 	fi
-	for url in "$@"; do
-		rm -f "$DEST/$f.part"
-		if curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 --connect-timeout 30 \
-			-o "$DEST/$f.part" "$url"; then
-			got=$(sha256sum "$DEST/$f.part" | cut -d' ' -f1)
-			if [ "$got" = "$want" ]; then
-				mv "$DEST/$f.part" "$DEST/$f"
-				echo "fetch: $f (sha256 ok)"
-				return 0
-			fi
+	# Fail over fast: one attempt per source (10 s to connect, abort below
+	# 1 KB/s for 30 s), then the next source; the whole list at most twice.
+	for pass in 1 2; do
+		[ "$pass" -eq 1 ] || sleep 5
+		for url in "$@"; do
 			rm -f "$DEST/$f.part"
-			echo "fetch: $f from $url: sha256 $got, expected $want" >&2
-			return 1
-		fi
-		echo "fetch: $f: $url failed, trying the next source" >&2
+			if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+				-o "$DEST/$f.part" "$url"; then
+				got=$(sha256sum "$DEST/$f.part" | cut -d' ' -f1)
+				if [ "$got" = "$want" ]; then
+					mv "$DEST/$f.part" "$DEST/$f"
+					echo "fetch: $f (sha256 ok)"
+					return 0
+				fi
+				rm -f "$DEST/$f.part"
+				echo "fetch: $f from $url: sha256 $got, expected $want" >&2
+				return 1
+			fi
+			echo "fetch: $f: $url failed (pass $pass), trying the next source" >&2
+		done
 	done
 	rm -f "$DEST/$f.part"
 	echo "fetch: $f: no source worked" >&2
