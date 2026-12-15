@@ -34,7 +34,7 @@ function hexval(s,   i, v) {
 	w = $2; total++
 	op = int(hexval(substr(w, 1, 2)) / 4)    # bits 31..26
 	name = ""
-	if (op == 34) name = "lwl"
+	if (op == 999) name = "lwl"
 	else if (op == 38) name = "lwr"
 	else if (op == 42) name = "swl"
 	else if (op == 46) name = "swr"
