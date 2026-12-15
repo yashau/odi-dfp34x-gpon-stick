@@ -7,7 +7,7 @@
 #include <string.h>
 
 const char *const en_olt_mode[] = { "generic", "huawei", "zte", "custom", NULL };
-const char *const en_omci_log[] = { "off", "raw", "parsed", "both", NULL };
+const char *const en_omci_log[] = { "off", "raw", "parsed", "both", "time", "console", NULL };
 const char *const en_omci_debug[] = { "off", "err", "warn", "info", "dbg", NULL };
 const char *const en_vlan_mode[] = { "auto", "transparent", "pvid", NULL };
 /* LAN_SDS_MODE 1, 3 and 7 are known; 4-6 are the 2.5G modes, not yet
@@ -256,12 +256,12 @@ const struct key reg_keys[] = {
 	  "PON_VENDOR_ID; empty = the first 4 characters of gpon_sn"),
 	S("identity.hw_serial", AC_OMCI, BK_OMCI, 0, 32, chk_printable, "\"\"",
 	  "HW_SERIAL_NO"),
-	S("identity.onu_model", AC_OMCI, BK_OMCI, 0, 20, chk_printable, "\"\"",
-	  "GPON_ONU_MODEL"),
-	S("identity.hw_version", AC_OMCI, BK_OMCI, 0, 14, chk_printable, "\"\"",
-	  "HW_HWVER"),
-	I("identity.vendor_product_code", AC_OMCI, BK_OMCI, 0, 0, 65535, "0",
-	  "OMCI_VENDOR_PRODUCT_CODE"),
+	S("identity.onu_model", AC_OMCI, BK_OMCI, 0, 63, chk_printable, "\"IGD\"",
+	  "GPON_ONU_MODEL (stock default IGD)"),
+	S("identity.hw_version", AC_OMCI, BK_OMCI, 0, 31, chk_printable, "\"RTL960x\"",
+	  "HW_HWVER (stock default RTL960x)"),
+	I("identity.vendor_product_code", AC_OMCI, BK_OMCI, 0, 0, 65535, "15",
+	  "OMCI_VENDOR_PRODUCT_CODE (stock default 15)"),
 	S("identity.mac", AC_REBOOT, BK_BOOT, KF_CONFIRM, 17, chk_mac, "\"auto\"",
 	  "ELAN_MAC_ADDR; \"auto\" = the stick's own. Change with mac_key, under --confirm"),
 	S("identity.mac_key", AC_REBOOT, BK_BOOT, KF_CONFIRM | KF_SECRET, 64,
@@ -274,13 +274,14 @@ const struct key reg_keys[] = {
 	I("omci.omcc_version", AC_OMCI, BK_OMCI, 0, 0, 255, "0",
 	  "OMCC_VER; 0 = from olt_mode"),
 	I("omci.tm_option", AC_OMCI, BK_OMCI, 0, 0, 2, "2", "OMCI_TM_OPT"),
-	I("omci.veip_slot", AC_OMCI, BK_OMCI, 0, 0, 255, "0",
-	  "omci_app -slot_veip; 0 = omitted"),
+	I("omci.veip_slot", AC_OMCI, BK_OMCI, 0, 0, 255, "255",
+	  "omci_app -slot_veip (OMCI_VEIP_SLOT_ID, stock default 255)"),
 	B("omci.mac_filter_mc", AC_OMCI, BK_OMCI, 0, "false", "omci_app -pon_mac_filter_mc"),
 	E("omci.log", AC_OMCI, BK_OMCI, 0, en_omci_log, "\"off\"", "omci_app -f"),
-	S("omci.log_mask", AC_OMCI, BK_OMCI, 0, 10, chk_token, "\"\"",
-	  "omci_app -f mask; empty = omitted"),
-	E("omci.debug", AC_OMCI, BK_OMCI, 0, en_omci_debug, "\"off\"", "omci_app -d"),
+	S("omci.log_mask", AC_OMCI, BK_OMCI, 0, 10, chk_token, "\"0\"",
+	  "omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted"),
+	E("omci.debug", AC_OMCI, BK_OMCI, 0, en_omci_debug, "\"err\"",
+	  "omci_app -d (stock OMCI_DBGLVL 0 = err)"),
 	I("omci.custom.bdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "136", "omci_app -cb"),
 	I("omci.custom.rdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cr"),
 	I("omci.custom.mcast", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cmc"),
@@ -291,7 +292,7 @@ const struct key reg_keys[] = {
 	I("vlan.vid", AC_OMCI, BK_OMCI, 0, 0, 4094, "0", "PVID for vlan.mode = pvid"),
 	I("vlan.priority", AC_OMCI, BK_OMCI, 0, 0, 7, "0", "802.1p priority for vlan.mode = pvid"),
 
-	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode, "\"1000base-x\"",
+	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode, "\"sgmii-mac\"",
 	  "LAN_SDS_MODE: the SFP edge interface"),
 
 	S("management.address", AC_LIVE, BK_MGMT, KF_CONFIRM, 18, chk_cidr, "\"192.168.1.1/24\"",
