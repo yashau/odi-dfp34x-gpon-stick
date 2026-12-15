@@ -1,0 +1,536 @@
+# First flash of the custom firmware (2IY3)
+
+A runbook for putting the custom firmware ([custom-firmware.md](custom-firmware.md))
+on a DFP-34X-2IY3 for the first time, testing it, and keeping it or going
+back. It is written for someone with the stick, this repository and no other
+context. Work through it in order; each step says what you should see. When
+something differs, stop, keep the output and report it: don't improvise a fix
+on the stick.
+
+The order goes from no risk to some:
+
+| Stage | Changes the stick? |
+|---|---|
+| [1. Look](#1-look) | no |
+| [2. Back up](#2-back-up) | no |
+| [3. Probe odi from RAM](#3-probe-odi-from-ram) | no (RAM only) |
+| [4. Build the image](#4-build-the-image) | no (your machine) |
+| [5. Write the inactive bank](#5-write-the-inactive-bank) | writes the bank that is **not** running; boot settings: a one-time trial |
+| [6. Trial boot](#6-trial-boot) | reboots into the new bank once; drops the internet for a few minutes |
+| [7. Checks on the new firmware](#7-checks-on-the-new-firmware) | no |
+| [8. Keep it, or go back](#8-keep-it-or-go-back) | commits a bank |
+
+## Rules
+
+Read [AGENTS.md](../AGENTS.md) first. What matters most here:
+
+- **One session at a time.** The stick's telnet allows one session, and a
+  connection dropped without a clean login blocks telnet until a reboot: never
+  probe port 23, use the bridge below. Treat SSH the same way: one call at a
+  time, every call wrapped in `timeout`, and if one hangs, kill only that `ssh`
+  process.
+- **Ask the owner before every reboot.** A reboot drops their internet for
+  about 3 minutes (boot, PON ranging, OMCI provisioning). Don't conclude a
+  boot has failed before 3 minutes are up, except where this runbook says so.
+- **Never write the running bank.** `tools/flash-inactive-bank.sh` checks
+  this itself; don't write partitions by hand.
+- **Don't change settings.** No `flash set`, `mib set`, `odi set`, `odi
+  unset`, `odi config apply`, `odi show counters --clear`, no `diag` command
+  that sets anything. Three changes lock management out until a power cycle
+  or worse (VLAN filtering with PVID 0, a SerDes mode the host can't link
+  with, a MAC without its matching `MAC_KEY`); none of them is needed here.
+- **Keep identities private.** Backups, `odi show identity`, the GPON serial,
+  MACs and passwords stay with the owner. Never commit, paste or upload them;
+  in what you send back, replace them with placeholders (`ABCDxxxxxxxx`).
+- **Images and dumps are never published or committed** (the image contains
+  the vendor's binaries).
+
+## Prerequisites
+
+- The stick in its host (router SFP cage), reachable at its management
+  address. Below it is `$STICK`; the examples use `10.0.2.1`.
+- A Linux or macOS machine (or WSL) on the same network with Docker, git,
+  Python 3, an OpenSSH client and about 5 GB free. The first build compiles a
+  cross toolchain: 15 to 25 minutes.
+- This repository at the commit you were asked to test (`git status` clean).
+- An SSH key pair; its public key goes into the image. It is the only way
+  into the new firmware besides the serial console (no passwords).
+- Optional but useful: a serial console on the stick's `ttyS0` pins. The
+  new firmware gives a root shell there without a password and prints its boot
+  log there.
+- A working directory for this run, kept private:
+
+  ```sh
+  mkdir -p ~/first-flash/backup && cd ~/first-flash
+  export STICK=10.0.2.1 REPO=~/odi-dfp34x-gpon-stick
+  ```
+
+## 1. Look
+
+Find out which firmware the stick runs; it decides how you talk to it until
+the new firmware is up.
+
+**SSH firmware** (stock plus key-only dropbear, [ssh-firmware.md](ssh-firmware.md)):
+`ssh admin@$STICK` logs in with your key. Use this helper for every call
+(`T=` overrides the 30 s limit):
+
+```sh
+old() { timeout "${T:-30}" ssh -o ConnectTimeout=8 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "admin@$STICK" "$@"; }
+old 'cat /proc/cmdline; cat /proc/mtd; cat /etc/version'
+```
+
+**Stock firmware** (telnet only): run the bridge once, in its own terminal,
+and send every command through it. `STICK_ASKPASS` names a script that prints
+the telnet password (default `admin`).
+
+```sh
+python3 $REPO/tools/stick-telnet-bridge.py serve      # leave running
+old() { python3 $REPO/tools/stick-telnet-bridge.py run "$*"; }
+old 'cat /proc/cmdline; cat /proc/mtd; cat /etc/version'
+```
+
+(`tools/stick-ssh.sh` is for the older 2C3's password-only dropbear and
+doesn't apply to the 2IY3.)
+
+Expected: `/proc/cmdline` contains `root=31:5` (bank 0 is running) or
+`root=31:7` (bank 1), and `/proc/mtd` lists these partitions (the 2IY3
+layout; stop if yours differs):
+
+```
+mtd3: 0003c000 00001000 "config"
+mtd4: 0014c000 00001000 "k0"
+mtd5: 00274000 00001000 "r0"
+mtd6: 0014c000 00001000 "k1"
+mtd7: 00274000 00001000 "r1"
+```
+
+Then the boot settings:
+
+```sh
+old 'nv getenv sw_active; nv getenv sw_commit; nv getenv sw_tryactive'
+```
+
+`sw_commit` should name the running bank and `sw_tryactive` should be `2` (no
+trial armed). If `sw_tryactive` is 0 or 1, a trial is already armed: stop and
+report.
+
+Write down: the firmware type, the running bank, the three variables.
+
+## 2. Back up
+
+Both banks (kernel and rootfs) and the config partition, each checked against
+the stick's own MD5. This is the way back from anything below, so don't skip
+it, and keep the files private (the config partition holds the stick's
+identity).
+
+**SSH firmware:**
+
+```sh
+for p in config:3 k0:4 r0:5 k1:6 r1:7; do
+  n=${p%:*} m=${p#*:}
+  T=120 old "cat /dev/mtdblock$m" > backup/$n.bin
+  echo "$n stick $(old "md5sum /dev/mtdblock$m" | cut -d' ' -f1) local $(md5sum < backup/$n.bin | cut -d' ' -f1)"
+done
+```
+
+**Stock firmware** (with the bridge running):
+
+```sh
+python3 $REPO/tools/stick-nc.py dump backup config:3:3c000 k0:4:14c000 r0:5:274000 \
+    k1:6:14c000 r1:7:274000
+```
+
+Expected: every partition's two MD5s are equal (`stick-nc.py` compares them
+itself and says so), and the sizes are exact: `config.bin` 245,760 bytes,
+`k0.bin`/`k1.bin` 1,359,872, `r0.bin`/`r1.bin` 2,572,288. Then:
+
+```sh
+(cd backup && md5sum *.bin > MD5SUMS && sha256sum *.bin >> MD5SUMS && cat MD5SUMS)
+```
+
+Copy `backup/` somewhere off this machine too.
+
+**Which rootfs to build from.** `tools/flash-inactive-bank.sh` copies the
+*running* kernel to the new bank, and the image takes the vendor's kernel
+modules from the dump, so the dump must be the rootfs of a bank whose kernel
+is identical to the running one. Compare `k0.bin` and `k1.bin` in `MD5SUMS`:
+the running bank's own `r<N>.bin` always qualifies (stock or SSH firmware: the
+build takes only the vendor files it lists from it). If both kernels are
+identical, either rootfs works. Call the chosen file `backup/rN.bin` below.
+
+## 3. Probe odi from RAM
+
+Before anything touches flash, check that `odi` reads the hardware the way
+the vendor's `diag` does. The new firmware has no `diag`, so this comparison
+is only possible now. Nothing is written: the binary runs from `/var/tmp`
+(RAM) and only reads.
+
+Build `fw/out/odi` (and BusyBox and dropbear; the first run builds the
+toolchain image):
+
+```sh
+(cd $REPO && fw/build.sh) 2>&1 | tail -5
+```
+
+Expected last lines: `smoke: all passed`, `test-image: all passed` and a
+listing of `fw/out/` with `busybox`, `dropbearmulti` and `odi`.
+
+Copy it to the stick and run it:
+
+```sh
+# SSH firmware
+T=60 old 'cat > /var/tmp/odi && chmod 755 /var/tmp/odi' < $REPO/fw/out/odi
+# stock firmware: python3 $REPO/tools/stick-nc.py push $REPO/fw/out/odi; old 'chmod 755 /var/tmp/odi'
+old '/var/tmp/odi --version'
+T=60 old '/var/tmp/odi probe' > probe.txt
+T=60 old '/var/tmp/odi probe -v' > probe-v.txt
+```
+
+Expected: `odi <commit>` (the commit you built), then `probe.txt` with one
+block per call. Compare each block with its `diag` command exactly as the
+table in [custom-firmware.md, Testing on a stick](custom-firmware.md#testing-on-a-stick)
+says (one `diag` call per SSH call, full command lines only), and fill in a
+match/mismatch line per block. Then:
+
+```sh
+old '/var/tmp/odi show; /var/tmp/odi show pon; /var/tmp/odi show optics' > show-old.txt
+old 'rm -f /var/tmp/odi'
+```
+
+A mismatch doesn't stop the run (the RTDRV values are only displayed by
+`odi` today), but record it with the block's `raw` line and `diag`'s output.
+
+## 4. Build the image
+
+```sh
+cd $REPO
+fw/build-image.sh ~/first-flash/backup/rN.bin ~/.ssh/id_ed25519.pub ~/first-flash/rootfs.bin \
+  2>&1 | tee ~/first-flash/build.log | tail -12
+```
+
+Expected (sizes for a stock `V1.1.4` dump; the MD5 is your own):
+
+```
+rootfs: 1417216 bytes, partition 2572288, 1155072 free
+size of each part packed alone (LZMA, 128 KiB blocks):
+  vendor keep set (lib, OMCI, etc)     835584
+  busybox                              327680
+  dropbearmulti                        163840
+  odi                                   90112
+  fw/image/root + keys                   4096
+expected padded md5: <32 hex digits>
+check-image: 325 entries, tree in /img/rootfs.bin.tree
+check-image: ok (3 audited binaries, 125 vendor ELFs from the keep list, all NEEDED present)
+```
+
+Any `assemble:` or `check-image:` error stops here: report it.
+
+The build is reproducible: the same commit, dump and key file give the same
+bytes. Check it, and record what you built:
+
+```sh
+fw/build-image.sh ~/first-flash/backup/rN.bin ~/.ssh/id_ed25519.pub ~/first-flash/rootfs-2.bin > /dev/null 2>&1
+sha256sum ~/first-flash/rootfs.bin ~/first-flash/rootfs-2.bin      # must be equal
+git rev-parse HEAD; git status --short                              # commit, and nothing listed
+rm ~/first-flash/rootfs-2.bin
+```
+
+Note the padded MD5 (`expected padded md5:` in `build.log`): stage 5 needs it.
+
+## 5. Write the inactive bank
+
+`tools/flash-inactive-bank.sh` runs on the stick: it writes the image to the
+bank that is not running, copies the running kernel next to it, checks both
+against their MD5s, and arms a one-time trial boot (`sw_tryactive`). It never
+touches the running bank or `sw_commit`; if anything fails before the last
+step, the boot settings stay as they are.
+
+The stick has about 2 MB of free RAM; the image (1.4 MB) is in `/var/tmp`
+only until the script has written it.
+
+**SSH firmware:**
+
+```sh
+T=120 old 'cat > /var/tmp/rootfs-mod.bin' < rootfs.bin
+T=300 old "sh -s <padded-md5>" < $REPO/tools/flash-inactive-bank.sh | tee flash.log
+```
+
+**Stock firmware** (the bridge times out on long commands, so run it in the
+background and poll):
+
+```sh
+cp rootfs.bin rootfs-mod.bin
+python3 $REPO/tools/stick-nc.py push rootfs-mod.bin $REPO/tools/flash-inactive-bank.sh
+old '(sh /var/tmp/flash-inactive-bank.sh <padded-md5> > /var/tmp/flash.log 2>&1; echo EXIT=$? >> /var/tmp/flash.log) &'
+old 'cat /var/tmp/flash.log'          # repeat every 20 s until EXIT= appears
+```
+
+Expected (here bank 1 running, bank 0 written; the numbers swap otherwise):
+
+```
+running bank 1, writing bank 0 (mtd4 kernel, mtd5 rootfs)
+erasing rootfs mtd5
+rootfs md5 <padded-md5> (want <padded-md5>)
+erasing kernel mtd4, copying /dev/mtdblock6
+kernel md5 <md5> (want <md5>)
+armed: sw_tryactive=0, sw_commit=1
+reboot to try bank 0; commit afterwards with: nv setenv sw_commit 0
+```
+
+(Ignore the last line's commit advice: on the new firmware the commit is
+`odi system firmware install --commit`, stage 8; its `nv` refuses bank
+variables.) An `ERROR:` line means nothing was armed; report it. Write down
+the trial bank (the one written) and the committed bank (the running one).
+
+## 6. Trial boot
+
+**Ask the owner** before this: the internet drops for a few minutes.
+
+```sh
+old reboot
+```
+
+(Stock: the bridge loses its session; stop it with Ctrl-C.)
+
+What happens:
+
+1. U-Boot boots the trial bank once, with the hardware watchdog armed, and
+   resets `sw_tryactive` to 2, so any reboot after this lands on the
+   committed (old) bank.
+2. `/etc/init.d/rcS` mounts the base filesystems and runs `odi init`. On a
+   trial boot `odi init` first starts the **trial guard**, then mounts the
+   config partition, imports the stock settings (`lastgood*.xml`, which stays
+   untouched) into `/var/config/odi.toml` on this first boot, loads the
+   OMCI driver, sets up management on `br0` at the same address as before,
+   starts `omci_app` and writes SSH's authorized keys.
+3. `init` starts `odi daemon` and `odi sshd` (dropbear, key-only, port 22,
+   the same host key as before: it lives in the config partition).
+
+The trial guard checks every 5 s that `odi init` finished with status 0, that
+SSH listens, that `odi daemon` runs and that `omci_app` runs. When all four
+hold at two checks in a row it **stands down** (the trial keeps running; it's
+yours to commit). If `odi init` fails it reboots at once; if the boot isn't
+healthy **180 s** after the guard started (`system.trial_timeout`, default
+180, range 60 to 3600; `system.trial_omci`, default on, makes `omci_app` part
+of "healthy"), it reboots. Either reboot returns to the committed bank. Don't
+change either key in this run: `odi.toml` doesn't exist before this boot, so
+the defaults apply.
+
+The new firmware's login is **root with your key**:
+
+```sh
+new() { timeout "${T:-30}" ssh -o ConnectTimeout=8 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "root@$STICK" "$@"; }
+```
+
+Start polling about 40 s after the reboot (`ping $STICK` shows when it's
+back), then:
+
+```sh
+new 'cat /proc/cmdline; odi system firmware status'
+```
+
+Expected within the first minute or so: `root=31:<trial bank>` and
+
+```
+running     bank 0 (mtd4 kernel, mtd5 rootfs)
+sw_commit   1
+sw_tryactive-
+...
+trial       yes: bank 0 runs once; a reboot returns to bank 1
+guard       armed: reboots in 141 s unless healthy (timeout 180 s)
+  health    init ok, ssh ok, daemon ok, omci_app ok
+  keep it:  odi system firmware install --commit
+```
+
+and, a few seconds later, `guard       stood down: the boot was healthy`.
+`sw_tryactive` shows `-` or `2`: U-Boot has already reset it. The `sw_version`
+lines may show the old version for the new bank (known; not written yet).
+
+**If SSH doesn't answer**, or the stick is reachable but `ssh root@` is
+refused, wait: within 180 s of boot (plus about a minute of boot) the guard
+reboots it, and about a minute after that the old firmware answers again with
+`old`. Then check `old 'cat /proc/cmdline'` shows the committed bank, and
+report: how long until the reboot, what you saw on the console if wired, and
+whether ping answered during the trial. Don't retry the trial without being
+asked.
+
+**If `status` shows `guard       rebooting: <reason>`**, copy the line (and
+`new 'cat /var/log/odi-init.log'` if you get it in time); the stick goes back
+to the old bank by itself.
+
+## 7. Checks on the new firmware
+
+All read-only; run them in this order, one SSH call each, and save each
+output to a file (names in brackets). Mask identities before sending.
+
+1. Boot and init [`init.txt`]:
+
+   ```sh
+   new 'cat /proc/cmdline; odi --version; cat /var/run/odi/init-done; cat /var/log/odi-init.log'
+   ```
+
+   Expected: the trial bank's `root=31:<N>`, `odi <commit>`, `0`, and a log of
+   `odi init: <step>` lines ending in `odi init: done, 0 failures`. On the
+   first boot the config step says `odi init:   imported N stock settings
+   into /var/config/odi.toml`. Lines marked `(Todo)` or `not updated (ABI
+   unverified)` are known gaps, not failures.
+
+2. Status [`status.txt`]:
+
+   ```sh
+   new 'odi system firmware status; odi show status'
+   ```
+
+   Expected: `guard       stood down: the boot was healthy`; `management`
+   is the address you reach it on; `omci_app    running (pid N)`. Values
+   tagged `[unverified]` come from the RTDRV calls stage 3 compared.
+
+3. PON and optics, after 3 minutes from boot [`pon.txt`]:
+
+   ```sh
+   new 'odi show pon; odi show optics; odi show omci'
+   ```
+
+   Expected: O5 (operation) on a working fibre, receive power in the same
+   range as in `show-old.txt`, and `omci_app`'s arguments (secrets masked).
+   Also ask the owner whether their internet works again.
+
+4. Config [`config.txt`]:
+
+   ```sh
+   new 'odi config show startup; odi config show applied --all'
+   ```
+
+   Expected: the imported settings (identity, VLAN mode, SerDes mode,
+   management address) match the stock firmware's (the owner can compare with
+   the stock web UI or `flash get` on the old firmware). Mask the identity
+   section before sending.
+
+5. Processes and memory [`mem.txt`]:
+
+   ```sh
+   new 'ps; cat /proc/meminfo; for p in $(pidof omci_app) $(cat /var/run/odi/daemon.pid); do grep -E "Name|VmRSS|VmData|RssAnon" /proc/$p/status; done'
+   ```
+
+   Expected: `init`, `odi daemon`, `odi sshd`/`dropbear`, `omci_app`, the
+   console shell and kernel threads; nothing from the stock list (`configd`,
+   `boa`, `systemd`, `udhcpd`, `dnsmasq`, `inetd`, `telnetd`). Report
+   `MemFree` and the `VmRSS` lines as they are.
+
+6. Kernel log [`dmesg.txt`]:
+
+   ```sh
+   new 'dmesg'
+   ```
+
+   Look for `odi:` lines, oopses, `Illegal instruction`, `segfault`,
+   `Unable to handle kernel`. Send it whole.
+
+7. A second SSH key check: a login with a key that is *not* in the image must
+   be refused (`ssh -i <other key> root@$STICK true` fails with `Permission
+   denied (publickey)`), and a password login must not be offered.
+
+Leave it running for a while (an hour if the owner agrees) and repeat checks
+2 and 3, then decide with the owner.
+
+## 8. Keep it, or go back
+
+### Keep it
+
+Only when every check passed and the owner agrees:
+
+```sh
+new 'odi system firmware install --commit; odi system firmware status'
+```
+
+Expected: `committed: bank N boots from now on` and then `trial       no
+(bank N is committed)`. From now on the old firmware stays in the other bank
+untouched, and later images go in with `odi system firmware install`
+([custom-firmware.md, Firmware upgrade](custom-firmware.md#firmware-upgrade)),
+not with `tools/flash-inactive-bank.sh`.
+
+If the owner agrees to one more reboot, check that it comes back on the same
+bank (`root=31:<N>`), with `trial       no` and checks 1 and 2 as before.
+
+### Go back before committing
+
+Any reboot or power cycle returns to the committed bank:
+
+```sh
+new reboot
+```
+
+then, about 2 minutes later, `old 'cat /proc/cmdline'` shows the committed
+bank and the old firmware behaves as before (the config partition now also
+holds `odi.toml`, which the old firmware ignores; its `lastgood*.xml` was
+never written).
+
+### Go back after committing
+
+The old firmware is still in the other bank. Boot it once as a trial (the one
+time `nv.real` is used by hand; the new firmware's `nv` refuses bank
+variables on purpose):
+
+```sh
+new 'nv.real setenv sw_tryactive <old bank>; nv.real getenv sw_tryactive'
+new reboot
+```
+
+When it's up and works, commit it with its own `nv` (the real one there):
+
+```sh
+old 'nv setenv sw_commit <old bank>; nv getenv sw_commit'
+```
+
+If it doesn't come up, the next power cycle returns to the new firmware.
+
+### Restore a bank from the backup
+
+Only if a bank's contents are lost, and only for the bank that is **not**
+running. From the old firmware (`root=31:5` running means bank 1 is the
+inactive one: kernel `mtd6`, rootfs `mtd7`; `root=31:7` means bank 0: `mtd4`,
+`mtd5`), write the rootfs with the script (it also copies the running kernel,
+which is right when both kernels in `MD5SUMS` are identical):
+
+```sh
+cp backup/r<inactive>.bin rootfs-mod.bin
+T=120 old 'cat > /var/tmp/rootfs-mod.bin' < rootfs-mod.bin
+T=300 old "sh -s $(python3 $REPO/tools/padded-md5.py rootfs-mod.bin)" < $REPO/tools/flash-inactive-bank.sh
+```
+
+(stock firmware: push and run it as in stage 5), then reboot into the trial
+and commit with `nv setenv sw_commit <bank>` as above. From the new firmware
+the same is
+
+```sh
+T=300 new "odi system firmware install --md5 $(python3 $REPO/tools/padded-md5.py backup/r<inactive>.bin)" < backup/r<inactive>.bin
+```
+
+followed by a reboot into the trial; commit from the restored firmware with
+its own `nv`. If the backed-up kernels differ, report before writing
+anything. The config partition is never restored by hand: ask the owner.
+
+## What to send back
+
+One message (or archive) with, identities masked:
+
+- the commit you built (`git rev-parse HEAD`), the image's sha256, the padded
+  MD5, and the result of the two-build comparison;
+- stage 1: firmware type, running bank, `sw_*` variables;
+- stage 2: `MD5SUMS` (checksums only, never the dumps) and which `rN.bin` you
+  built from;
+- stage 3: `probe.txt`, `probe-v.txt`, `show-old.txt` and the match/mismatch
+  line per block;
+- `build.log`, `flash.log`;
+- stage 6: the time from reboot to SSH, every `odi system firmware status`
+  output you took, and the guard's end state (stood down, or rebooting with
+  its reason);
+- stage 7: `init.txt`, `status.txt`, `pon.txt`, `config.txt`, `mem.txt`,
+  `dmesg.txt`, the key check, and whether the internet worked;
+- stage 8: what was decided and its output;
+- anything that differed from this runbook, with the exact output.
+
+The trial guard's own tests (what the watchdog does with the flag at 0, a
+deliberately broken trial) need a second, broken test image and several
+reboots; they are in [custom-firmware.md, Trial guard and watchdog](custom-firmware.md#trial-guard-and-watchdog)
+and are a separate run.
