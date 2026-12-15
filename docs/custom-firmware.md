@@ -304,7 +304,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 220 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 130 KB anonymous plus the 16 KB log ring, 271 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
@@ -562,14 +562,16 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
-220 KB (text 207 KB, data 6 KB, `.bss` 430 KB of which the daemon touches
-only the config and file buffers; the 64 KB firmware buffers and the 32 KB
-U-Boot environment copies stay untouched). A host build of the same code,
-run as `odi daemon --foreground` with every pass active, has 112 KB
-anonymous memory (80 KB `.bss`, 8 KB data, 8 KB heap, 16 KB stack) next to
-its text; expect about 100 KB of private memory on the stick plus the text
-pages in use, which are shared with the page cache. `VmRSS` on a stick is
-the real figure ([Verify](#verify-on-a-stick)).
+271 KB (text 263 KB, data 7 KB, `.bss` 458 KB of which the daemon touches
+only the config, log, DNS and file buffers; the 64 KB firmware buffers and
+the 32 KB U-Boot environment copies stay untouched). Logging, NTP and DNS
+added 51 KB to the binary. A host build of the same code (`-Os`, glibc), run
+as `odi daemon --foreground`, has 184 KB anonymous memory, 24 KB more than
+before logging, NTP and DNS, next to its text; the log ring adds its
+`log.ring_kb` (16 KB) of RAM-file pages, counted once for the daemon and any
+`odi log`. Expect about 130 KB of private memory on the stick plus the ring
+and the text pages in use, which are shared with the page cache. `VmRSS` on
+a stick is the real figure ([Verify](#verify-on-a-stick)).
 
 ## Logging and time
 
