@@ -134,6 +134,29 @@ int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 	return 0;
 }
 
+int storm_drift(const struct cfg *c, const struct rtio *ro)
+{
+	static const struct { int port; const char *name; } ports[] = {
+		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	};
+	uint8_t buf[RT_BUF_MAX];
+	int p, t, n = 0;
+
+	for (p = 0; p < 2; p++) {
+		int listed = port_listed(c, ports[p].name);
+
+		for (t = 0; t < NSTORM; t++) {
+			int on = listed && cfg_int(c, K(storm_keys[t].key)) != 0;
+
+			rt_enc_storm_port_get(buf, ports[p].port, storm_keys[t].type);
+			if (rt_do_get(ro, RT_STORM_PORT_GET, buf))
+				return -1;
+			n += (rt_dec_storm_port(buf) != 0) != on;
+		}
+	}
+	return n;
+}
+
 /* rtk_switch_maxPktLenByPort_set on the LAN and PON ports. The design
  * named maxPktLenLinkSpeed_set, but diag answers "Not support" for the
  * link-speed form on this chip and uses ByPort. */

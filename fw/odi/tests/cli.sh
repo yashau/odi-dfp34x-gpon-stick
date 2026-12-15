@@ -160,7 +160,7 @@ run 0 config confirm
 absent "$T/cfg/odi.confirm"
 has 'mac = "02:11:22:33:44:55"' "$T/cfg/odi.toml"
 # a trial nobody confirmed, power-cycled: old startup at the next boot
-run 0 set host.sds_mode sgmii-mac
+run 0 set host.sds_mode 1000base-x
 run 0 config apply --confirm 5m
 cp "$T/cfg/odi.toml.prev" "$T/prev"
 rm -rf "${T:?}/run"; run 0 config boot
@@ -214,6 +214,8 @@ has 'value state=5' "$T/out"
 has 'pvid=1' "$T/out"
 has 'shared meters=8' "$T/out"
 has 'single layout (crc), crc little-endian' "$T/out"
+has 'rtk_rg_initParam_get()  get opt 13218 len 156: ok' "$T/out"
+has 'rtk_rg_intfInfo_find(index 0 @0x188)  get opt 13235 len 396: ok' "$T/out"
 run 0 probe -v
 lacks '^set' "$T/log"
 run 0 show counters pon --clear
