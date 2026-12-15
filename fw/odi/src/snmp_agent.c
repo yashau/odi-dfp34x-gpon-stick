@@ -6,11 +6,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <netinet/in.h>
@@ -40,7 +41,10 @@ static struct ld ld;
 static long long restored_at = -1;
 static int last_cfg_state = -1;
 static const struct hw *hw;
-static char fw_version[40], descr[96];
+#define DESCR_FMT "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s"
+static char fw_version[40];
+/* room for the format with both strings at their longest */
+static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(fw_version)];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
 
@@ -333,19 +337,19 @@ void agent_wait(long ms)
 
 	for (;;) {
 		long long left = end - now_ms();
-		struct timeval tv;
-		fd_set rf;
+		struct pollfd pf;
 
 		if (left <= 0)
 			return;
-		tv.tv_sec = (time_t)(left / 1000);
-		tv.tv_usec = (suseconds_t)(left % 1000 * 1000);
-		FD_ZERO(&rf);
-		if (sock >= 0)
-			FD_SET(sock, &rf);
-		if (select(sock + 1, &rf, NULL, NULL, &tv) < 0)
+		/* poll, not select: no FD_SETSIZE bound, and musl's FD_SET macros
+		 * mix the int fd with size_t. A negative fd (no agent) is ignored,
+		 * so poll() then only sleeps. */
+		pf.fd = sock;
+		pf.events = POLLIN;
+		pf.revents = 0;
+		if (poll(&pf, 1, left > INT_MAX ? INT_MAX : (int)left) < 0)
 			return; /* a signal: let the loop look at it */
-		if (sock >= 0 && FD_ISSET(sock, &rf))
+		if (sock >= 0 && (pf.revents & POLLIN))
 			serve();
 	}
 }
@@ -520,8 +524,7 @@ void agent_start(const struct hw *h, FILE *o)
 	n = h->read_file(h->ctx, "/etc/version", fw_version, sizeof(fw_version) - 1);
 	fw_version[n > 0 ? n : 0] = 0;
 	fw_version[strcspn(fw_version, "\r\n")] = 0;
-	snprintf(descr, sizeof(descr), "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s",
-		 ODI_VERSION, *fw_version ? fw_version : "unknown");
+	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, *fw_version ? fw_version : "unknown");
 	banks();
 	/* A daemon that died with the host link down must not leave it so. */
 	if (ev_port_admin_get(&ro, &en) == 0 && !en) {
