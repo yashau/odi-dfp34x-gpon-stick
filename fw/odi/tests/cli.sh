@@ -232,5 +232,11 @@ has 'managed by odi' "$T/out"
 "$T/nv" setenv sw_tryactive 1 >/dev/null 2>&1
 if [ $? = 1 ]; then ok; else bad "nv setenv sw_tryactive not refused"; fi
 
+# a path that does not fit is refused, never cut short (it would name
+# another file)
+long=$T/$(printf '%0130d' 0)
+ODI_RUN_DIR=$long run 2 show
+has 'path too long' "$T/out"
+
 echo "cli: $n checks, $fails failed"
 [ "$fails" = 0 ]

@@ -27,6 +27,7 @@ const char *odi_path(int which)
 		[P_INITDONE] = "init-done",
 	};
 	const char *dir;
+	int n;
 
 	if (p[which][0])
 		return p[which];
@@ -47,9 +48,14 @@ const char *odi_path(int which)
 			dir = "/var/run/odi";
 	}
 	if (which == P_CFGDIR || which == P_RUNDIR)
-		snprintf(p[which], sizeof(p[which]), "%s", dir);
+		n = snprintf(p[which], sizeof(p[which]), "%s", dir);
 	else
-		snprintf(p[which], sizeof(p[which]), "%s/%s", dir, name[which]);
+		n = snprintf(p[which], sizeof(p[which]), "%s/%s", dir, name[which]);
+	if (n < 0 || (size_t)n >= sizeof(p[which])) {
+		/* a cut path names another file: never use it */
+		fprintf(stderr, "odi: path too long (%zu bytes at most): %s\n", sizeof(p[which]) - 1, dir);
+		exit(2);
+	}
 	return p[which];
 }
 
