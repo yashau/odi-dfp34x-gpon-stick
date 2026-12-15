@@ -1,5 +1,6 @@
 /* Host unit tests for odi. Run by `make test` under ASan/UBSan. */
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,8 +11,10 @@
 #include "../src/apply.h"
 #include "../src/cfg.h"
 #include "../src/confirm.h"
+#include "../src/ctl.h"
 #include "../src/flash.h"
 #include "../src/fw.h"
+#include "../src/guard.h"
 #include "../src/import.h"
 #include "../src/md5.h"
 #include "../src/omci.h"
@@ -1267,6 +1270,144 @@ static void test_fw_banks(void)
 
 /* ---- storm drift (the daemon's re-assert check) ---- */
 
+/* ---- trial guard ---- */
+
+static const char *net_tcp, *net_tcp6;
+static int omci_pid;
+
+static long net_read(void *ctx, const char *path, char *buf, unsigned long cap)
+{
+	const char *s = !strcmp(path, "/proc/net/tcp") ? net_tcp :
+			!strcmp(path, "/proc/net/tcp6") ? net_tcp6 : NULL;
+	size_t n;
+
+	(void)ctx;
+	if (!s)
+		return -2;
+	n = strlen(s) < cap ? strlen(s) : cap;
+	memcpy(buf, s, n);
+	return (long)n;
+}
+
+static int net_pid(void *ctx, const char *comm)
+{
+	(void)ctx;
+	return strcmp(comm, "omci_app") ? 0 : omci_pid;
+}
+
+static void test_guard(void)
+{
+	static const char hdr[] = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "
+				  "retrnsmt   uid  timeout inode\n";
+	static char tcp[512];
+	struct hw_ro h = { 0 };
+	struct gstate g;
+	struct ghealth x;
+	char why[128];
+
+	h.read_file = net_read;
+	h.find_pid = net_pid;
+	memset(&g, 0, sizeof(g));
+	g.st = G_ARMED;
+	g.armed = 1000;
+	g.timeout = 180;
+	g.omci = 1;
+	g.port = 22;
+
+	/* dropbear: LISTEN (0A) on 0x16 */
+	snprintf(tcp, sizeof(tcp), "%s"
+		 "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0\n", hdr);
+	net_tcp = tcp;
+	net_tcp6 = NULL;
+	omci_pid = 77;
+	guard_health(&h, &g, &x);
+	CHECK(x.ssh == 1 && x.omci == 1);
+	/* an established connection to 22 is not a listener; another port's listener isn't either */
+	snprintf(tcp, sizeof(tcp), "%s"
+		 "   0: 0101A8C0:0016 0201A8C0:C350 01 00000000:00000000 00:00000000 00000000     0\n"
+		 "   1: 00000000:0017 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0\n", hdr);
+	omci_pid = 0;
+	guard_health(&h, &g, &x);
+	CHECK(x.ssh == 0 && x.omci == 0);
+	/* tcp6 only */
+	net_tcp6 = "  sl  local_address                         remote_address                        st\n"
+		   "   0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A\n";
+	guard_health(&h, &g, &x);
+	CHECK(x.ssh == 1);
+	g.port = 2222;
+	guard_health(&h, &g, &x);
+	CHECK(x.ssh == 0);
+
+	/* decisions */
+	memset(&x, 0, sizeof(x));
+	CHECK(guard_decide(&g, &x, 0, 1010, why, sizeof(why)) == GA_WAIT);
+	CHECK(guard_decide(&g, &x, 1, 1010, why, sizeof(why)) == GA_REBOOT);
+	CHECK_STR(why, "odi init died before finishing");
+	x.init_done = 1;
+	x.init_rc = 1;
+	CHECK(guard_decide(&g, &x, 1, 1010, why, sizeof(why)) == GA_REBOOT);
+	CHECK_STR(why, "odi init exited with status 1");
+	x.init_rc = 0;
+	x.ssh = x.daemon = x.omci = 1;
+	CHECK(guard_decide(&g, &x, 1, 1010, why, sizeof(why)) == GA_OK);
+	CHECK(guard_decide(&g, &x, 1, 5000, why, sizeof(why)) == GA_OK); /* healthy wins over late */
+	x.omci = 0;
+	CHECK(guard_decide(&g, &x, 1, 1179, why, sizeof(why)) == GA_WAIT);
+	CHECK(guard_decide(&g, &x, 1, 1180, why, sizeof(why)) == GA_REBOOT);
+	CHECK_STR(why, "not healthy after 180 s: omci_app not running");
+	g.omci = 0;
+	CHECK(guard_decide(&g, &x, 1, 1180, why, sizeof(why)) == GA_OK);
+	x.ssh = x.daemon = 0;
+	x.init_done = 0;
+	CHECK(guard_decide(&g, &x, 0, 1180, why, sizeof(why)) == GA_REBOOT);
+	CHECK_STR(why, "not healthy after 180 s: odi init not finished, nothing listening on the SSH "
+		  "port, odi daemon not running");
+}
+
+/* The run lock must not leak into programs odi starts: omci_app (started
+ * under the lock by `config apply` and `odi init`) would hold it for its
+ * lifetime and every later odi command would block. */
+static void test_lock_cloexec(void)
+{
+	char dir[256], link[64], target[512];
+	const char *t = getenv("TMPDIR");
+	int fd, found = 0;
+
+	snprintf(dir, sizeof(dir), "%s/odi-lock-XXXXXX", t ? t : ".");
+	CHECK(mkdtemp(dir) != NULL);
+	setenv("ODI_RUN_DIR", dir, 1); /* P_RUNDIR and P_LOCK are not cached yet */
+	CHECK(lock_run() == 0);
+	for (fd = 3; fd < 256; fd++) {
+		ssize_t n;
+
+		snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+		if ((n = readlink(link, target, sizeof(target) - 1)) <= 0)
+			continue;
+		target[n] = 0;
+		if (strstr(target, "/lock") && strstr(target, strrchr(dir, '/') + 1)) {
+			found = 1;
+			CHECK(fcntl(fd, F_GETFD) & FD_CLOEXEC);
+		}
+	}
+	CHECK(found);
+	unlock_run();
+	CHECK(lock_try_run() == 0);
+	for (fd = 3; fd < 256; fd++) {
+		ssize_t n;
+
+		snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+		if ((n = readlink(link, target, sizeof(target) - 1)) > 0) {
+			target[n] = 0;
+			if (strstr(target, "/lock") && strstr(target, strrchr(dir, '/') + 1))
+				CHECK(fcntl(fd, F_GETFD) & FD_CLOEXEC);
+		}
+	}
+	unlock_run();
+	snprintf(target, sizeof(target), "%s/lock", dir);
+	unlink(target);
+	rmdir(dir);
+}
+
 static void test_storm_drift(void)
 {
 	struct hw *h = fake_hw();
@@ -1304,6 +1445,8 @@ int main(void)
 	test_import();
 	test_fw_banks();
 	test_storm_drift();
+	test_guard();
+	test_lock_cloexec();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }

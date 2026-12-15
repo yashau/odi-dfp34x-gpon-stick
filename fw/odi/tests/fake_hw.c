@@ -145,15 +145,28 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 		    "mtd0: 00040000 00001000 \"boot\"\n"
 		    "mtd1: 00000400 00001000 \"env\"\n";
 	if (!strcmp(path, "/dev/mtd1")) {
-		/* FAKE_TRYACTIVE: sw_tryactive (stock: 2, no trial armed) */
-		static const char vars[] = "bootdelay=1\0sw_active=0\0sw_commit=0\0sw_version0=V1\0";
-		const char *ta = getenv("FAKE_TRYACTIVE");
+		/* FAKE_TRYACTIVE: sw_tryactive (stock: 2, no trial armed);
+		 * FAKE_COMMIT: sw_commit (default 0) */
+		static const char vars[] = "bootdelay=1\0sw_active=0\0sw_version0=V1\0";
+		const char *ta = getenv("FAKE_TRYACTIVE"), *cm = getenv("FAKE_COMMIT");
+		size_t o = 4 + sizeof(vars) - 1;
+		char cf[8];
+		long cn;
 		uint32_t c;
+
+		/* or ODI_FAKE_ROOT/fake/sw_commit, which a test can change while
+		 * a process runs */
+		if ((cn = root_file("/fake/sw_commit", cf, sizeof(cf) - 1)) > 0) {
+			cf[cn] = 0;
+			cf[strcspn(cf, "\n")] = 0;
+			cm = cf;
+		}
 
 		memset(envblob, 0, sizeof(envblob));
 		memcpy(envblob + 4, vars, sizeof(vars));
+		o += (size_t)snprintf((char *)envblob + o, 32, "sw_commit=%s", cm ? cm : "0") + 1;
 		if (ta)
-			snprintf((char *)envblob + 4 + sizeof(vars) - 1, 32, "sw_tryactive=%s", ta);
+			snprintf((char *)envblob + o, 32, "sw_tryactive=%s", ta);
 		c = crc32_ieee(envblob + 4, sizeof(envblob) - 4);
 		envblob[0] = (unsigned char)c;
 		envblob[1] = (unsigned char)(c >> 8);
@@ -244,6 +257,8 @@ static int fk_insmod(void *ctx, const char *path)
 {
 	(void)ctx;
 	logf_("insmod %s%s", path, "");
+	if (getenv("FAKE_CRASH")) /* `odi init` dying half-way */
+		_exit(139);
 	return 0;
 }
 
