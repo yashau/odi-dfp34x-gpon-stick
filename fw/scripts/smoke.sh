@@ -31,6 +31,7 @@ t_touch() { bb touch "$TMP/f" && bb stat -c %s "$TMP/f"; }
 t_sha() { printf 'abc' | bb sha256sum | bb cut -d' ' -f1; }
 t_key() { db dropbearkey -t ed25519 -f "$TMP/k" > /dev/null 2>&1 && db dropbearkey -y -f "$TMP/k" | bb cut -d' ' -f1 | bb grep ssh-; }
 t_dbver() { db dropbear -V 2>&1 | bb head -n 1; }
+t_norsa() { db dropbearkey -t rsa -f "$TMP/r" 2>&1 | bb grep -c "Unknown key type 'rsa'"; }
 
 check "busybox echo" ok bb echo ok
 # shellcheck disable=SC2016 # expanded by the busybox shell, not this one
@@ -42,6 +43,7 @@ check "od" "0000000 141 142" t_od
 check "touch + stat" 0 t_touch
 check "sha256sum" ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad t_sha
 check "dropbearkey ed25519" ssh-ed25519 t_key
+check "dropbearkey: no RSA" 1 t_norsa
 check "dropbear -V" "Dropbear v$(src_version dropbear)" t_dbver
 
 # odi against a temp config dir (ODI_CONFIG_DIR, ODI_RUN_DIR instead of
