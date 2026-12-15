@@ -51,7 +51,10 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	if (k == RT_NCALLS || rt_calls[k].len != len)
 		return -EINVAL;
 	switch (k) {
-	case RT_PON_STATUS: rt_put32(b, 5); break;
+	case RT_PON_STATUS:
+		rt_put32(b, fake.pon ? (uint32_t)fake.pon : getenv("FAKE_PON") ?
+			 (uint32_t)str_num(getenv("FAKE_PON"), 0, 255) : 5);
+		break;
 	case RT_ALARM: rt_put32(b + 4, rt_be32(b) == 5 ? 1 : 0); break; /* SD raised */
 	case RT_SERIAL: memcpy(b, "ABCD\x12\x34\x56\x78", 8); break;
 	case RT_PON_MODE: rt_put32(b + 0x40, 1); break;
@@ -87,6 +90,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_STORM_EN_GET: memcpy(b + 0x20, "\1\1\0\1\0\0\1", 7); break;
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
 	case RT_DEVINFO: rt_put32(b + 0xb4, fake.meters ? fake.meters : 8); break;
+	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
 	default: break;
 	}
 	return 0;
@@ -107,6 +111,8 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 		memcpy(fake.sets[fake.nsets].buf, buf, len);
 		fake.nsets++;
 	}
+	if (k == RT_PORT_ADMIN_SET && rt_be32((const uint8_t *)buf) == RT_PORT_LAN)
+		fake.port_down = !rt_be32((const uint8_t *)buf + 0x18);
 	logf_("set %d len %u", opt, len);
 	return fake.set_rc;
 }

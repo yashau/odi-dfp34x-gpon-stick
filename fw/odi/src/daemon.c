@@ -11,6 +11,9 @@
  *               the confirm rolls back)
  *   every 10 s  storm control re-asserted if OMCI changed the port
  *               enables (switch.enforce_storm_control)
+ *   every pass  the status snapshot, events (syslog, SNMP traps) and the
+ *               host link drop, outside the lock (snmp_agent.c); the
+ *               1 s sleep answers SNMP requests
  *
  * The applied config is re-read only when applied.toml changes. The
  * hardware is touched only under the run-directory lock (skipped for a
@@ -28,6 +31,8 @@
 
 #include "apply.h"
 #include "ctl.h"
+#include "events.h"
+#include "snmp_agent.h"
 #include "util.h"
 
 static volatile sig_atomic_t stop;
@@ -46,20 +51,22 @@ struct dstate {
 	int cdr_resets;  /* in the current no-sync episode */
 };
 
-static void reload(struct dstate *d, FILE *o)
+/* Returns 1 when applied.toml was (re)read. */
+static int reload(struct dstate *d, FILE *o)
 {
 	struct stat st;
 	long long m = stat(odi_path(P_APPLIED), &st) == 0 ? (long long)st.st_mtime * 1000000000LL +
 								 st.st_mtim.tv_nsec : -1;
 
 	if (d->have_cfg && m == d->applied_mtime)
-		return;
+		return 0;
 	if (load_applied(&ca) < 0) {
 		fprintf(o, "odi daemon: applied config unreadable; using defaults\n");
 		cfg_init(&ca);
 	}
 	d->applied_mtime = m;
 	d->have_cfg = 1;
+	return 1;
 }
 
 static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
@@ -87,9 +94,12 @@ static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate 
 
 	if (!*cfg_str(&ca, K("identity.gpon_sn")) || (s->st == CS_TRIAL && s->mac)) {
 		d->omci_gone = 0;
+		ev_stat.omci_pid = -1; /* not supervised: not reported */
 		return;
 	}
-	if (h->find_pid(h->ctx, "omci_app") > 0) {
+	ev_stat.omci_pid = h->find_pid(h->ctx, "omci_app");
+	ev_stat.omci_checks++; /* events.c: a new check to look at */
+	if (ev_stat.omci_pid > 0) {
 		d->omci_gone = 0;
 		return;
 	}
@@ -97,6 +107,7 @@ static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate 
 		return;
 	fprintf(o, "odi daemon: omci_app is not running; starting it\n");
 	apply_omci(&ca, h, o);
+	ev_stat.omci_restarts++;
 	d->last_restart = now;
 	d->omci_gone = 0;
 }
@@ -133,11 +144,14 @@ int odi_daemon(const struct hw *h, int passes, FILE *o)
 		return err1("%s: %s", odi_path(P_DAEMONPID), strerror(errno));
 	fprintf(o, "odi daemon: started\n");
 	fflush(o);
+	agent_start(h, o);
 	for (n = 1; !stop && (!passes || n <= passes); n++) {
 		struct cstate s;
+		int locked = 0, reloaded = 0;
 
 		if (lock_try_run() == 0) {
-			reload(&d, o);
+			locked = 1;
+			reloaded = reload(&d, o);
 			state_load(&s);
 			if (n % 2 == 0)
 				pass_link(h, &d, o);
@@ -152,13 +166,12 @@ int odi_daemon(const struct hw *h, int passes, FILE *o)
 				pass_storm(h, o);
 			unlock_run();
 		}
+		agent_pass(h, n, locked ? &s : NULL, reloaded, o);
 		fflush(o);
-		if (!passes) {
-			struct timespec ts = { 1, 0 };
-
-			nanosleep(&ts, NULL);
-		}
+		if (!passes)
+			agent_wait(1000);
 	}
+	agent_stop(h, o);
 	unlink(odi_path(P_DAEMONPID));
 	fprintf(o, "odi daemon: stopped\n");
 	return 0;
