@@ -223,13 +223,12 @@ enough to delay OMCI past the OLT's timeouts.
 | `lib/features/internal/*.so`, `lib/modules/features/*.ko` | 314,167 | `libomci_fal` loads them from `omci_custom_opt.conf` (`bdp_00000080`, `me_00100000` …) |
 | `lib/modules/omcidrv.ko`, `pf_rg.ko` | 269,130 | OMCI kernel side and its RG platform |
 | uClibc 0.9.30.3 (`ld`, `libc`, `libpthread`, `libdl`, `libm`, `librt`), `libgcc_s` | 413,943 | for the kept vendor binaries |
-| `bin/busybox` + applet links | 330,816 | shell, `mount`, `mdev`, `insmod`, `ifconfig`, `vconfig` … |
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
-| `bin/brctl`, `bin/flash_eraseall` | 27,212 | bridge setup, upgrades |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
 | new: `bin/odi` | 170,668 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | ~400 KB | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
+| new: `bin/busybox` + applet links | ~830 KB | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
 ## What is dropped
 
@@ -269,7 +268,10 @@ life of the mount, so its fixed cost is four blocks: 1 MiB at the stock
 256 KiB, 512 KiB at 128 KiB, and 4 MiB with the 1 MiB blocks that
 [tools/build-rootfs.sh](../tools/build-rootfs.sh) and the SSH firmware
 currently use. Smaller blocks also mean less to decompress per page fault. The
-128 KiB image still leaves 1.47 MB free. Realtek's LZMA squashfs may differ
+128 KiB image still leaves 1.47 MB free by this estimate; the image
+`fw/build-image.sh` builds from a stock `r1` dump measures 1,417,216 bytes,
+1,155,072 free (the static BusyBox, 826 KB, is larger than the stock one it
+replaces). Realtek's LZMA squashfs may differ
 from mainline here; the live SSH-image stick shows 8 MB of unreclaimable slab,
 and comparing it with the stock bank settles it
 ([Verify](#verify-on-a-stick)).
