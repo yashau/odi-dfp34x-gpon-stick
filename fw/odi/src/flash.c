@@ -26,6 +26,13 @@ const char *const flash_keys[] = {
  * the answer for identity.mac = "auto" when no stock setting exists. */
 #define SDK_MAC "00e04c867001"
 
+/* The stock MAC is used only with its key: a MAC that is not the SDK's
+ * without a matching MAC_KEY makes omci_app exit ("mac_check fail"). */
+static int xml_pair(const struct xmlvals *x)
+{
+	return x && x->found[X_MAC] && x->found[X_MAC_KEY] && x->v[X_MAC_KEY][0];
+}
+
 static int put(char *out, size_t cap, const char *key, const char *val)
 {
 	return snprintf(out, cap, "%s=%s", key, val) < (int)cap ? 0 : -1;
@@ -80,7 +87,7 @@ int flash_get(const char *key, const struct cfg *c, const struct omci_vers *v,
 
 		s = cfg_str(c, K("identity.mac"));
 		if (!strcmp(s, "auto"))
-			return put(out, cap, key, x && x->found[X_MAC] ? x->v[X_MAC] : SDK_MAC);
+			return put(out, cap, key, xml_pair(x) ? x->v[X_MAC] : SDK_MAC);
 		for (k = 0; k < 6; k++) {
 			hex[k * 2] = s[k * 3];
 			hex[k * 2 + 1] = s[k * 3 + 1];
@@ -91,7 +98,7 @@ int flash_get(const char *key, const struct cfg *c, const struct omci_vers *v,
 	if (!strcmp(key, "MAC_KEY")) {
 		s = cfg_str(c, K("identity.mac_key"));
 		if (!strcmp(s, "auto"))
-			s = x && x->found[X_MAC] && x->found[X_MAC_KEY] ? x->v[X_MAC_KEY] : "";
+			s = xml_pair(x) ? x->v[X_MAC_KEY] : "";
 		return put(out, cap, key, s);
 	}
 	/* Not settings in odi.toml: the configd program defaults. */
