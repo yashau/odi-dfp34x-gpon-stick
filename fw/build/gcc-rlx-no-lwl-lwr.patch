@@ -1,0 +1,18 @@
+GCC: never emit lwl/lwr/swl/swr. The stick's Realtek RLX core lacks them, and
+GCC otherwise uses them for unaligned accesses (packed structs, merged byte
+loads). With ISA_HAS_LWL_LWR false GCC takes the byte-wise path it already has
+for MIPS R6. musl-cross-make applies it from patches/gcc-9.4.0/.
+
+--- a/gcc/config/mips/mips.h
++++ b/gcc/config/mips/mips.h
+@@ -1149,7 +1149,9 @@
+ 				      && (MODE) == V2SFmode))		\
+ 				 && !TARGET_MIPS16)
+ 
+-#define ISA_HAS_LWL_LWR		(mips_isa_rev <= 5 && !TARGET_MIPS16)
++/* Realtek RLX (Lexra) cores have no lwl/lwr/swl/swr: never emit them.
++   Unaligned accesses then use the byte-wise path GCC has for MIPS R6.  */
++#define ISA_HAS_LWL_LWR		0
+ 
+ #define ISA_HAS_IEEE_754_LEGACY	(mips_isa_rev <= 5)
+ 
