@@ -216,16 +216,19 @@ scan-objs:
 
 CPPCHECK_FLAGS = --enable=all --inconclusive --check-level=exhaustive --error-exitcode=1 \
 	--std=c99 --platform=unix64 --library=posix --inline-suppr --quiet \
-	--suppressions-list=cppcheck.supp -D_GNU_SOURCE -I src -I tests \
-	--cppcheck-build-dir=$(B)/cppcheck
+	--suppressions-list=cppcheck.supp -D_GNU_SOURCE -I src -I tests
+# A fresh build dir per run (it holds the whole-program data that
+# unusedFunction needs): a cached result for an unchanged file would leave
+# that file's suppressions unmatched, and cppcheck reports those.
 cppcheck:
-	@mkdir -p $(B)/cppcheck
-	$(CPPCHECK) $(CPPCHECK_FLAGS) $(ODI_SRC)
+	@rm -rf $(B)/cppcheck; mkdir -p $(B)/cppcheck/real $(B)/cppcheck/fake
+	$(CPPCHECK) $(CPPCHECK_FLAGS) --cppcheck-build-dir=$(B)/cppcheck/real $(ODI_SRC)
 	@# In the fake-backend build hw_linux() has no caller: odi_hw() is the
 	@# fake's there (the real build above does call it). The fake's
 	@# callbacks take what struct hw's function pointers declare, so their
 	@# parameters cannot be made const alone.
-	$(CPPCHECK) $(CPPCHECK_FLAGS) --suppress=unusedFunction:src/hw_linux.c \
+	$(CPPCHECK) $(CPPCHECK_FLAGS) --cppcheck-build-dir=$(B)/cppcheck/fake \
+		--suppress=unusedFunction:src/hw_linux.c \
 		--suppress=constParameterCallback:tests/fake_hw.c -DODI_FAKE_HW $(ODI_SRC) tests/unit.c tests/fake_hw.c \
 		$(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c
 
