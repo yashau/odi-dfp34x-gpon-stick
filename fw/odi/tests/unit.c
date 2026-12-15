@@ -1489,6 +1489,8 @@ static void test_storm_drift(void)
 	CHECK(storm_drift(&c1, &h->rt.ro) == 8);
 }
 
+#include "unit_snmp.c"
+
 int main(void)
 {
 	test_toml();
@@ -1511,6 +1513,7 @@ int main(void)
 	test_storm_drift();
 	test_guard();
 	test_lock_cloexec();
+	test_snmp();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }

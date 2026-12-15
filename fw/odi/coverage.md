@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 136 | 73 | 220 | 1259 | 1688 |
-| 2c3 | 133 | 63 | 212 | 970 | 1378 |
-| either (rows) | 146 | 86 | 220 | 1284 | 1736 |
+| 2iy3 | 143 | 71 | 220 | 1258 | 1692 |
+| 2c3 | 140 | 62 | 212 | 968 | 1382 |
+| either (rows) | 153 | 84 | 220 | 1283 | 1740 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -25,18 +25,18 @@ do not edit. Method, SerDes tables, batches and decisions:
 | module-param | 2 | 0 | 0 | 19 |
 | igmp_gpon.conf | 2 | 4 | 0 | 4 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 28 | 22 | 0 | 150 |
+| mib-cs | 29 | 21 | 0 | 150 |
 | mib-hs | 10 | 1 | 0 | 51 |
 | mib-rs | 0 | 0 | 1 | 11 |
 | mib-chain | 0 | 4 | 0 | 18 |
-| proc | 3 | 9 | 18 | 49 |
+| proc | 3 | 8 | 18 | 50 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
 | daemon | 1 | 2 | 0 | 6 |
-| odi | 6 | 0 | 0 | 0 |
+| odi | 10 | 0 | 0 | 0 |
 | serdes | 12 | 5 | 0 | 0 |
-| rtdrv | 17 | 34 | 194 | 945 |
+| rtdrv | 19 | 34 | 194 | 943 |
 
 ### Class b: proposed keys, by batch
 
@@ -70,7 +70,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `system.timezone` | str | POSIX TZ | "" | /etc/TZ | live | both | mib-cs DST_ENABLED, mib-cs NTP_TIMEZONE_DB_INDEX, mib-cs POSIX_TZ_STRING |
 | `management.extra_addresses` | list | 0..4 CIDR, optional @vid | [] | br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2) | live+confirm | both | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, mib-cs LAN_VLAN_ID2 |
 | `system.ntp_servers` | list | 0..4 host names/addresses | [] | busybox ntpd (needs the applet) | live | 2iy3 | mib-cs NTP_ENABLED, mib-cs NTP_SERVER_HOST1, mib-cs NTP_SERVER_HOST2, mib-cs NTP_SERVER_ID |
-| `system.reboot_schedule` | str | HH:MM or empty | "" | odi daemon | live | both | mib-cs REBOOT_TIME |
 | `system.syslog_server` | str | host[:port] or empty | "" | busybox syslogd -R (needs the applet) | live | both | mib-cs SYSLOG, mib-cs SYSLOG_LOG_LEVEL |
 
 #### loop-detect
@@ -100,16 +99,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `host.duplex` | enum | auto\|full\|half | "auto" | rtk_port_macForceAbility_set (port 0) | live+confirm | both | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 | `host.flow_control` | enum | auto\|on\|off | "auto" | rtk_port_macForceAbility_set (port 0) | live+confirm | both | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 
-#### qos-rate
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `rg.rate_limit` | table | broadcast\|unknown_da\|unlearned_sa\|arp_request\|ipv4_mcast = rate + ports | off (verify) | /proc/rg/* rate-limit entries (names from `ls /proc/rg`) | live | 2iy3 | proc /proc/rg/<rate limits> |
-| `switch.rate_limit.include_ifg` | bool |  | chip default (read on a stick) | rtk_rate_port{Igr,Egr}BandwidthCtrlIncludeIfg_set | live | both | rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_set |
-| `switch.rate_limit.egress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portEgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set |
-| `switch.rate_limit.ports` | list | lan\|pon | ["lan"] | which ports the limits apply to | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set, rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
-| `switch.rate_limit.ingress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portIgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
-
 #### serdes
 
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
@@ -127,6 +116,15 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `switch.flush_on_link_down` | bool |  | chip default (read on a stick) | rtk_l2_flushLinkDownPortAddrEnable_set | live | both | rtdrv rtk_l2_flushLinkDownPortAddrEnable_set |
 | `switch.learning_limit_action` | enum | forward\|drop\|trap | "forward" | rtk_l2_portLimitLearningCntAction_set | live | both | rtdrv rtk_l2_limitLearningCntAction_set, rtdrv rtk_l2_limitLearningEntryAction_set, rtdrv rtk_l2_portLimitLearningCntAction_set |
 | `switch.learning_limit` | int | 0..2048, 0 = unlimited | 0 | rtk_l2_portLimitLearningCnt_set (port 0) | live | both | rtdrv rtk_l2_limitLearningCnt_set, rtdrv rtk_l2_portLimitLearningCnt_set |
+
+#### qos-rate
+
+| Key | Type | Range | Default | Backend | Apply | Device | Covers |
+|---|---|---|---|---|---|---|---|
+| `switch.rate_limit.include_ifg` | bool |  | chip default (read on a stick) | rtk_rate_port{Igr,Egr}BandwidthCtrlIncludeIfg_set | live | both | rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_set |
+| `switch.rate_limit.egress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portEgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set |
+| `switch.rate_limit.ports` | list | lan\|pon | ["lan"] | which ports the limits apply to | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set, rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
+| `switch.rate_limit.ingress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portIgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
 
 ### Class a: covered by existing keys
 
@@ -169,6 +167,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `omci.log` | mib-cs OMCI_LOGFILE |
 | `omci.log_mask` | mib-cs OMCI_LOGFILE_MASK |
 | `omci.olt_mode` | mib-cs OMCI_OLT_MODE |
+| `snmp.sys_name` | mib-cs SNMP_SYS_NAME |
 | `system.watchdog` | proc /proc/watchdog/watchdog_flag, boot rc34 watchdog |
 | `switch.storm_control.broadcast,switch.storm_control.unknown_unicast,switch.storm_control.unknown_multicast,switch.storm_control.multicast,switch.storm_control.unit,switch.storm_control.ports` | 2iy3 boot Init_rg_api storm control, rtdrv rtk_rate_shareMeterMode_get, rtdrv rtk_rate_shareMeterMode_set, rtdrv rtk_rate_shareMeter_get, rtdrv rtk_rate_shareMeter_set, rtdrv rtk_rate_stormControlEnable_get, rtdrv rtk_rate_stormControlEnable_set, rtdrv rtk_rate_stormControlMeterIdx_get, rtdrv rtk_rate_stormControlMeterIdx_set, rtdrv rtk_rate_stormControlPortEnable_get, rtdrv rtk_rate_stormControlPortEnable_set |
 | `pon.cdr_reset` | daemon pondetect: CDR reset, rtdrv rtk_ponmac_serdesCdr_reset |
@@ -178,6 +177,11 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `switch.enforce_storm_control` | odi storm-control re-assert loop (examples rc.local) |
 | `system.trial_timeout` | odi trial guard: health deadline of a new bank |
 | `system.trial_omci` | odi trial guard: omci_app required for a healthy trial |
+| `snmp.enable,snmp.community,snmp.listen,snmp.port,snmp.allowed_sources` | odi SNMP agent (v2c, read-only) |
+| `snmp.sys_name,snmp.sys_location,snmp.sys_contact` | odi SNMP system group |
+| `snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low` | odi event traps (GPON, alarms, OMCI app, config, RX power) |
+| `pon.link_drop.enable,pon.link_drop.grace,pon.link_drop.hold_down` | odi host link drop while the PON is down |
+| `pon.link_drop.enable` | rtdrv rtk_port_adminEnable_get, rtdrv rtk_port_adminEnable_set |
 | `switch.max_frame` | rtdrv rtk_switch_maxPktLenByPort_get, rtdrv rtk_switch_maxPktLenByPort_set |
 
 ### Class c: read-only state (odi show, metrics)
@@ -199,17 +203,20 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | uboot-env | as sw_version0 | sw_version1 |
 | both | uboot-env | bank 0 validity (omci_app) | sw_valid0 |
 | both | uboot-env | as sw_valid0 | sw_valid1 |
-| both | rtdrv | GPON state/counters (odi show pon) | rtk_gpon_aesKeySwitch_get, rtk_gpon_alarmStatus_get, rtk_gpon_autoBoh_get, rtk_gpon_autoTcont_get, rtk_gpon_berInterval_get, rtk_gpon_broadcastPass_get, rtk_gpon_dbruBlockSize_get, rtk_gpon_devInfo_show, rtk_gpon_dsFecSts_get, rtk_gpon_dsFlow_get, rtk_gpon_dsFlow_show, rtk_gpon_eqdOffset_get, rtk_gpon_extMsg_get, rtk_gpon_flowCounter_get, rtk_gpon_flowCounter_show, rtk_gpon_globalCounter_get, rtk_gpon_globalCounter_show, rtk_gpon_gtc_show, rtk_gpon_macEntry_get, rtk_gpon_macFilterMode_get, rtk_gpon_macTable_show, rtk_gpon_mcForceMode_get, rtk_gpon_multicastAddrCheck_get, rtk_gpon_nonMcastPass_get, rtk_gpon_parameter_get, rtk_gpon_password_get, rtk_gpon_ponStatus_get, rtk_gpon_powerLevel_get, rtk_gpon_ppsCnt_readClear, rtk_gpon_rdi_get, rtk_gpon_rogueSdCnt_get, rtk_gpon_serialNumber_get, rtk_gpon_tcontCounter_get, rtk_gpon_tcontCounter_show, rtk_gpon_tcont_get, rtk_gpon_tcont_show, rtk_gpon_usFecSts_get, rtk_gpon_usFlow_get, rtk_gpon_usFlow_show, rtk_gpon_version_show |
+| both | rtdrv | GPON state/counters (odi show pon) | rtk_gpon_aesKeySwitch_get, rtk_gpon_autoBoh_get, rtk_gpon_autoTcont_get, rtk_gpon_berInterval_get, rtk_gpon_broadcastPass_get, rtk_gpon_dbruBlockSize_get, rtk_gpon_devInfo_show, rtk_gpon_dsFecSts_get, rtk_gpon_dsFlow_get, rtk_gpon_dsFlow_show, rtk_gpon_eqdOffset_get, rtk_gpon_extMsg_get, rtk_gpon_flowCounter_get, rtk_gpon_flowCounter_show, rtk_gpon_globalCounter_get, rtk_gpon_globalCounter_show, rtk_gpon_gtc_show, rtk_gpon_macEntry_get, rtk_gpon_macFilterMode_get, rtk_gpon_macTable_show, rtk_gpon_mcForceMode_get, rtk_gpon_multicastAddrCheck_get, rtk_gpon_nonMcastPass_get, rtk_gpon_parameter_get, rtk_gpon_password_get, rtk_gpon_powerLevel_get, rtk_gpon_ppsCnt_readClear, rtk_gpon_rdi_get, rtk_gpon_rogueSdCnt_get, rtk_gpon_tcontCounter_get, rtk_gpon_tcontCounter_show, rtk_gpon_tcont_get, rtk_gpon_tcont_show, rtk_gpon_usFecSts_get, rtk_gpon_usFlow_get, rtk_gpon_usFlow_show, rtk_gpon_version_show |
+| both | rtdrv | GPON state/counters (odi show pon, SNMP ODI-MIB odiGpon) | rtk_gpon_alarmStatus_get, rtk_gpon_ponStatus_get, rtk_gpon_serialNumber_get |
 | both | rtdrv | emulated SFP EEPROM contents | rtk_i2c_eepMirror_get, rtk_i2c_eepMirror_read |
 | both | rtdrv | MAC table / learning state (odi show mac-table) | rtk_l2_addr_get, rtk_l2_camState_get, rtk_l2_extMemberConfig_get, rtk_l2_extPortEgrFilterMask_get, rtk_l2_flushLinkDownPortAddrEnable_get, rtk_l2_illegalPortMoveAction_get, rtk_l2_ip6mcReservedAddrEnable_get, rtk_l2_ipMcastAddr_get, rtk_l2_ipmcGroupExtMemberIdx_get, rtk_l2_ipmcGroupExtPortmask_get, rtk_l2_ipmcGroupLookupMissHash_get, rtk_l2_ipmcGroup_get, rtk_l2_ipmcMode_get, rtk_l2_ipmcSipFilter_get, rtk_l2_ipmcVlanMode_get, rtk_l2_ipv6mcMode_get, rtk_l2_learningCnt_get, rtk_l2_limitLearningCntAction_get, rtk_l2_limitLearningCnt_get, rtk_l2_limitLearningEntryAction_get, rtk_l2_limitLearningOverStatus_clear, rtk_l2_limitLearningOverStatus_get, rtk_l2_limitLearningPortMask_get, rtk_l2_lookupMissAction_get, rtk_l2_lookupMissFloodPortMask_get, rtk_l2_mcastAddr_get, rtk_l2_newMacOp_get, rtk_l2_nextValidAddrOnPort_get, rtk_l2_nextValidAddr_get, rtk_l2_nextValidEntry_get, rtk_l2_nextValidIpMcastAddr_get, rtk_l2_nextValidMcastAddr_get, rtk_l2_portAgingEnable_get, rtk_l2_portIpmcAction_get, rtk_l2_portLearningCnt_get, rtk_l2_portLimitLearningCntAction_get, rtk_l2_portLimitLearningCnt_get, rtk_l2_portLimitLearningOverStatus_clear, rtk_l2_portLimitLearningOverStatus_get, rtk_l2_portLookupMissAction_get, rtk_l2_srcPortEgrFilterMask_get, rtk_l2_vidUnmatchAction_get |
-| both | rtdrv | PON MAC state (odi show pon/optics) | rtk_ponmac_bwThreshold_get, rtk_ponmac_egrBandwidthCtrlRate_get, rtk_ponmac_egrScheduleIdRate_get, rtk_ponmac_flow2Queue_get, rtk_ponmac_linkState_get, rtk_ponmac_losState_get, rtk_ponmac_mode_get, rtk_ponmac_queue_get, rtk_ponmac_schedulingType_get, rtk_ponmac_sidValid_get, rtk_ponmac_transceiver_get, rtk_ponmac_txDisGpioId_get, rtk_ponmac_txPowerGpioId_get |
+| both | rtdrv | PON MAC state (odi show pon/optics) | rtk_ponmac_bwThreshold_get, rtk_ponmac_egrBandwidthCtrlRate_get, rtk_ponmac_egrScheduleIdRate_get, rtk_ponmac_flow2Queue_get, rtk_ponmac_losState_get, rtk_ponmac_mode_get, rtk_ponmac_queue_get, rtk_ponmac_schedulingType_get, rtk_ponmac_sidValid_get, rtk_ponmac_txDisGpioId_get, rtk_ponmac_txPowerGpioId_get |
+| both | rtdrv | PON MAC state (odi show pon/optics, SNMP ODI-MIB odiGpon/odiOptics) | rtk_ponmac_linkState_get, rtk_ponmac_transceiver_get |
 | both | rtdrv | link state (odi show status) | rtk_port_cpuPortId_get, rtk_port_flowctrl_get, rtk_port_link_get, rtk_port_speedDuplex_get |
 | both | rtdrv | forced link state | rtk_port_macForceAbilityState_get, rtk_port_macForceAbility_get |
 | both | rtdrv | meter exceed flags | rtk_rate_shareMeterExceed_clear, rtk_rate_shareMeterExceed_get |
 | 2iy3 | rtdrv | state (duplicates direct calls) | rtk_rg_driverVersion_get, rtk_rg_interfaceMibCounter_get, rtk_rg_portMibInfo_get, rtk_rg_portStatus_get |
 | both | rtdrv | loop detection state | rtk_rldp_config_get, rtk_rldp_init, rtk_rldp_portConfig_get, rtk_rldp_portStatus_clear, rtk_rldp_portStatus_get, rtk_rldp_status_get |
-| both | rtdrv | counters (odi show counters) | rtk_stat_global_get, rtk_stat_global_getAll, rtk_stat_global_reset, rtk_stat_hostCnt_get, rtk_stat_log_get, rtk_stat_pktInfo_get, rtk_stat_port_get, rtk_stat_port_getAll, rtk_stat_port_reset |
+| both | rtdrv | counters (odi show counters) | rtk_stat_global_get, rtk_stat_global_getAll, rtk_stat_global_reset, rtk_stat_hostCnt_get, rtk_stat_log_get, rtk_stat_pktInfo_get, rtk_stat_port_getAll, rtk_stat_port_reset |
 | both | rtdrv | counter engine settings | rtk_stat_hostState_get, rtk_stat_logCtrl_get, rtk_stat_mibCntMode_get, rtk_stat_mibCntTagLen_get, rtk_stat_mibLatchTimer_get, rtk_stat_mibSyncMode_get, rtk_stat_rstCntValue_get |
+| both | rtdrv | counters (odi show counters; PON octets in SNMP ODI-MIB) | rtk_stat_port_get |
 | both | rtdrv | state for odi probe/show (debug) | rtk_svlan_c2s_get, rtk_svlan_deiKeepState_get, rtk_svlan_dmacVidSelForcedState_get, rtk_svlan_dmacVidSelState_get, rtk_svlan_enhancedFidEnable_get, rtk_svlan_enhancedFid_get, rtk_svlan_extPortPvid_get, rtk_svlan_fidEnable_get, rtk_svlan_fid_get, rtk_svlan_ipmc2s_get, rtk_svlan_l2mc2s_get, rtk_svlan_lookupType_get, rtk_svlan_memberPortEntry_get, rtk_svlan_memberPort_get, rtk_svlan_portSvid_get, rtk_svlan_priorityRef_get, rtk_svlan_priority_get, rtk_svlan_servicePort_get, rtk_svlan_sp2cPriority_get, rtk_svlan_sp2cUnmatchCtagging_get, rtk_svlan_sp2c_get, rtk_svlan_svlanFunctionEnable_get, rtk_svlan_tpidEnable_get, rtk_svlan_tpidEntry_get, rtk_svlan_trapPri_get, rtk_svlan_unmatchAction_get, rtk_svlan_untagAction_get, rtk_vlan_cfiKeepEnable_get, rtk_vlan_extPortProtoVlan_get, rtk_vlan_extPortPvid_get, rtk_vlan_extPort_get, rtk_vlan_extPortmaskCfg_get, rtk_vlan_extPortmaskIndex_get, rtk_vlan_fidMode_get, rtk_vlan_fid_get, rtk_vlan_keepType_get, rtk_vlan_leaky_get, rtk_vlan_lutSvlanHashState_get, rtk_vlan_policingEnable_get, rtk_vlan_policingMeterIdx_get, rtk_vlan_portAcceptFrameType_get, rtk_vlan_portEgrTagKeepType_get, rtk_vlan_portFid_get, rtk_vlan_portIgrFilterEnable_get, rtk_vlan_portLeaky_get, rtk_vlan_portPriority_get, rtk_vlan_portProtoVlan_get, rtk_vlan_portPvid_get, rtk_vlan_port_get, rtk_vlan_priorityEnable_get, rtk_vlan_priority_get, rtk_vlan_protoGroup_get, rtk_vlan_reservedVidAction_get, rtk_vlan_stg_get, rtk_vlan_tagModeIp4mc_get, rtk_vlan_tagModeIp6mc_get, rtk_vlan_tagMode_get, rtk_vlan_transparentEnable_get, rtk_vlan_vlanFunctionEnable_get |
 | both | rtdrv | chip info (odi show status) | rtk_switch_csExtId_get, rtk_switch_deviceInfo_get, rtk_switch_patch_info_get, rtk_switch_version_get |
 
@@ -254,8 +261,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-cs | DHCP server/client: router | DHCP_PORT_FILTER |
 | both | mib-cs | startup reads it for the router WAN set-up; no bridge-path use found | DIRECT_BRIDGE_MODE |
 | 2iy3 | mib-cs | router WAN DMAC-to-CVID translation (/proc/rg/wan_dmac2cvid_force_disabled) | DMAC2CVID_DISABLE |
-| both | mib-cs | router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision | DNS1, DNS2, DNS3, DNS_MODE |
-| 2iy3 | mib-cs | router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision | DNSV61, DNSV62, DNSV63, DNSV6_MODE, IPV6_LAN_IP_ADDR, LAN_IPV6_ADDR1, LAN_IPV6_ADDR2, LAN_IPV6_MODE1, LAN_IPV6_MODE2, LAN_IPV6_PREFIX_LEN1, LAN_IPV6_PREFIX_LEN2, LAN_IP_VERSION1, LAN_IP_VERSION2, V6_ADVCURHOPLIMIT, V6_ADVDEFAULTLIFETIME, V6_ADVLINKMTU, V6_ADVREACHABLETIME, V6_ADVRETRANSTIMER, V6_AUTONOMOUS, V6_IPF_IN_ACTION, V6_IPF_OUT_ACTION, V6_IPV6_ENABLE, V6_MANAGEDFLAG, V6_MAXRTRADVINTERVAL, V6_MINRTRADVINTERVAL, V6_ONLINK, V6_OTHERCONFIGFLAG, V6_PREFERREDLIFETIME, V6_PREFIX_ENABLE, V6_PREFIX_IP, V6_PREFIX_LEN, V6_PREFIX_MODE, V6_RDNSS1, V6_RDNSS2, V6_SENDADVERT, V6_ULAPREFIX, V6_ULAPREFIX_LEN, V6_ULAPREFIX_PREFER_TIME, V6_ULAPREFIX_VALID_TIME, V6_ULAPrefixEnable, V6_VALIDLIFETIME |
+| both | mib-cs | router DNS (DNS relay, WAN DNS servers) | DNS1, DNS2, DNS3, DNS_MODE |
+| 2iy3 | mib-cs | router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision | DNSV61, DNSV62, DNSV63, DNSV6_MODE, IPV6_LAN_IP_ADDR, LAN_IPV6_ADDR1, LAN_IPV6_ADDR2, LAN_IPV6_MODE1, LAN_IPV6_MODE2, LAN_IPV6_PREFIX_LEN1, LAN_IPV6_PREFIX_LEN2, LAN_IP_VERSION1, LAN_IP_VERSION2, V6_ADVCURHOPLIMIT, V6_ADVDEFAULTLIFETIME, V6_ADVLINKMTU, V6_ADVREACHABLETIME, V6_ADVRETRANSTIMER, V6_AUTONOMOUS, V6_IPF_IN_ACTION, V6_IPF_OUT_ACTION, V6_IPV6_ENABLE, V6_MANAGEDFLAG, V6_MAXRTRADVINTERVAL, V6_MINRTRADVINTERVAL, V6_ONLINK, V6_OTHERCONFIGFLAG, V6_PREFERREDLIFETIME, V6_PREFIX_ENABLE, V6_PREFIX_IP, V6_PREFIX_LEN, V6_PREFIX_MODE, V6_RDNSS1, V6_RDNSS2, V6_SENDADVERT, V6_ULAPREFIX, V6_ULAPREFIX_LEN, V6_ULAPREFIX_PREFER_TIME, V6_ULAPREFIX_VALID_TIME, V6_ULAPrefixEnable, V6_VALIDLIFETIME |
 | both | mib-cs | TR-069 over OMCI: out of scope | DUAL_MGMT_MODE |
 | both | mib-cs | web UI / telnet logins: odi is key-only SSH | E8BDUSER_NAME, E8BDUSER_PASSWORD, SUSER_NAME, SUSER_PASSWORD, USER_NAME, USER_PASSWORD |
 | both | mib-hs | EPON only; the image is GPON only | EPON_EXTONU_MODEL, EPON_ONU_MODEL, EPON_SILENT_MODE |
@@ -281,12 +288,12 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-hs | GPON/EPON auto-detect + reboot: off by design | PON_DETECT_ENABLE |
 | both | mib-hs | always GPON (EPON/fibre modes need hardware/firmware this image drops) | PON_MODE |
 | both | mib-cs | PPPoE: router | PROVINCE_TRAP_PPPOE_TRAFFIC |
+| both | mib-cs | scheduled reboot: owner decided not needed | REBOOT_TIME |
 | both | mib-hs | enables the Fiber Reset / factory-reset trigger: gone deliberately | RESTORE_DEFAULT_EN |
 | both | mib-rs | TR-069: out of scope | RS_CWMP_SESSION_END_TIME, RS_CWMP_SESSION_START_TIME |
 | both | mib-rs | web UI diagnostics runtime values | RS_PING_HOST, RS_PING_INTF, RS_TRACEROUTE_HOST, RS_TRACEROUTE_INTF |
 | both | mib-cs | TR-069: out of scope | RTK_DEVID_MANUFACTURER, RTK_DEVID_OUI, RTK_DEVID_PRODUCTCLASS, RTK_DEVINFO_HWVER, RTK_DEVINFO_SPECVER, RTK_DEVINFO_SWVER |
 | 2c3 | mib-cs | igmpd debug output | RTK_IGMP_DBGEN |
-| both | mib-cs | no SNMP agent in the image (owner decision whether SNMP is wanted) | SNMP_SYS_NAME |
 | both | mib-hs | web UI / telnet logins: odi is key-only SSH | SUPER_NAME, SUPER_PASSWORD |
 | both | mib-cs | web UI log display level | SYSLOG_DISPLAY_LEVEL |
 | both | mib-hs | factory (mass production) test | TEST_MAC_ADDR |
@@ -345,6 +352,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | proc | PPPoE: router | /proc/rg/gpon_pppoe_status, /proc/rg/pppoe_bc_passthrought_to_bindingWan |
 | 2iy3 | proc | hybrid router mode | /proc/rg/hybrid_pptp_portmask |
 | 2iy3 | proc | router WAN | /proc/rg/wan_dmac2cvid_force_disabled |
+| 2iy3 | proc | /proc/rg rate limits overlap storm control; owner decision | /proc/rg/<rate limits> |
 | 2iy3 | proc | not enumerable offline (no kernel image in the dump); RG tuning/debug; re-audit from `ls /proc/rg` on a stick | /proc/rg/<other ~130 entries> |
 | both | proc | debug: mirror OMCI to a port; candidate for an odi debug command, not config | /proc/omci/omciMirror |
 | both | proc | device mode, written by omci_app: fixed bridge | /proc/omci/devMode |
@@ -396,7 +404,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | LED state driven by the stack | rtk_pon_led_status_set |
 | both | rtdrv | T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows | rtk_ponmac_bwThreshold_set, rtk_ponmac_egrBandwidthCtrlRate_set, rtk_ponmac_egrScheduleIdRate_set, rtk_ponmac_flow2Queue_set, rtk_ponmac_init, rtk_ponmac_queueDrainOut_set, rtk_ponmac_queue_add, rtk_ponmac_queue_del, rtk_ponmac_schedulingType_set, rtk_ponmac_sidValid_set |
 | both | rtdrv | fixed GPON | rtk_ponmac_mode_set |
-| both | rtdrv | disabling the only LAN port locks management out; no use | rtk_port_adminEnable_get, rtk_port_adminEnable_set |
 | both | rtdrv | no copper PHY: port 0 is a SerDes to the host, port 2 the PON MAC | rtk_port_eeeEnable_get, rtk_port_eeeEnable_set, rtk_port_gigaLiteEnable_get, rtk_port_gigaLiteEnable_set, rtk_port_greenEnable_get, rtk_port_greenEnable_set, rtk_port_phyAutoNegoAbility_get, rtk_port_phyAutoNegoAbility_set, rtk_port_phyAutoNegoEnable_get, rtk_port_phyAutoNegoEnable_set, rtk_port_phyCrossOverMode_get, rtk_port_phyCrossOverMode_set, rtk_port_phyForceModeAbility_get, rtk_port_phyForceModeAbility_set, rtk_port_phyMasterSlave_get, rtk_port_phyMasterSlave_set, rtk_port_phyPowerDown_get, rtk_port_phyPowerDown_set, rtk_port_phyReg_get, rtk_port_phyReg_set, rtk_port_phyTestMode_get, rtk_port_phyTestMode_set, rtk_port_rtctResult_get, rtk_port_rtct_start |
 | both | rtdrv | chip internals, stock never sets them | rtk_port_enhancedFid_get, rtk_port_enhancedFid_set, rtk_port_init, rtk_port_specialCongestStatus_clear, rtk_port_specialCongestStatus_get, rtk_port_specialCongest_get, rtk_port_specialCongest_set |
 | both | rtdrv | port isolation is RG/OMCI plumbing; stock never sets it | rtk_port_isolationCtagPktConfig_get, rtk_port_isolationCtagPktConfig_set, rtk_port_isolationEntryExt_get, rtk_port_isolationEntryExt_set, rtk_port_isolationEntry_get, rtk_port_isolationEntry_set, rtk_port_isolationExtL34_get, rtk_port_isolationExtL34_set, rtk_port_isolationExt_get, rtk_port_isolationExt_set, rtk_port_isolationIpmcLeaky_get, rtk_port_isolationIpmcLeaky_set, rtk_port_isolationL34PktConfig_get, rtk_port_isolationL34PktConfig_set, rtk_port_isolationL34_get, rtk_port_isolationL34_set, rtk_port_isolationLeaky_get, rtk_port_isolationLeaky_set, rtk_port_isolationPortLeaky_get, rtk_port_isolationPortLeaky_set, rtk_port_isolation_get, rtk_port_isolation_set |
