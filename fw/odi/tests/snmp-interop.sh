@@ -45,7 +45,7 @@ EOF
 trapd=$(docker run -d --network host -u "$(id -u):$(id -g)" -v "$MIB:/mib:ro" -v "$T:/t" "$IMAGE" \
 	snmptrapd -f -C -c /t/snmptrapd.conf -Lf /t/traps -m +ODI-MIB -M +/mib \
 	"udp:127.0.0.1:$TPORT") || { echo "snmp-interop: snmptrapd" >&2; exit 1; }
-for i in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3 4 5 6 7 8 9 10; do
 	grep -q 'NET-SNMP version' "$T/traps" 2>/dev/null && break
 	sleep 1
 done
@@ -75,7 +75,7 @@ EOF
 ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_ROOT="$T/root" ODI_DEVLOG="$T/devlog" \
 	"$ODI" daemon --foreground >"$T/daemon" 2>&1 &
 dpid=$!
-for i in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3 4 5 6 7 8 9 10; do
 	grep -q 'SNMP agent on udp port' "$T/daemon" && break
 	sleep 1
 done
@@ -123,7 +123,7 @@ tools snmpset -v2c -c c0mm -r0 -t2 "127.0.0.1:$PORT" 1.3.6.1.2.1.1.5.0 s x >"$T/
 has 'noAccess' "$T/set"
 
 # traps: coldStart, then the fake's raised SD alarm
-for i in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3 4 5 6 7 8 9 10; do
 	grep -q 'odiAlarmRaised' "$T/traps" && break
 	sleep 1
 done
