@@ -35,7 +35,8 @@ fail() { echo "assemble: $*" >&2; exit 1; }
 for b in busybox dropbearmulti odi; do
 	[ -f "$OUT/$b" ] || fail "$OUT/$b missing: run fw/build.sh first"
 done
-sh "$FW/scripts/check-keys.sh" "$KEYS" || fail "authorized_keys rejected"
+grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-) ' "$KEYS" ||
+	fail "$KEYS has no public key (ssh-ed25519, ssh-rsa, ...)"
 
 # 1. The keep set, and nothing else, from the dump.
 mkdir -p "$WORK"
