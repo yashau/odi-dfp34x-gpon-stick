@@ -8,8 +8,7 @@
 # Checks (all in the lint image: fw/lint.sh <target>; see fw/README.md):
 #
 #   make check           everything CI runs: lint, sanitize, fuzz-ci, cov
-#   make lint            format-check, GCC -fanalyzer, clang-tidy, scan-build,
-#                        cppcheck
+#   make lint            GCC -fanalyzer, clang-tidy, scan-build, cppcheck
 #   make sanitize        the host tests under: ASan+UBSan with GCC and clang,
 #                        MSan (clang), Valgrind memcheck
 #   make fuzz-ci         every fuzzer for FUZZ_TIME (60) seconds, ASan+UBSan
@@ -17,6 +16,11 @@
 #   make afl FUZZER=toml [FUZZ_TIME=3600]    the same harness under AFL++
 #   make cov             llvm-cov report of the host tests (build/cov/)
 #   make format          clang-format the sources in place
+#   make format-check    fail if they are not formatted
+#
+# The format targets use mise's clang-format (mise.toml), not the lint
+# image's: formatting changes between clang-format versions, and mise pins
+# one that runs without Docker.
 #
 # Test builds use the host compilers (HOSTCC = GCC, CLANG).
 
@@ -232,7 +236,7 @@ format:
 format-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
 
-lint: format-check analyze tidy scan cppcheck
+lint: analyze tidy scan cppcheck
 
 # ---- fuzzing ----
 #

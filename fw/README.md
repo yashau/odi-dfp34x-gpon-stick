@@ -45,7 +45,7 @@ and runs make targets in it:
 
 ```sh
 fw/lint.sh                    # everything CI runs (make check)
-fw/lint.sh lint               # format-check, analyze, tidy, scan, cppcheck
+fw/lint.sh lint               # analyze, tidy, scan, cppcheck
 fw/lint.sh sanitize           # clang ASan+UBSan, MSan, Valgrind
 fw/lint.sh fuzz-ci            # every fuzzer for FUZZ_TIME seconds (60)
 fw/lint.sh cov                # coverage report
@@ -59,7 +59,7 @@ fw/lint.sh fuzz FUZZER=xml FUZZ_TIME=3600   # one long fuzzing run
 | `tidy` | clang-tidy with `fw/odi/.clang-tidy`. Each disabled check has a comment saying why. |
 | `scan` | clang's scan-build with the security, unix and nullability checkers. |
 | `cppcheck` | `--enable=all --inconclusive`; `fw/odi/cppcheck.supp` gives the reason for each suppression. |
-| `format-check` / `format` | clang-format with `fw/odi/.clang-format` (mise's clang-format, so it also runs without Docker). |
+| `format-check` / `format` | clang-format with `fw/odi/.clang-format`. These run on the host with mise's clang-format, not in the lint image: `mise exec -- make -C fw/odi format`. |
 | `test-clang`, `test-msan`, `test-valgrind` | the suites under clang ASan+UBSan (with implicit-conversion, local-bounds, nullability), MSan, and Valgrind memcheck (leaks, fds, origins). `sanitize` runs all three. |
 | `fuzz-ci`, `fuzz`, `afl` | libFuzzer harnesses `fuzz/fuzz_*.c`, one per untrusted-input parser: TOML config, vendor XML import, U-Boot env, the RTDRV and procfs decoders, CLI argv. `fuzz` runs one for as long as you like, `afl` runs it under AFL++. |
 | `cov` | llvm-cov over the host suites: `build/cov/report.txt`, `build/cov/html/`. |
@@ -76,6 +76,7 @@ refuses that call. With GCC and the clang-format from mise on the host,
 `make -C fw/odi test format-check` runs without Docker.
 
 CI runs each group as its own job: static, sanitize, fuzz and coverage. The
+format check runs in the lint job, with mise. The
 lint image is cached the same way as the builder image. The coverage HTML and
 the fuzz logs are uploaded as artifacts.
 
