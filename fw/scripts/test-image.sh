@@ -80,16 +80,18 @@ for no in /bin/boa /bin/diag /bin/configd /home/httpd /lib/libmib.so; do
 	if [ -f "$tree" ] && awk '{ print $2 }' "$tree" | grep -qx "$no"; then fail "lacks $no"; else pass "lacks $no"; fi
 done
 
-# The checks must catch a keep list that ships diag, and one that drops a
-# library a vendor binary needs.
-{ cat "$FW/image/keep"; echo bin/diag; } > "$D/keep.diag"
-if KEEP=$D/keep.diag sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/diag.log" 2>&1; then
-	fail "keep list with bin/diag rejected"
-elif grep -q 'must not ship: /bin/diag' "$D/diag.log"; then
-	pass "keep list with bin/diag rejected"
-else
-	cat "$D/diag.log" >&2; fail "keep list with bin/diag rejected (for the right reason)"
-fi
+# The checks must catch a keep list that ships something dropped, and one
+# that drops a library a vendor binary needs.
+for bad in bin/diag lib/libmib.so bin/telnetd home/httpd/web/index.html; do
+	{ cat "$FW/image/keep"; echo "$bad"; } > "$D/keep.bad"
+	if KEEP=$D/keep.bad sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/bad.log" 2>&1; then
+		fail "keep list with $bad rejected"
+	elif grep -q "must not ship:.* /$bad " "$D/bad.log"; then
+		pass "keep list with $bad rejected"
+	else
+		cat "$D/bad.log" >&2; fail "keep list with $bad rejected (for the right reason)"
+	fi
+done
 grep -v '^lib/librtk.so$' "$FW/image/keep" > "$D/keep.nortk"
 if KEEP=$D/keep.nortk sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/rtk.log" 2>&1; then
 	fail "keep list without librtk.so rejected"
