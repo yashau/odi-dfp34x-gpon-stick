@@ -158,14 +158,17 @@ test-msan: $(B)/msan/unit $(B)/msan/odi-host
 # Valgrind on every process, the suites' odi-host runs included (through
 # a wrapper, so their output stays clean: reports go to a log each).
 VG = $(VALGRIND) -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite \
-	--track-origins=yes --track-fds=yes
+	--track-origins=yes --track-fds=yes --suppressions=$(CURDIR)/tests/valgrind.supp
 test-valgrind: $(B)/valgrind/unit $(B)/valgrind/odi-host
 	$(VG) $(B)/valgrind/unit
 	@rm -rf $(B)/valgrind/log; mkdir -p $(B)/valgrind/log
 	@$(call run_suites,VG='$(VG)' VG_ODI=$$(pwd)/$(B)/valgrind/odi-host \
 		VG_LOG=$$(pwd)/$(B)/valgrind/log,tests/valgrind.sh)
-	@if grep -l . $(B)/valgrind/log/vg.*; then \
-		cat $(B)/valgrind/log/vg.*; echo "valgrind: errors above" >&2; exit 1; fi
+	@# A report is any line but blank ones and the "FILE DESCRIPTORS: n open"
+	@# header, which Valgrind prints even when every fd it lists is
+	@# suppressed (tests/valgrind.supp).
+	@if grep -v -e '^==[0-9]*== *$$' -e '^==[0-9]*== FILE DESCRIPTORS: [0-9]* open ([0-9]* inherited) at exit\.$$' \
+		$(B)/valgrind/log/vg.* | grep .; then echo "valgrind: errors above" >&2; exit 1; fi
 	@echo "valgrind: $$(ls $(B)/valgrind/log/vg.* | wc -l) odi-host runs, no errors"
 
 sanitize: test test-clang test-msan test-valgrind
