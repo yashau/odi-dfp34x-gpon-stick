@@ -9,7 +9,12 @@ Tested with:
 | | |
 |---|---|
 | Stick | ODI DFP-34X-2C3, Realtek RTL9602C, firmware `V1.0-220923` |
-| Routers | MikroTik hEX S (RB760iGS), RouterOS 7.25; UniFi Dream Machine Pro |
+| Stick | ODI DFP-34X-2IY3, Realtek RLX, firmware `V1.1.4-250620` ([notes](docs/dfp-34x-2iy3.md)) |
+| Routers | MikroTik hEX S (RB760iGS), RouterOS 7.25; MikroTik CCR; UniFi Dream Machine Pro |
+
+The **2IY3** is the variant currently sold. It ships with telnet only and in
+router mode; start with [docs/dfp-34x-2iy3.md](docs/dfp-34x-2iy3.md), which also
+covers adding key-only SSH ([docs/ssh-firmware.md](docs/ssh-firmware.md)).
 
 Network-specific notes:
 
@@ -17,8 +22,8 @@ Network-specific notes:
   watchdog it needs, and VLAN translation: the stick tags the PON-side VLAN
   (e.g. 66) itself with Manual/PVID mode, and the router sends untagged.
 - [Huawei OLT](docs/huawei.md): identity format, Huawei OMCI mode, and
-  transparent VLAN: the router tags the service VLAN (e.g. 100) and the stick
-  passes it through.
+  VLAN: transparent on the 2C3 (the router tags the service VLAN, e.g. 100),
+  PVID on the 2IY3 (the stick tags it, the router sends untagged).
 
 ## Contents
 
@@ -29,12 +34,19 @@ examples/calix-axos-rc.local   rc.local for a Calix AXOS OLT (storm-control watc
 tools/stick-ssh.sh             SSH wrapper with the legacy algorithms the stick needs
 tools/build-rootfs.sh          rebuild a dumped rootfs with rc40 added (uses Docker)
 tools/flash-inactive-bank.sh   run on the stick: write rootfs + kernel to the inactive bank
+tools/build-ssh-firmware.sh    2IY3: rebuild a dumped rootfs with key-only dropbear (uses Docker)
+tools/dropbear/                2IY3: MIPS-I musl toolchain, musl patch, dropbear options, rootfs assembly
+tools/stick-telnet-bridge.py   2IY3: hold the single telnet session and run commands through it
+tools/stick-nc.py              2IY3: partition dumps and uploads with netcat over the telnet bridge
+stick/rc41                     2IY3: starts dropbear at boot (/etc/init.d/rc41)
 tools/padded-md5.py            expected MD5 of an image padded to its partition size
 docs/firmware-mod.md           building, flashing, try-boot, commit, revert
 docs/diagnostics.md            diag / omcicli / mib commands
 docs/mikrotik.md               RouterOS configuration
 docs/calix-axos.md             Calix AXOS OLT specifics
 docs/huawei.md                 Huawei OLT specifics
+docs/dfp-34x-2iy3.md           the DFP-34X-2IY3: defaults, telnet, setup
+docs/ssh-firmware.md           2IY3: building and flashing the SSH firmware
 AGENTS.md                      notes for AI agents working on the stick or this repo
 ```
 
@@ -75,6 +87,18 @@ license tied to the MAC. If the MAC changes without a matching key, `omci_app`
 exits with `GPON mac_check fail`, and the stick stays in O0 with the laser off.
 The MAC isn't used on GPON: data travels in GEM frames, and the WAN connection
 (PPPoE, DHCP, ...) uses the router's MAC.
+
+### Bridge mode
+
+```sh
+flash set DEVICE_TYPE 0          # 0 = bridge, 1 = router, 2 = hybrid
+mib commit
+```
+
+`DEVICE_TYPE` is passed to `omci_app` at startup (`-t bridge|router|hybrid`).
+Only bridge mode builds the hardware path between the SFP side and the PON; in
+router mode the stick reaches O5 but passes no traffic. Every OLT setup here
+needs bridge. Check it on any stick you set up: the 2IY3 ships in router mode.
 
 After a reboot, check what the stick actually presents to the OLT:
 
@@ -168,6 +192,7 @@ web UI and SSH. See [docs/mikrotik.md](docs/mikrotik.md), including the hEX S
 
 ```sh
 diag gpon get onu-state                 # O5
+flash get DEVICE_TYPE                   # DEVICE_TYPE=0 (bridge)
 ps | grep rc.local                      # boot script running
 diag gpon show counter flow 0           # U/S and D/S GEM counters increasing
 ```

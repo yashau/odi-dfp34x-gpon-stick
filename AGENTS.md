@@ -35,6 +35,12 @@ Guidance for AI agents working on this repo or on an ODI DFP-34X stick.
 - `/proc/omci/*` and boot messages go to the kernel log; read `/proc/kmsg`
   briefly in the background (see `docs/diagnostics.md`).
 - GPON per-flow counters are clear-on-read; switch port counters are not.
+- **DFP-34X-2IY3** (see `docs/dfp-34x-2iy3.md`): stock firmware has telnet only,
+  one session, and a connection closed without a clean login blocks telnet
+  until reboot. Never probe port 23; use `tools/stick-telnet-bridge.py`. With
+  the SSH firmware, `flash`/`mib` are in `/etc/scripts`, not on the login `PATH`.
+  It ships with `DEVICE_TYPE=1` (router): set 0 or no traffic passes.
+- Applying the web UI's GPON/OMCI forms restarts OMCI and drops the WAN session.
 
 ## Changing settings
 

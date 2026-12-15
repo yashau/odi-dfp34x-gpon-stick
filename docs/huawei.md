@@ -1,9 +1,13 @@
 # Huawei OLT
 
-Configuration for replacing a Huawei ONT on a network with a Huawei OLT. Only
-two things are needed: Huawei OLT mode, and the ONT's details on the Settings
-page. No boot hook or watchdog. Example values are from an EchoLife
-EG8245W5-6T.
+Configuration for replacing a Huawei ONT on a network with a Huawei OLT: Huawei
+OLT mode, bridge device type, and the ONT's details on the Settings page. No
+boot hook or watchdog. Example values are from an EchoLife EG8245W5-6T on a
+DFP-34X-2C3; a DFP-34X-2IY3 has also replaced an EchoLife HG8245Q2 and an
+OptiXstar HG8245B7N on the same OLT type (see [dfp-34x-2iy3.md](dfp-34x-2iy3.md)).
+
+Huawei OLTs here checked the serial, vendor ID and device serial; the software
+and hardware version strings were not needed.
 
 ## 1. OLT mode
 
@@ -11,6 +15,7 @@ Not in the web UI; set it over SSH:
 
 ```sh
 flash set OMCI_OLT_MODE 1    # 1 = Huawei (0 = stock, 2 = ZTE, 3 = custom)
+flash set DEVICE_TYPE 0      # bridge (see the main guide); the 2IY3 ships with 1
 mib commit
 ```
 
@@ -39,7 +44,19 @@ sections, then reboot.
 
 ## 3. VLAN
 
-Leave VLAN Settings in **transparent** mode (Manual → Transparent), and tag the
+**DFP-34X-2IY3:** use Manual → **PVID** with the service VLAN and run the WAN
+client untagged on the router. Its transparent mode tags upstream but strips the
+tag downstream, so a WAN client on a VLAN interface never sees the replies:
+
+```sh
+flash set VLAN_CFG_TYPE 1
+flash set VLAN_MANU_MODE 1
+flash set VLAN_MANU_TAG_VID 100
+flash set VLAN_MANU_TAG_PRI 0
+mib commit
+```
+
+**DFP-34X-2C3:** leave VLAN Settings in **transparent** mode (Manual → Transparent), and tag the
 service VLAN on the router: a VLAN interface on the port facing the stick, with
 your WAN client (PPPoE, DHCP, ...) on top.
 

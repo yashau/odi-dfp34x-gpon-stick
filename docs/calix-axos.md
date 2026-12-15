@@ -20,6 +20,9 @@ flash set GPON_PLOAM_PASSWD 00000000000000000000
 mib commit
 ```
 
+Set bridge mode as in the main guide (`flash set DEVICE_TYPE 0`); the OLT's
+service only reaches the SFP side in bridge mode.
+
 An all-zero PLOAM password was accepted. Calix's OUI is `F8:85:F9` if you want
 to set `OUI` for consistency; leave `ELAN_MAC_ADDR` / `MAC_KEY` alone (see the
 main guide).

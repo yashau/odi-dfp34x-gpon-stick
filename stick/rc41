@@ -1,0 +1,6 @@
+#!/bin/sh
+# Key-only SSH (dropbear). The host key is generated once per stick and kept in
+# the config partition; authorized keys are baked into /etc/dropbear.
+HK=/var/config/dropbear_ed25519_host_key
+[ -s $HK ] || /bin/dropbearkey -t ed25519 -f $HK > /dev/null 2>&1
+/bin/dropbear -r $HK -D /etc/dropbear -p 22 -s -j -k > /dev/null 2>&1

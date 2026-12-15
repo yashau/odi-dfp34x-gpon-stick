@@ -18,6 +18,9 @@ the port can stay at `no-link` afterwards whatever the settings. Power the
 router off, insert the stick, power on. After that, warm reboots are fine, and a
 warm `/system reboot` doesn't power-cycle the SFP, so the stick stays registered.
 
+On a CCR's SFP cages a 2IY3 links at 1G with the port left on
+auto-negotiation, no port settings needed.
+
 `/interface ethernet monitor sfp1 once` shows `sfp-module-present`,
 `sfp-rx-loss` (fibre light) and `status`. Module present with no rx-loss but
 `no-link` means the host interface isn't agreeing (mode or port settings).
@@ -35,11 +38,20 @@ masquerade so other LAN hosts can reach the stick's web UI and SSH:
 The stick has no default route, so without the NAT rule only the router itself
 can reach it.
 
+If the router balances or policy-routes LAN traffic with mangle rules, exclude
+the stick's subnet from them (an address list your rules skip), or replies from
+the stick can be routed out a WAN.
+
+With two sticks, give each its own subnet on its own port. A new 2IY3 answers on
+`192.168.1.1`; add a temporary `192.168.1.2/24` on its port, change the stick's
+`LAN_IP_ADDR`, then remove it.
+
 ## WAN
 
 Run the WAN service your ISP uses on the port facing the stick: directly on
-`sfp1` when the stick tags (Manual/PVID mode, e.g. on a Calix AXOS OLT), or on a
-VLAN interface when the stick is transparent (e.g. replacing a Huawei ONT).
+`sfp1` when the stick tags (Manual/PVID mode: a Calix AXOS OLT, or a 2IY3 on a
+Huawei OLT), or on a VLAN interface when the stick is transparent (a 2C3
+replacing a Huawei ONT).
 
 Example with PPPoE, untagged:
 
@@ -56,6 +68,11 @@ Example with PPPoE, tagged:
 
 For DHCP, use `/ip dhcp-client add interface=<sfp1 or wan-vlan>` instead.
 Masquerade out of the WAN interface as usual.
+
+`/interface pppoe-client scan <interface>` lists the access concentrators that
+answer on an interface, a quick check of which VLAN the service is on.
+`/tool sniffer quick interface=sfp1` shows whether replies come back tagged or
+untagged.
 
 ## Using a media converter instead
 
