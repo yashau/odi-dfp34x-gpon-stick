@@ -508,7 +508,8 @@ ttyS0::respawn:-/bin/sh
 | `/var/run` | must exist (rcS); `odi init` creates `/var/config` (the mount point) and `/var/run/odi` |
 
 - **`odi init`** prints one `odi init: <step>` line per step and each failure
-  under it, and ends with `odi init: done, N failures`. Exit status 0 when
+  under it, and ends with `odi init: done, N failures`; rcS keeps the output
+  in `/var/log/odi-init.log` and then copies it to the console. Exit status 0 when
   nothing failed, 1 otherwise; rcS carries on either way (SSH must come up).
   It writes that status to `/var/run/odi/init-done` as it exits; on a trial
   boot the guard reboots within one check (5 s) when the status is not 0, or
