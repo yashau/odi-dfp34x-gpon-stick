@@ -6,6 +6,7 @@
 # receives and decodes the daemon's traps. Needs Docker; host-side only.
 # usage: sh tests/snmp-interop.sh ./odi-host
 set -u
+[ $# -eq 1 ] && [ -x "$1" ] || { echo "usage: $0 path/to/odi-host" >&2; exit 2; }
 
 ODI=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 HERE=$(cd "$(dirname "$0")" && pwd)
