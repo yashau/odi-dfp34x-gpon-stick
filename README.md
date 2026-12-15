@@ -161,8 +161,12 @@ stays intact and a bad image is undone by a power cycle.
 |-------|-----------|-------|
 | 1 | 1000BASE-X | 1G (firmware default) |
 | 3 | SGMII MAC | 1G |
-| 4–6 | (H)SGMII / 2500BASE-X | 2.5G |
+| 4 | forced 2.5G, no auto-negotiation (2IY3; unconfirmed on the 2C3) | 2.5G |
+| 5, 6 | unconfirmed on both sticks | ? |
 | 7 | SGMII Force | 1G |
+
+The sticks differ: each one's values, with the evidence, are in
+[docs/odi-coverage.md](docs/odi-coverage.md#serdes-modes-lan_sds_mode).
 
 | Host | Stick | Host port |
 |------|-------|-----------|
