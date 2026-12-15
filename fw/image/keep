@@ -1,0 +1,42 @@
+# Files taken from the owner's stock rootfs dump (docs/custom-firmware.md,
+# "What is kept"), as paths for `unsquashfs -ef`; wildcards allowed. Nothing
+# from the dump is ever committed. The stock BusyBox, brctl and flash_eraseall
+# are replaced by our static BusyBox; bin/nv is installed as /bin/nv.real
+# behind odi's nv shim.
+
+# OMCI stack and its tools
+bin/omci_app
+bin/omcicli
+bin/nv
+lib/librtk.so
+lib/libomci_gos.so
+lib/libomci_fal.so
+lib/libomci_mib.so
+lib/libomci_api.so
+lib/libpr.so
+lib/omci/*.so
+lib/features/internal/*.so
+lib/modules/features/*.ko
+lib/modules/omcidrv.ko
+lib/modules/pf_rg.ko
+
+# uClibc 0.9.30.3 and libgcc_s, for the vendor binaries above
+lib/ld-uClibc-0.9.30.3.so
+lib/ld-uClibc.so.0
+lib/libuClibc-0.9.30.3.so
+lib/libc.so.0
+lib/libpthread-0.9.30.3.so
+lib/libpthread.so.0
+lib/libdl-0.9.30.3.so
+lib/libdl.so.0
+lib/libm-0.9.30.3.so
+lib/libm.so.0
+lib/librt-0.9.30.3.so
+lib/librt.so.0
+lib/libgcc_s.so.1
+
+# read by omci_app
+etc/omci_mib.cfg
+etc/omci_custom_opt.conf
+etc/version
+etc/buildtime
