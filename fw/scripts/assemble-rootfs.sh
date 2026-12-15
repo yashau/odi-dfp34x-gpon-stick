@@ -9,7 +9,14 @@
 # space accepted in the partition (default 64 KiB). Prints a size breakdown
 # and the padded MD5 for tools/flash-inactive-bank.sh, then checks the image
 # with check-image.sh.
+#
+# Reproducible: the same dump, keys and fw/out give a byte-identical image.
+# Every timestamp is SOURCE_DATE_EPOCH (fw/build-image.sh sets it to the
+# commit time; 0 if unset), owners are root, and modes are fixed here rather
+# than taken from the checkout's or the caller's umask (unsquashfs, run as a
+# user, applies it to every file it extracts).
 set -eu
+umask 022
 # shellcheck source=env.sh
 . "${FW:-/repo/fw}/scripts/env.sh"
 
@@ -18,7 +25,10 @@ DUMP=$1; KEYS=$2; IMG=$3
 KEEP=${KEEP:-$FW/image/keep}
 PART=$((0x274000))            # r0/r1 partition size (2512 KiB)
 MIN_FREE=${MIN_FREE:-65536}
-SQ="-comp lzma -b 131072 -all-root -no-xattrs -noappend -quiet -no-progress"
+EPOCH=${SOURCE_DATE_EPOCH:-0}
+SQ="-comp lzma -b 131072 -all-root -no-xattrs -noappend -quiet -no-progress -mkfs-time $EPOCH -all-time $EPOCH"
+# mksquashfs refuses SOURCE_DATE_EPOCH together with the time options.
+sq() { env -u SOURCE_DATE_EPOCH mksquashfs "$@"; }
 R=$WORK/rootfs
 fail() { echo "assemble: $*" >&2; exit 1; }
 
@@ -56,12 +66,12 @@ ln -s odi "$R/bin/flash"            # flash shim (omci_app runs "flash get ...")
 # 3. fw/image/root: inittab, rcS, /etc files, the fwu_starter refusal
 # (docs/custom-firmware.md, "odi init and odi daemon": the paths it needs).
 cp -R "$FW/image/root/." "$R/"
+(cd "$FW/image/root" && find . -type f) | while read -r f; do chmod 644 "$R/$f"; done
 chmod 755 "$R/etc/init.d/rcS" "$R/etc/scripts/fwu_starter.sh"
 ln -s /bin/odi "$R/etc/scripts/flash"   # flash shim
 mkdir -p "$R/etc/odi"
 tr -d '\r' < "$KEYS" > "$R/etc/odi/authorized_keys"
 chmod 644 "$R/etc/odi/authorized_keys"
-chmod 644 "$R/etc/passwd"           # root:*: no password login anywhere
 mkdir -m 700 "$R/.ssh"
 ln -s /var/run/odi/authorized_keys "$R/.ssh/authorized_keys"
 ln -s /var/run/odi/resolv.conf "$R/etc/resolv.conf"   # odi daemon writes it
@@ -78,7 +88,7 @@ find "$R" -type d ! -path "$R/.ssh" -exec chmod 755 {} +
 
 # 5. Pack. /dev/console and /dev/null exist before rcS mounts /dev.
 # shellcheck disable=SC2086 # $SQ is a list of options
-mksquashfs "$R" "$IMG" $SQ -p "dev/console c 600 0 0 5 1" -p "dev/null c 666 0 0 1 3"
+sq "$R" "$IMG" $SQ -p "dev/console c 600 0 0 5 1" -p "dev/null c 666 0 0 1 3"
 size=$(wc -c < "$IMG")
 
 # Size of each part on its own, packed the same way.
@@ -87,7 +97,7 @@ part_size() { # <name> <path>...
 	rm -rf "$WORK/part" && mkdir -p "$WORK/part"
 	for p in "$@"; do (cd "$R" && cp -a --parents "$p" "$WORK/part/"); done
 	# shellcheck disable=SC2086
-	mksquashfs "$WORK/part" "$WORK/part.sq" $SQ
+	sq "$WORK/part" "$WORK/part.sq" $SQ
 	printf '  %-34s %8d\n' "$name" "$(wc -c < "$WORK/part.sq")"
 }
 echo "rootfs: $size bytes, partition $PART, $((PART - size)) free"

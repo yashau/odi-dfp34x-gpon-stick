@@ -23,7 +23,10 @@ export MSYS_NO_PATHCONV=1
 
 sh "$FW/build.sh"
 IMAGE=$(sh "$FW/build.sh" tag)
-docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp \
+# Reproducible: the same dump, keys and commit give the same image and padded
+# MD5; every timestamp in it is the commit's time.
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$FW" log -1 --format=%ct 2>/dev/null || echo 0)}
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
 	-v "$FW:/repo/fw:ro" -v "$FW/out:/fwout:ro" \
 	-v "$IN_DIR:/in:ro" -v "$KEY_DIR:/key:ro" -v "$OUT_DIR:/img" \
 	-e IN_FILE="$IN_FILE" -e KEY_FILE="$KEY_FILE" -e OUT_FILE="$OUT_FILE" \
