@@ -25,7 +25,8 @@ ok() { n=$((n + 1)); }
 bad() { n=$((n + 1)); fails=$((fails + 1)); echo "FAIL: $*" >&2; }
 run() {
 	want=$1; shift
-	"$ODI" "$@" >"$T/out" 2>&1 </dev/null
+	# bounded: a guard holding a lock must fail the test, not hang it
+	timeout 30 "$ODI" "$@" >"$T/out" 2>&1 </dev/null
 	rc=$?
 	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
 }
