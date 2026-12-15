@@ -7,6 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "guard.h"
 #include "md5.h"
 #include "show.h"
 
@@ -293,6 +294,8 @@ int fw_commit(const struct hw *h, FILE *o)
 	if (nv_set(h, "sw_commit", b.running, o))
 		return 1;
 	fprintf(o, "committed: bank %d boots from now on\n", b.running);
+	if (guard_stop())
+		fprintf(o, "trial guard stopped\n");
 	return 0;
 }
 
@@ -316,5 +319,7 @@ int fw_status(const struct hw_ro *h, FILE *o)
 
 		fprintf(o, "%-12s%s\n", vars[k], v ? v : "-");
 	}
+	if (env_get(env, "sw_commit"))
+		guard_status(h, b.running, atoi(env_get(env, "sw_commit")), o);
 	return 0;
 }
