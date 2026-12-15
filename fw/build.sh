@@ -42,8 +42,12 @@ esac
 
 ensure_image
 mkdir -p "$FW/out" "$FW/dl"
+# Reproducible: the version and every embedded timestamp (BusyBox's banner,
+# test-image's images) come from the commit, not the clock.
 ODI_VERSION=$(git -C "$FW" describe --always --dirty 2>/dev/null || echo dev)
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$FW" log -1 --format=%ct 2>/dev/null || echo 0)}
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp -e ODI_VERSION="$ODI_VERSION" \
+	-e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
 	-v "$FW:/repo/fw:ro" -v "$FW/out:/out" -v "$FW/dl:/dl" \
 	"$IMAGE" sh -euc '
 		S=/repo/fw/scripts
