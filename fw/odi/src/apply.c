@@ -69,8 +69,12 @@ static int port_listed(const struct cfg *c, const char *name)
  * the enable. Port 1 is left alone. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 {
-	static const struct { int port; const char *name; } ports[] = {
-		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	static const struct {
+		int port;
+		const char *name;
+	} ports[] = {
+		{ RT_PORT_LAN, "lan" },
+		{ RT_PORT_PON, "pon" },
 	};
 	uint32_t rate[NSTORM], meters, nmeter = 0, mrate[NSTORM];
 	int midx[NSTORM], mode = !strcmp(cfg_str(c, K("switch.storm_control.unit")), "pps");
@@ -136,8 +140,12 @@ int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 
 int storm_drift(const struct cfg *c, const struct rtio *ro)
 {
-	static const struct { int port; const char *name; } ports[] = {
-		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	static const struct {
+		int port;
+		const char *name;
+	} ports[] = {
+		{ RT_PORT_LAN, "lan" },
+		{ RT_PORT_PON, "pon" },
 	};
 	uint8_t buf[RT_BUF_MAX];
 	int p, t, n = 0;

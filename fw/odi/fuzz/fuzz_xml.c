@@ -52,7 +52,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
 		FUZZ_ASSERT(n != (size_t)-1);
 		if (cfg_load_text(&c2, text, n, "imported.toml", NULL, err, sizeof(err))) {
-			fprintf(stderr, "imported config does not load: %s\n%.*s\n", err, (int)n, text);
+			fprintf(stderr, "imported config does not load: %s\n%.*s\n", err, (int)n,
+				text);
 			FUZZ_FAIL("import_map output loads");
 		}
 	}

@@ -14,22 +14,36 @@
 #include <stdint.h>
 
 #define SNMP_OID_MAX 32  /* arcs; a longer OID makes the packet invalid */
-#define SNMP_REQ_VB  16  /* varbinds read from one request */
+#define SNMP_REQ_VB 16  /* varbinds read from one request */
 #define SNMP_MSG_MAX 1472
 
 /* ASN.1 / SMI types (BER tags). */
 enum {
-	SNMP_INTEGER = 0x02, SNMP_OCTETS = 0x04, SNMP_NULL = 0x05, SNMP_OID = 0x06,
-	SNMP_SEQ = 0x30, SNMP_IPADDR = 0x40, SNMP_COUNTER32 = 0x41, SNMP_GAUGE32 = 0x42,
-	SNMP_TIMETICKS = 0x43, SNMP_COUNTER64 = 0x46,
-	SNMP_NOSUCHOBJECT = 0x80, SNMP_NOSUCHINSTANCE = 0x81, SNMP_ENDOFMIBVIEW = 0x82
+	SNMP_INTEGER = 0x02,
+	SNMP_OCTETS = 0x04,
+	SNMP_NULL = 0x05,
+	SNMP_OID = 0x06,
+	SNMP_SEQ = 0x30,
+	SNMP_IPADDR = 0x40,
+	SNMP_COUNTER32 = 0x41,
+	SNMP_GAUGE32 = 0x42,
+	SNMP_TIMETICKS = 0x43,
+	SNMP_COUNTER64 = 0x46,
+	SNMP_NOSUCHOBJECT = 0x80,
+	SNMP_NOSUCHINSTANCE = 0x81,
+	SNMP_ENDOFMIBVIEW = 0x82
 };
 
 /* PDU tags. */
 enum {
-	SNMP_PDU_GET = 0xa0, SNMP_PDU_GETNEXT = 0xa1, SNMP_PDU_RESPONSE = 0xa2,
-	SNMP_PDU_SET = 0xa3, SNMP_PDU_GETBULK = 0xa5, SNMP_PDU_INFORM = 0xa6,
-	SNMP_PDU_TRAP2 = 0xa7, SNMP_PDU_REPORT = 0xa8
+	SNMP_PDU_GET = 0xa0,
+	SNMP_PDU_GETNEXT = 0xa1,
+	SNMP_PDU_RESPONSE = 0xa2,
+	SNMP_PDU_SET = 0xa3,
+	SNMP_PDU_GETBULK = 0xa5,
+	SNMP_PDU_INFORM = 0xa6,
+	SNMP_PDU_TRAP2 = 0xa7,
+	SNMP_PDU_REPORT = 0xa8
 };
 
 /* error-status values used here. */

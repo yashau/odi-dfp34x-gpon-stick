@@ -195,8 +195,8 @@ static int route(int fd, ioctl_req req, unsigned long gw)
 static int lx_mgmt_set(void *ctx, const struct mgmt *m, char *err, unsigned cap)
 {
 	char ifn[IFNAMSIZ];
-	unsigned long mask = m->prefix == 32 ? 0xffffffffUL :
-			     (0xffffffffUL << (32 - m->prefix)) & 0xffffffffUL;
+	unsigned long mask = m->prefix == 32 ? 0xffffffffUL
+					     : (0xffffffffUL << (32 - m->prefix)) & 0xffffffffUL;
 	int fd = socket(AF_INET, SOCK_DGRAM, 0), rc = -1;
 	const char *step = "socket";
 

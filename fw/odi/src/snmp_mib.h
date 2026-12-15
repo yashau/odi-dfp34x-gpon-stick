@@ -35,8 +35,7 @@ struct mib_ctx {
 /* Answer one request datagram into out. Returns the response length,
  * or 0 to send nothing (malformed, wrong version or community, not a
  * request). */
-size_t snmp_answer(const uint8_t *in, size_t len, uint8_t *out, size_t cap,
-		   const struct mib_ctx *c);
+size_t snmp_answer(const uint8_t *in, size_t len, uint8_t *out, size_t cap, const struct mib_ctx *c);
 
 /* Encode an SNMPv2-Trap for event ev (sysUpTime.0, snmpTrapOID.0, then
  * the notification's objects). Returns the length, or 0. */

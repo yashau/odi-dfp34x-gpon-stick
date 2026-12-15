@@ -34,8 +34,8 @@ static int addn(struct omci_argv *a, long long v)
 	return add(a, num);
 }
 
-void omci_versions(const struct cfg *c, const char *const env_ver[2],
-		   const char *etc_version, struct omci_vers *v)
+void omci_versions(const struct cfg *c, const char *const env_ver[2], const char *etc_version,
+		   struct omci_vers *v)
 {
 	static const char *const sw_def[] = { NULL, "V1R007C00S001", "V1.7.1", "V1.7.1" };
 	static const int omcc_def[] = { 0x80, 0x86, 0xa0, 0x80 };
@@ -58,7 +58,7 @@ void omci_versions(const struct cfg *c, const char *const env_ver[2],
 		snprintf(v->sw[i], sizeof(v->sw[i]), "%s", s);
 	}
 	v->omcc = cfg_int(c, K("omci.omcc_version")) ? (int)cfg_int(c, K("omci.omcc_version"))
-						      : omcc_def[mode];
+						     : omcc_def[mode];
 }
 
 int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t cap)

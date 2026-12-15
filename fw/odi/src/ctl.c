@@ -147,8 +147,9 @@ void state_load(struct cstate *s)
 		return;
 	while (fgets(line, sizeof(line), f)) {
 		if (!strncmp(line, "state=", 6))
-			s->st = !strncmp(line + 6, "armed", 5) ? CS_ARMED :
-				!strncmp(line + 6, "trial", 5) ? CS_TRIAL : CS_IDLE;
+			s->st = !strncmp(line + 6, "armed", 5)   ? CS_ARMED
+				: !strncmp(line + 6, "trial", 5) ? CS_TRIAL
+								 : CS_IDLE;
 		else if (!strncmp(line, "reboot=", 7))
 			s->reboot = (int)str_num(line + 7, 0, 1);
 		else if (!strncmp(line, "deadline=", 9))
@@ -257,7 +258,9 @@ int do_tick(FILE *o)
 	misses = s.misses;
 	act = confirm_omci_check(&s, odi_hw()->find_pid(odi_hw()->ctx, "omci_app") > 0);
 	if (act) {
-		fprintf(o, "odi: omci_app stopped after the MAC change (mac_check fail); rolling back\n");
+		fprintf(
+		    o,
+		    "odi: omci_app stopped after the MAC change (mac_check fail); rolling back\n");
 		return run_actions(&s, act, o);
 	}
 	act = confirm_step(&s, CE_TICK, mono_now(), 0, 0);
@@ -326,9 +329,8 @@ int do_boot(FILE *o)
 		return 2;
 	if (act & CA_START_TIMER) {
 		fprintf(o, "trial boot: run `odi config confirm` within %u s, or the previous config comes back\n",
-		       s.timeout);
+			s.timeout);
 		spawn_timer(s.id);
 	}
 	return rc;
 }
-

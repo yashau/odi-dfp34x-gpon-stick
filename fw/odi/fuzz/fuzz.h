@@ -20,20 +20,19 @@ int LLVMFuzzerInitialize(int *argc, char ***argv);
 
 /* A property of odi the input broke: report it and abort(), which the
  * fuzzer records as a crash. */
-#define FUZZ_ASSERT(cond)                                                                 \
-	do {                                                                              \
-		if (!(cond)) {                                                            \
-			fprintf(stderr, "%s:%d: fuzz property failed: %s\n", __FILE__,    \
-				__LINE__, #cond);                                         \
-			abort();                                                          \
-		}                                                                         \
+#define FUZZ_ASSERT(cond)                                                                        \
+	do {                                                                                     \
+		if (!(cond)) {                                                                   \
+			fprintf(stderr, "%s:%d: fuzz property failed: %s\n", __FILE__, __LINE__, \
+				#cond);                                                          \
+			abort();                                                                 \
+		}                                                                                \
 	} while (0)
 
-#define FUZZ_FAIL(what)                                                                   \
-	do {                                                                              \
-		fprintf(stderr, "%s:%d: fuzz property failed: %s\n", __FILE__, __LINE__,      \
-			what);                                                            \
-		abort();                                                                  \
+#define FUZZ_FAIL(what)                                                                         \
+	do {                                                                                    \
+		fprintf(stderr, "%s:%d: fuzz property failed: %s\n", __FILE__, __LINE__, what); \
+		abort();                                                                        \
 	} while (0)
 
 /* The input as a NUL-terminated string in buf (cut at cap - 1 bytes). */

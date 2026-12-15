@@ -22,12 +22,9 @@ static int get(void *ctx, int opt, void *buf, unsigned len)
 	(void)ctx;
 	(void)opt;
 	switch (fuzz_u8(&in) % 3) {
-	case 1:
-		return -EIO;
-	case 2:
-		return 0x1003;
-	default:
-		break;
+	case 1: return -EIO;
+	case 2: return 0x1003;
+	default: break;
 	}
 	fuzz_take(&in, buf, len);
 	return 0;

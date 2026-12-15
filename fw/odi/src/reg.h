@@ -24,7 +24,7 @@ enum backend {
 };
 
 #define KF_CONFIRM 0x1 /* a change needs `apply --confirm` (lockout risk) */
-#define KF_SECRET  0x2 /* masked in `odi show` */
+#define KF_SECRET 0x2 /* masked in `odi show` */
 
 struct key {
 	const char *path;

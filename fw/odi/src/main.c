@@ -48,7 +48,8 @@ static int usage(void)
 	      "  odi system firmware install --commit\n"
 	      "  odi system firmware status\n"
 	      "  odi probe [-v]                read-only RTDRV layout check\n"
-	      "  odi init | daemon | sshd      (run by the image's init)\n", stderr);
+	      "  odi init | daemon | sshd      (run by the image's init)\n",
+	      stderr);
 	return 2;
 }
 
@@ -145,7 +146,8 @@ static int write_reboot_list(const struct plan *p)
 
 	for (i = 0; i < p->n; i++)
 		if (reg_keys[p->keys[i]].aclass == AC_REBOOT && o + 70 < sizeof(t))
-			o += (size_t)snprintf(t + o, sizeof(t) - o, "%s\n", reg_keys[p->keys[i]].path);
+			o += (size_t)snprintf(t + o, sizeof(t) - o, "%s\n",
+					      reg_keys[p->keys[i]].path);
 	if (!o)
 		return 0;
 	/* Merge with keys from an earlier apply. */
@@ -201,14 +203,15 @@ static int cmd_apply(int argc, char **argv)
 		return 0;
 	}
 	if (p.confirm && !timeout) {
-		fprintf(stderr, "odi: these changes can cut off management; apply them with --confirm <time>:\n");
+		fprintf(stderr, "odi: these changes can cut off management; apply them with "
+				"--confirm <time>:\n");
 		for (i = 0; i < p.n; i++)
 			if (reg_keys[p.keys[i]].flags & KF_CONFIRM)
 				fprintf(stderr, "  %s\n", reg_keys[p.keys[i]].path);
 		return 1;
 	}
 	if (p.mac && cfg_key_equal(&ca, &cb, K("identity.mac")) !=
-		     cfg_key_equal(&ca, &cb, K("identity.mac_key")))
+			 cfg_key_equal(&ca, &cb, K("identity.mac_key")))
 		return err1("identity.mac and identity.mac_key change together");
 	if (p.omci && !yes &&
 	    !ask_yes("This restarts omci_app: the PON link drops for a few seconds. Continue?"))
@@ -216,7 +219,8 @@ static int cmd_apply(int argc, char **argv)
 	state_load(&s);
 	act = confirm_step(&s, CE_APPLY, mono_now(), (unsigned)timeout, p.reboot);
 	if (act & CA_REFUSE)
-		return err1("an apply is waiting for confirmation: odi config confirm, or odi config rollback");
+		return err1("an apply is waiting for confirmation: odi config confirm, or odi "
+			    "config rollback");
 	s.mac = p.mac;
 	printf("applying %d change%s:\n", p.n, p.n == 1 ? "" : "s");
 	print_diff(&ca, &cb);
@@ -242,11 +246,14 @@ static int cmd_apply(int argc, char **argv)
 	bad = apply_run(&p, &ca, &cb, odi_hw(), stdout);
 	if (bad) {
 		if (s.st == CS_ARMED) {
-			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad, bad == 1 ? "" : "s");
+			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad,
+				bad == 1 ? "" : "s");
 			do_rollback(stdout);
 		} else {
-			fprintf(stderr, "odi: %d step%s failed; the pending config is kept, "
-				"fix it and run odi config apply again\n", bad, bad == 1 ? "" : "s");
+			fprintf(stderr,
+				"odi: %d step%s failed; the pending config is kept, "
+				"fix it and run odi config apply again\n",
+				bad, bad == 1 ? "" : "s");
 		}
 		return 1;
 	}

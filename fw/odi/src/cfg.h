@@ -39,8 +39,8 @@ void cfg_init(struct cfg *c);
 /* Parse TOML text. name is used in messages ("odi.toml:12: ...").
  * Unknown keys are kept and, if warn is non-NULL, reported there.
  * Returns 0, or -1 with err set. */
-int cfg_load_text(struct cfg *c, const char *text, size_t len, const char *name,
-		  FILE *warn, char *err, size_t cap);
+int cfg_load_text(struct cfg *c, const char *text, size_t len, const char *name, FILE *warn,
+		  char *err, size_t cap);
 /* Returns 0, 1 if the file does not exist (c left empty), -1 on error. */
 int cfg_load_file(struct cfg *c, const char *path, FILE *warn, char *err, size_t cap);
 

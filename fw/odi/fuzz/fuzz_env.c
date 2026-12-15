@@ -9,8 +9,14 @@
 
 static void lookups(const struct envblob *e, const uint8_t *blob, size_t len, const char *extra)
 {
-	static const char *const names[] = { "sw_active", "sw_commit", "sw_tryactive",
-					     "sw_version0", "sw_version1", "bootcmd", "", "=",
+	static const char *const names[] = { "sw_active",
+					     "sw_commit",
+					     "sw_tryactive",
+					     "sw_version0",
+					     "sw_version1",
+					     "bootcmd",
+					     "",
+					     "=",
 					     NULL };
 	int k;
 
