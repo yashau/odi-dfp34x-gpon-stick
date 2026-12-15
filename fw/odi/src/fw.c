@@ -233,7 +233,7 @@ static void when(long long t, char *buf, size_t cap)
 		snprintf(buf, cap, "%lld", t);
 }
 
-int fw_version(const char *odi_version, FILE *o)
+int fw_print_version(const char *odi_version, FILE *o)
 {
 	const char *path = getenv("ODI_MANIFEST");
 	struct manifest m;

@@ -652,7 +652,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(argv[1], "flash"))
 		rc = flash_main(argc - 1, argv + 1);
 	else if (!strcmp(argv[1], "version") && argc == 2)
-		rc = fw_version(ODI_VERSION, stdout);
+		rc = fw_print_version(ODI_VERSION, stdout);
 	else if (!strcmp(argv[1], "--version"))
 		rc = printf("odi %s\n", ODI_VERSION) < 0;
 	else
