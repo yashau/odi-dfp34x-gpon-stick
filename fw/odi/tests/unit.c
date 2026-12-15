@@ -10,6 +10,10 @@
 #include "../src/apply.h"
 #include "../src/cfg.h"
 #include "../src/confirm.h"
+#include "../src/flash.h"
+#include "../src/fw.h"
+#include "../src/import.h"
+#include "../src/md5.h"
 #include "../src/omci.h"
 #include "../src/rtdrv.h"
 #include "../src/toml.h"
@@ -358,7 +362,7 @@ static void test_plan(void)
 	CHECK(p.confirm && !p.reboot && (p.backends & (1u << BK_MGMT)));
 
 	cfg_init(&c2);
-	set1(&c2, "host.sds_mode", "sgmii-mac", err, sizeof(err));
+	set1(&c2, "host.sds_mode", "1000base-x", err, sizeof(err));
 	plan_build(&c1, &c2, &p);
 	CHECK(p.reboot && p.confirm && !p.omci && !p.mac);
 
@@ -402,9 +406,12 @@ static void test_argv(void)
 	CHECK(strstr(err, "gpon_sn") != NULL);
 	set1(&c1, "identity.gpon_sn", "ABCD12345678", err, sizeof(err));
 	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
-	CHECK_STR(joined(&a), "/bin/omci_app -s ABCD12345678 -f off -m disable -d off -t bridge "
+	/* The defaults give exactly what stock runomci.sh renders from the
+	 * configd program defaults (OMCI_LOGFILE 0 mask 0, OMCI_DBGLVL 0 =
+	 * err, OMCI_VEIP_SLOT_ID 255). */
+	CHECK_STR(joined(&a), "/bin/omci_app -s ABCD12345678 -f off 0 -m disable -d err -t bridge "
 		  "-cb 136 -cr 0 -cmc 0 -cme 36928 -iot_vt 0 -iot_vm 255 -iot_vid 65535 -iot_pri 255 "
-		  "-voice_vendor 0 -pon_mac_filter_mc 0");
+		  "-slot_veip 255 -voice_vendor 0 -pon_mac_filter_mc 0");
 	CHECK(a.argv[a.argc] == NULL);
 
 	set1(&c1, "identity.ploam_password", "pw", err, sizeof(err));
@@ -563,6 +570,10 @@ static void test_rtdrv(void)
 	CHECK(rt_calls[RT_MAXPKT_SET].opt == 12127 && rt_calls[RT_MAXPKT_SET].len == 656);
 	CHECK(rt_calls[RT_STORM_EN_SET].opt == 12727 && rt_calls[RT_STORM_EN_SET].dir == 's');
 	CHECK(rt_calls[RT_DEVINFO].opt == 12119 && rt_calls[RT_DEVINFO].dir == 'g');
+	CHECK(rt_calls[RT_RG_INIT_GET].opt == 13218 && rt_calls[RT_RG_INIT_GET].len == 156 &&
+	      rt_calls[RT_RG_INIT_GET].dir == 'g');
+	CHECK(rt_calls[RT_RG_INTF_FIND].opt == 13235 && rt_calls[RT_RG_INTF_FIND].len == 396 &&
+	      rt_calls[RT_RG_INTF_FIND].dir == 'g');
 	for (k = 0; k < RT_NCALLS; k++) {
 		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
 		CHECK(!rt_calls[k].verified); /* until `odi probe` on a stick says otherwise */
@@ -843,6 +854,436 @@ static void test_atomic(void)
 	rmdir(dir);
 }
 
+/* ---- MD5 ---- */
+
+static const char *md5s(const char *s, size_t chunk)
+{
+	static char hex[33];
+	struct md5 m;
+	size_t n = strlen(s), o;
+
+	md5_init(&m);
+	for (o = 0; o < n; o += chunk)
+		md5_update(&m, s + o, n - o < chunk ? n - o : chunk);
+	md5_hex(&m, hex);
+	return hex;
+}
+
+static void test_md5(void)
+{
+	static char big[1000];
+	char a[33];
+	size_t i;
+
+	CHECK_STR(md5s("", 1), "d41d8cd98f00b204e9800998ecf8427e");
+	CHECK_STR(md5s("abc", 1), "900150983cd24fb0d6963f7d28e17f72");
+	CHECK_STR(md5s("The quick brown fox jumps over the lazy dog", 64),
+		  "9e107d9d372bb6826bd81d3542a419d6");
+	/* RFC 1321 suite, 80 bytes: crosses a block boundary */
+	CHECK_STR(md5s("1234567890123456789012345678901234567890"
+		       "1234567890123456789012345678901234567890", 80),
+		  "57edf4a22be3c955ac49da2e2107b67a");
+	for (i = 0; i < sizeof(big) - 1; i++)
+		big[i] = (char)('a' + i % 26);
+	snprintf(a, sizeof(a), "%s", md5s(big, sizeof(big)));
+	CHECK_STR(md5s(big, 1), a);
+	CHECK_STR(md5s(big, 63), a);
+	CHECK_STR(md5s(big, 65), a);
+}
+
+/* ---- omci.olt_mode versions (libmib checkOMCImib) ---- */
+
+static int set2(struct cfg *c, const char *key, const char *a, const char *b)
+{
+	char err[200], *argv[2];
+
+	argv[0] = (char *)a;
+	argv[1] = (char *)b;
+	return cfg_set_args(c, K(key), 2, argv, err, sizeof(err));
+}
+
+static void test_versions(void)
+{
+	static const char *const env[2] = { "V9.1", "V9.2" };
+	static const char *const env0[2] = { "0", "0" };
+	struct omci_vers v;
+	char err[200];
+
+	cfg_init(&c1);
+	omci_versions(&c1, env, "R1", &v);
+	CHECK_STR(v.sw[0], "V9.1");
+	CHECK_STR(v.sw[1], "V9.2");
+	CHECK(v.omcc == 0x80);
+	/* chk_swver.sh: 0 means "the image's /etc/version" */
+	omci_versions(&c1, env0, "R1", &v);
+	CHECK_STR(v.sw[0], "R1");
+	CHECK_STR(v.sw[1], "R1");
+	omci_versions(&c1, NULL, NULL, &v);
+	CHECK_STR(v.sw[0], "");
+
+	set1(&c1, "omci.olt_mode", "huawei", err, sizeof(err));
+	omci_versions(&c1, env, "R1", &v);
+	CHECK_STR(v.sw[0], "V1R007C00S001");
+	CHECK_STR(v.sw[1], "V1R007C00S001");
+	CHECK(v.omcc == 0x86);
+	set1(&c1, "omci.olt_mode", "zte", err, sizeof(err));
+	omci_versions(&c1, env, "R1", &v);
+	CHECK_STR(v.sw[0], "V1.7.1");
+	CHECK_STR(v.sw[1], "V1.7.1");
+	CHECK(v.omcc == 0xa0);
+	set1(&c1, "omci.olt_mode", "custom", err, sizeof(err));
+	omci_versions(&c1, env, "R1", &v);
+	CHECK_STR(v.sw[0], "V1.7.1");
+	CHECK(v.omcc == 0x80);
+
+	/* explicit values override the table, in any mode */
+	set1(&c1, "omci.olt_mode", "huawei", err, sizeof(err));
+	CHECK(set2(&c1, "omci.sw_version", "A1", "") == 0);
+	set1(&c1, "omci.omcc_version", "160", err, sizeof(err));
+	omci_versions(&c1, env, "R1", &v);
+	CHECK_STR(v.sw[0], "A1");
+	CHECK_STR(v.sw[1], "V1R007C00S001");
+	CHECK(v.omcc == 160);
+	set1(&c1, "omci.olt_mode", "generic", err, sizeof(err));
+	omci_versions(&c1, env, "R1", &v);
+	CHECK_STR(v.sw[0], "A1");
+	CHECK_STR(v.sw[1], "V9.2");
+}
+
+/* ---- flash shim ---- */
+
+static const char *fget(const char *key, const struct cfg *c, const struct xmlvals *x)
+{
+	static char out[200];
+	struct omci_vers v;
+	static const char *const env[2] = { "V9.1", "V9.2" };
+
+	omci_versions(c, env, "R1", &v);
+	if (flash_get(key, c, &v, x, out, sizeof(out)))
+		return "(fail)";
+	return out;
+}
+
+static void test_flash(void)
+{
+	struct xmlvals x;
+	char err[200];
+	int k;
+
+	cfg_init(&c1);
+	/* no serial: GPON_SN and the vendor id derived from it fail the way
+	 * the vendor script fails (no '=') */
+	CHECK_STR(fget("GPON_SN", &c1, NULL), "(fail)");
+	CHECK_STR(fget("PON_VENDOR_ID", &c1, NULL), "(fail)");
+	CHECK_STR(fget("NOPE", &c1, NULL), "(fail)");
+	/* configd program defaults */
+	CHECK_STR(fget("PORT_REMAPPING", &c1, NULL), "PORT_REMAPPING=00,01,00,00");
+	CHECK_STR(fget("OMCI_WAN_QOS_QUEUE_NUM", &c1, NULL), "OMCI_WAN_QOS_QUEUE_NUM=1");
+	CHECK_STR(fget("OMCI_FAKE_OK", &c1, NULL), "OMCI_FAKE_OK=1");
+	CHECK_STR(fget("HW_CWMP_MANUFACTURER", &c1, NULL), "HW_CWMP_MANUFACTURER=Realtek");
+	CHECK_STR(fget("HW_HWVER", &c1, NULL), "HW_HWVER=RTL960x");
+	CHECK_STR(fget("GPON_ONU_MODEL", &c1, NULL), "GPON_ONU_MODEL=IGD");
+	CHECK_STR(fget("OMCI_VENDOR_PRODUCT_CODE", &c1, NULL), "OMCI_VENDOR_PRODUCT_CODE=15");
+	CHECK_STR(fget("OMCI_TM_OPT", &c1, NULL), "OMCI_TM_OPT=2");
+	CHECK_STR(fget("OMCC_VER", &c1, NULL), "OMCC_VER=128");
+	CHECK_STR(fget("OMCI_SW_VER1", &c1, NULL), "OMCI_SW_VER1=V9.1");
+	CHECK_STR(fget("OMCI_SW_VER2", &c1, NULL), "OMCI_SW_VER2=V9.2");
+	CHECK_STR(fget("HW_SERIAL_NO", &c1, NULL), "HW_SERIAL_NO=");
+	/* auto MAC without the stock XML: the SDK placeholder omci_app's
+	 * mac_check accepts without a key */
+	CHECK_STR(fget("ELAN_MAC_ADDR", &c1, NULL), "ELAN_MAC_ADDR=00e04c867001");
+	CHECK_STR(fget("MAC_KEY", &c1, NULL), "MAC_KEY=");
+	/* auto MAC with the stock XML: its pair */
+	memset(&x, 0, sizeof(x));
+	strcpy(x.v[X_MAC], "0a0b0c0d0e0f");
+	strcpy(x.v[X_MAC_KEY], "k3y");
+	x.found[X_MAC] = x.found[X_MAC_KEY] = 1;
+	CHECK_STR(fget("ELAN_MAC_ADDR", &c1, &x), "ELAN_MAC_ADDR=0a0b0c0d0e0f");
+	CHECK_STR(fget("MAC_KEY", &c1, &x), "MAC_KEY=k3y");
+	x.found[X_MAC_KEY] = 0; /* a MAC without its key is no pair */
+	CHECK_STR(fget("MAC_KEY", &c1, &x), "MAC_KEY=");
+
+	set1(&c1, "identity.gpon_sn", "ABCD12345678", err, sizeof(err));
+	CHECK_STR(fget("GPON_SN", &c1, NULL), "GPON_SN=ABCD12345678");
+	CHECK_STR(fget("PON_VENDOR_ID", &c1, NULL), "PON_VENDOR_ID=ABCD");
+	set1(&c1, "identity.vendor_id", "WXYZ", err, sizeof(err));
+	CHECK_STR(fget("PON_VENDOR_ID", &c1, NULL), "PON_VENDOR_ID=WXYZ");
+	set1(&c1, "identity.mac", "02:11:22:33:44:5a", err, sizeof(err));
+	set1(&c1, "identity.mac_key", "5ec2e7", err, sizeof(err));
+	CHECK_STR(fget("ELAN_MAC_ADDR", &c1, &x), "ELAN_MAC_ADDR=02112233445a");
+	CHECK_STR(fget("MAC_KEY", &c1, &x), "MAC_KEY=5ec2e7");
+	set1(&c1, "omci.olt_mode", "huawei", err, sizeof(err));
+	CHECK_STR(fget("OMCC_VER", &c1, NULL), "OMCC_VER=134");
+	CHECK_STR(fget("OMCI_SW_VER1", &c1, NULL), "OMCI_SW_VER1=V1R007C00S001");
+
+	/* every listed key answers once a serial is set; omci_app's 13 are
+	 * among them */
+	for (k = 0; flash_keys[k]; k++)
+		CHECK(strcmp(fget(flash_keys[k], &c1, NULL), "(fail)") != 0);
+	CHECK(k == 16);
+}
+
+/* ---- stock XML import ---- */
+
+static int xml_feed(struct xmlvals *x, const char *text, char *err, size_t cap)
+{
+	struct xmlscan st;
+	char line[300];
+	const char *p = text, *nl;
+
+	memset(&st, 0, sizeof(st));
+	memset(x, 0, sizeof(*x));
+	while (*p) {
+		nl = strchr(p, '\n');
+		if (!nl)
+			nl = p + strlen(p);
+		snprintf(line, sizeof(line), "%.*s", (int)(nl - p), p);
+		if (xml_line(&st, line, x, err, cap))
+			return -1;
+		p = *nl ? nl + 1 : nl;
+	}
+	return 0;
+}
+
+static const char *import_warn(struct xmlvals *x, struct cfg *c, int *n)
+{
+	static char buf[2048];
+	FILE *f = fmemopen(buf, sizeof(buf), "w");
+
+	buf[0] = 0;
+	*n = import_map(x, c, f);
+	fclose(f);
+	return buf;
+}
+
+static void test_import(void)
+{
+	static const char hs[] =
+		"<Config_Information_File_8671>\n"
+		"<Dir Name=\"HW_MIB_TABLE\">\n"
+		"\t<Value Name=\"GPON_SN\" Value=\"ABCD12345678\"/>\n"
+		"\t<Value Name=\"ELAN_MAC_ADDR\" Value=\"0a0b0c0d0e0f\"/>\n"
+		"\t<Value Name=\"MAC_KEY\" Value=\"a1&#98;2&#x63;3\"/>\n"
+		"\t<Value Name=\"LAN_SDS_MODE\" Value=\"3\"/>\n"
+		"\t<Value Name=\"HW_HWVER\" Value=\"R &lt;1&gt;\"/>\n"
+		"\t<Value Name=\"CWMP_ACS_URL\" Value=\"" /* long, not imported */
+		"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"/>\n"
+		"</Dir>\n"
+		"<Dir Name=\"MIB_TABLE\">\n"
+		"\t<Value Name=\"GPON_PLOAM_PASSWD\" Value=\"plm\"/>\n"
+		"\t<Value Name=\"LOID\" Value=\"new\"/>\n"
+		"\t<Value Name=\"LOID_PASSWD\" Value=\"npw\"/>\n"
+		"\t<Value Name=\"LOID_OLD\" Value=\"old\"/>\n"
+		"\t<Value Name=\"LOID_PASSWD_OLD\" Value=\"opw\"/>\n"
+		"\t<Value Name=\"OMCI_OLT_MODE\" Value=\"1\"/>\n"
+		"\t<Value Name=\"OMCI_SW_VER1\" Value=\"S1\"/>\n"
+		"\t<Value Name=\"OMCI_SW_VER2\" Value=\"S2\"/>\n"
+		"\t<Value Name=\"OMCC_VER\" Value=\"160\"/>\n"
+		"\t<Value Name=\"OMCI_LOGFILE\" Value=\"3\"/>\n"
+		"\t<Value Name=\"OMCI_DBGLVL\" Value=\"2\"/>\n"
+		"\t<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
+		"\t<Value Name=\"VLAN_MANU_MODE\" Value=\"1\"/>\n"
+		"\t<Value Name=\"VLAN_MANU_TAG_VID\" Value=\"100\"/>\n"
+		"\t<Value Name=\"VLAN_MANU_TAG_PRI\" Value=\"3\"/>\n"
+		"\t<Value Name=\"LAN_IP_ADDR\" Value=\"10.9.8.7\"/>\n"
+		"\t<Value Name=\"LAN_SUBNET\" Value=\"255.255.0.0\"/>\n"
+		"\t<Dir Name=\"WAN_CHAIN\">\n"
+		"\t\t<Value Name=\"GPON_SN\" Value=\"CHAIN0000000\"/>\n"
+		"\t</Dir>\n"
+		"\t<Value Name=\"OMCI_VEIP_SLOT_ID\" Value=\"255\"/>\n"
+		"</Dir>\n"
+		"<Value Name=\"GPON_SN\" Value=\"OUTSIDE00000\"/>\n"
+		"</Config_Information_File_8671>\n";
+	struct xmlvals x;
+	char err[200], buf[64];
+	const char *w;
+	int n;
+
+	CHECK(xml_feed(&x, hs, err, sizeof(err)) == 0);
+	/* chain and outside values are not table values */
+	CHECK_STR(x.v[X_GPON_SN], "ABCD12345678");
+	CHECK_STR(x.v[X_MAC_KEY], "a1b2c3");
+	CHECK_STR(x.v[X_HWVER], "R <1>");
+	CHECK(x.found[X_VEIP]);
+
+	cfg_init(&c1);
+	w = import_warn(&x, &c1, &n);
+	CHECK_STR(w, "");
+	CHECK(n == 18);
+	CHECK_STR(cfg_str(&c1, K("identity.gpon_sn")), "ABCD12345678");
+	CHECK_STR(cfg_str(&c1, K("identity.ploam_password")), "plm");
+	/* runomci.sh: LOID_OLD wins when it differs */
+	CHECK_STR(cfg_str(&c1, K("identity.loid")), "old");
+	CHECK_STR(cfg_str(&c1, K("identity.loid_password")), "opw");
+	CHECK_STR(cfg_str(&c1, K("identity.mac")), "0a:0b:0c:0d:0e:0f");
+	CHECK_STR(cfg_str(&c1, K("identity.mac_key")), "a1b2c3");
+	CHECK_STR(cfg_str(&c1, K("identity.hw_version")), "R <1>");
+	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "sgmii-mac");
+	CHECK_STR(cfg_str(&c1, K("omci.olt_mode")), "huawei");
+	CHECK_STR(cfg_list_item(&c1, K("omci.sw_version"), 0), "S1");
+	CHECK_STR(cfg_list_item(&c1, K("omci.sw_version"), 1), "S2");
+	CHECK(cfg_int(&c1, K("omci.omcc_version")) == 160);
+	CHECK_STR(cfg_str(&c1, K("omci.log")), "both");
+	CHECK_STR(cfg_str(&c1, K("omci.debug")), "warn");
+	CHECK_STR(cfg_str(&c1, K("vlan.mode")), "pvid");
+	CHECK(cfg_int(&c1, K("vlan.vid")) == 100 && cfg_int(&c1, K("vlan.priority")) == 3);
+	CHECK_STR(cfg_str(&c1, K("management.address")), "10.9.8.7/16");
+	CHECK(cfg_int(&c1, K("omci.veip_slot")) == 255);
+	CHECK(cfg_validate(&c1, err, sizeof(err)) == 0);
+
+	/* same LOID: its own password */
+	strcpy(x.v[X_LOID_OLD], "new");
+	cfg_init(&c1);
+	import_warn(&x, &c1, &n);
+	CHECK_STR(cfg_str(&c1, K("identity.loid")), "new");
+	CHECK_STR(cfg_str(&c1, K("identity.loid_password")), "npw");
+
+	/* generic mode: versions and OMCC stay with the table */
+	strcpy(x.v[X_OLT_MODE], "0");
+	cfg_init(&c1);
+	import_warn(&x, &c1, &n);
+	CHECK_STR(cfg_list_item(&c1, K("omci.sw_version"), 0), "");
+	CHECK(cfg_int(&c1, K("omci.omcc_version")) == 0);
+
+	/* what does not map warns and keeps the default; secrets masked */
+	strcpy(x.v[X_SDS_MODE], "9");
+	strcpy(x.v[X_VLAN_MODE], "2");
+	strcpy(x.v[X_LAN_MASK], "255.0.255.0");
+	strcpy(x.v[X_LOGFILE], "5");
+	strcpy(x.v[X_MAC], "0a0b0c0d0e0"); /* 11 digits */
+	cfg_init(&c1);
+	w = import_warn(&x, &c1, &n);
+	CHECK(strstr(w, "unknown LAN_SDS_MODE 9") != NULL);
+	CHECK(strstr(w, "VLAN_MANU_MODE 2") != NULL);
+	CHECK(strstr(w, "LAN_IP_ADDR/LAN_SUBNET unusable") != NULL);
+	CHECK(strstr(w, "unknown OMCI_LOGFILE 5") != NULL);
+	CHECK(strstr(w, "ELAN_MAC_ADDR is not 12 hex digits") != NULL);
+	CHECK(strstr(w, "a1b2c3") == NULL);
+	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "sgmii-mac");
+	CHECK_STR(cfg_str(&c1, K("vlan.mode")), cfg_str(cfg_defaults(), K("vlan.mode")));
+	CHECK_STR(cfg_str(&c1, K("identity.mac")), "auto");
+	CHECK_STR(cfg_str(&c1, K("identity.mac_key")), "auto");
+
+	/* a MAC without its key is not imported */
+	strcpy(x.v[X_MAC], "0a0b0c0d0e0f");
+	x.found[X_MAC_KEY] = 0;
+	cfg_init(&c1);
+	w = import_warn(&x, &c1, &n);
+	CHECK(strstr(w, "must both be present") != NULL);
+	CHECK_STR(cfg_str(&c1, K("identity.mac")), "auto");
+	/* a secret the validator refuses is reported masked */
+	snprintf(x.v[X_PLOAM], sizeof(x.v[X_PLOAM]), "%s", "bad pass\twith tab");
+	cfg_init(&c1);
+	w = import_warn(&x, &c1, &n);
+	CHECK(strstr(w, "identity.ploam_password not imported (stock GPON_PLOAM_PASSWD=***)") != NULL);
+	CHECK(strstr(w, "bad pass") == NULL);
+
+	/* vlan transparent; LOID chains */
+	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
+		       "<Value Name=\"VLAN_MANU_MODE\" Value=\"0\"/>\n</Dir>\n", err, sizeof(err)) == 0);
+	cfg_init(&c1);
+	import_warn(&x, &c1, &n);
+	CHECK(n == 1);
+	CHECK_STR(cfg_str(&c1, K("vlan.mode")), "transparent");
+	/* VLAN_CFG_TYPE 0: odi's own default stays */
+	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"0\"/>\n"
+		       "<Value Name=\"VLAN_MANU_MODE\" Value=\"0\"/>\n</Dir>\n", err, sizeof(err)) == 0);
+	cfg_init(&c1);
+	import_warn(&x, &c1, &n);
+	CHECK(n == 0);
+
+	/* not this format */
+	CHECK(xml_feed(&x, "\x8a\x13garbage\n", err, sizeof(err)) == -1);
+	CHECK(strstr(err, "encrypted?") != NULL);
+	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"GPON_SN\" Value=\"a&bogus;\"/>\n",
+		       err, sizeof(err)) == -1);
+	CHECK(strstr(err, "bad XML entity in GPON_SN") != NULL);
+	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"GPON_SN\" Value=\"&#;\"/>\n",
+		       err, sizeof(err)) == -1);
+	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"GPON_SN\" Value=\"open\n",
+		       err, sizeof(err)) == -1);
+	CHECK(strstr(err, "line 2") != NULL);
+
+	CHECK(mac_from_hex12("001122AABBCC", buf, sizeof(buf)) == 0);
+	CHECK_STR(buf, "00:11:22:aa:bb:cc");
+	CHECK(mac_from_hex12("00112233445", buf, sizeof(buf)) == -1);
+	CHECK(mac_from_hex12("0011223344556", buf, sizeof(buf)) == -1);
+	CHECK(mac_from_hex12("00112233445g", buf, sizeof(buf)) == -1);
+}
+
+/* ---- firmware banks ---- */
+
+static const char *rf_mtd, *rf_cmd;
+
+static long rf_read(void *ctx, const char *path, char *buf, unsigned long cap)
+{
+	const char *s = !strcmp(path, "/proc/mtd") ? rf_mtd : !strcmp(path, "/proc/cmdline") ? rf_cmd : NULL;
+	size_t n;
+
+	(void)ctx;
+	if (!s)
+		return -1;
+	n = strlen(s) < cap ? strlen(s) : cap;
+	memcpy(buf, s, n);
+	return (long)n;
+}
+
+static void test_fw_banks(void)
+{
+	static const char mtd[] =
+		"dev:    size   erasesize  name\n"
+		"mtd0: 00040000 00001000 \"boot\"\n"
+		"mtd1: 00002000 00001000 \"env\"\n"
+		"mtd2: 00002000 00001000 \"env2\"\n"
+		"mtd3: 00100000 00001000 \"config\"\n"
+		"mtd4: 00300000 00001000 \"k0\"\n"
+		"mtd5: 00c00000 00001000 \"r0\"\n"
+		"mtd6: 00300000 00001000 \"k1\"\n"
+		"mtd7: 00c00000 00001000 \"r1\"\n";
+	struct hw_ro h = { 0 };
+	struct banks b;
+	char err[200];
+
+	h.read_file = rf_read;
+	rf_mtd = mtd;
+	rf_cmd = "console=ttyS0,57600 root=31:5 rootfstype=squashfs\n";
+	CHECK(fw_banks(&h, &b, err, sizeof(err)) == 0);
+	CHECK(b.running == 0 && b.kmtd[0] == 4 && b.rmtd[0] == 5 && b.kmtd[1] == 6 && b.rmtd[1] == 7);
+	rf_cmd = "root=31:7";
+	CHECK(fw_banks(&h, &b, err, sizeof(err)) == 0 && b.running == 1);
+	rf_cmd = "root=/dev/mtdblock3";
+	CHECK(fw_banks(&h, &b, err, sizeof(err)) == -1);
+	CHECK(strstr(err, "running bank") != NULL);
+	rf_cmd = NULL;
+	CHECK(fw_banks(&h, &b, err, sizeof(err)) == -1);
+	/* "k0" must match the whole name, not "k0x" */
+	rf_mtd = "mtd4: 1 1 \"k0x\"\nmtd5: 1 1 \"r0\"\nmtd6: 1 1 \"k1\"\nmtd7: 1 1 \"r1\"\n";
+	rf_cmd = "root=31:5";
+	CHECK(fw_banks(&h, &b, err, sizeof(err)) == -1);
+	CHECK(strstr(err, "no k0") != NULL);
+}
+
+/* ---- storm drift (the daemon's re-assert check) ---- */
+
+static void test_storm_drift(void)
+{
+	struct hw *h = fake_hw();
+	char err[200];
+
+	cfg_init(&c1);
+	fake_reset();
+	/* the fake reads every port/type enabled; the defaults leave
+	 * multicast off on lan and pon */
+	CHECK(storm_drift(&c1, &h->rt.ro) == 2);
+	fake.storm_off = 1;
+	CHECK(storm_drift(&c1, &h->rt.ro) == 6);
+	set1(&c1, "switch.storm_control.ports", "[]", err, sizeof(err));
+	CHECK(storm_drift(&c1, &h->rt.ro) == 0);
+	fake.storm_off = 0;
+	CHECK(storm_drift(&c1, &h->rt.ro) == 8);
+}
+
 int main(void)
 {
 	test_toml();
@@ -856,6 +1297,12 @@ int main(void)
 	test_apply_storm();
 	test_env();
 	test_atomic();
+	test_md5();
+	test_versions();
+	test_flash();
+	test_import();
+	test_fw_banks();
+	test_storm_drift();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }
