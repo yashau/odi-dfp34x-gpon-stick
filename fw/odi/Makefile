@@ -74,15 +74,21 @@ ASAN_CLANG = $(ASAN) -fsanitize=float-divide-by-zero,implicit-conversion,local-b
 MSAN = -O1 -g -fno-omit-frame-pointer -fsanitize=memory -fsanitize-memory-track-origins=2 \
 	-fno-sanitize-recover=all
 COV = -O0 -g -fprofile-instr-generate -fcoverage-mapping
+# The fake hardware backend (tests, fuzzers, analysis of that build). Test
+# builds never write to the host's syslog (ODI_DEVLOG in the environment
+# points them at a test socket).
+FAKE = -DODI_FAKE_HW -DODI_DEVLOG='"/nonexistent/odi-devlog"'
 
 LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/ctl.c \
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
-      src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c
+      src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c \
+      src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c src/events.c
 HDR = $(wildcard src/*.h)
 ODI_SRC = $(LIB) src/main.c src/hw_linux.c
 HOST_SRC = $(ODI_SRC) tests/fake_hw.c
 UNIT_SRC = $(LIB) tests/unit.c tests/fake_hw.c
-TEST_HDR = $(HDR) tests/fake_hw.h
+# unit.c #includes unit_snmp.c.
+TEST_HDR = $(HDR) tests/fake_hw.h tests/unit_snmp.c
 FUZZERS = toml xml env rtdrv cli
 # Every C file the analysers look at.
 ALL_C = $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/fuzz.h \
@@ -98,10 +104,10 @@ odi: $(ODI_SRC) $(HDR)
 
 # odi with the fake backend, for the CLI tests.
 odi-host: $(HOST_SRC) $(TEST_HDR)
-	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) -DODI_FAKE_HW -o $@ $(HOST_SRC) -lm
+	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) $(FAKE) -o $@ $(HOST_SRC) -lm
 
 unit: $(UNIT_SRC) $(TEST_HDR)
-	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) -DODI_FAKE_HW -o $@ $(UNIT_SRC) -lm
+	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) $(FAKE) -o $@ $(UNIT_SRC) -lm
 
 # The fuzz harnesses built with fuzz/replay.c instead of libFuzzer, to
 # replay the seed corpora (reproducers of fixed bugs included).
@@ -109,7 +115,7 @@ FUZZ_DEPS = fuzz/fuzz.h $(LIB) src/hw_linux.c src/main.c tests/fake_hw.c $(TEST_
 FUZZ_LIB = $(LIB) src/hw_linux.c tests/fake_hw.c
 $(B)/replay/fuzz_%: fuzz/fuzz_%.c fuzz/replay.c $(FUZZ_DEPS)
 	@mkdir -p $(B)/replay
-	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) -DODI_FAKE_HW -o $@ $< fuzz/replay.c $(FUZZ_LIB) -lm
+	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) $(FAKE) -o $@ $< fuzz/replay.c $(FUZZ_LIB) -lm
 
 fuzz-replay: $(FUZZERS:%=$(B)/replay/fuzz_%)
 	@set -e; for f in $(FUZZERS); do \
@@ -131,10 +137,10 @@ test: unit odi-host odi fuzz-replay
 define suite
 $(B)/$(1)/unit: $(UNIT_SRC) $(TEST_HDR)
 	@mkdir -p $(B)/$(1)
-	$(2) $(3) $(call warn,$(2)) -DODI_FAKE_HW -o $$@ $(UNIT_SRC) -lm
+	$(2) $(3) $(call warn,$(2)) $(FAKE) -o $$@ $(UNIT_SRC) -lm
 $(B)/$(1)/odi-host: $(HOST_SRC) $(TEST_HDR)
 	@mkdir -p $(B)/$(1)
-	$(2) $(3) $(call warn,$(2)) -DODI_FAKE_HW -o $$@ $(HOST_SRC) -lm
+	$(2) $(3) $(call warn,$(2)) $(FAKE) -o $$@ $(HOST_SRC) -lm
 endef
 $(eval $(call suite,clang,$(CLANG),$(ASAN_CLANG)))
 $(eval $(call suite,msan,$(CLANG),$(MSAN)))
@@ -189,14 +195,14 @@ analyze:
 	@mkdir -p $(B)/analyzer
 	@set -e; for f in $(ODI_SRC); do echo "gcc -fanalyzer $$f"; \
 		$(HOSTCC) $(ANALYZE_FLAGS) -c -o $(B)/analyzer/x.o $$f; \
-		$(HOSTCC) $(ANALYZE_FLAGS) -DODI_FAKE_HW -c -o $(B)/analyzer/x.o $$f; done
+		$(HOSTCC) $(ANALYZE_FLAGS) $(FAKE) -c -o $(B)/analyzer/x.o $$f; done
 	@set -e; for f in tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c; do \
 		echo "gcc -fanalyzer $$f"; \
-		$(HOSTCC) $(ANALYZE_FLAGS) -DODI_FAKE_HW -c -o $(B)/analyzer/x.o $$f; done
+		$(HOSTCC) $(ANALYZE_FLAGS) $(FAKE) -c -o $(B)/analyzer/x.o $$f; done
 
 TIDY_C = $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c
 tidy:
-	$(CLANG_TIDY) --quiet --warnings-as-errors='*' $(TIDY_C) -- $(call warn,$(CLANG)) -DODI_FAKE_HW
+	$(CLANG_TIDY) --quiet --warnings-as-errors='*' $(TIDY_C) -- $(call warn,$(CLANG)) $(FAKE)
 	$(CLANG_TIDY) --quiet --warnings-as-errors='*' src/hw_linux.c src/main.c -- $(call warn,$(CLANG))
 
 # scan-build: the clang static analyser over both builds. scan-build runs
@@ -212,7 +218,7 @@ scan-objs:
 		$(CC) $(call warn,$(CC)) -c -o $(B)/scan-obj/x.o $$f; done
 	@set -e; for f in $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) \
 		fuzz/replay.c; do echo "scan-build -DODI_FAKE_HW $$f"; \
-		$(CC) $(call warn,$(CC)) -DODI_FAKE_HW -c -o $(B)/scan-obj/x.o $$f; done
+		$(CC) $(call warn,$(CC)) $(FAKE) -c -o $(B)/scan-obj/x.o $$f; done
 
 CPPCHECK_FLAGS = --enable=all --inconclusive --check-level=exhaustive --error-exitcode=1 \
 	--std=c99 --platform=unix64 --library=posix --inline-suppr --quiet \
@@ -229,7 +235,7 @@ cppcheck:
 	@# parameters cannot be made const alone.
 	$(CPPCHECK) $(CPPCHECK_FLAGS) --cppcheck-build-dir=$(B)/cppcheck/fake \
 		--suppress=unusedFunction:src/hw_linux.c \
-		--suppress=constParameterCallback:tests/fake_hw.c -DODI_FAKE_HW $(ODI_SRC) tests/unit.c tests/fake_hw.c \
+		--suppress=constParameterCallback:tests/fake_hw.c $(FAKE) $(ODI_SRC) tests/unit.c tests/fake_hw.c \
 		$(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c
 
 FORMAT_FILES = $(sort $(wildcard src/*.c src/*.h tests/*.c tests/*.h fuzz/*.c fuzz/*.h))
@@ -246,7 +252,7 @@ lint: analyze tidy scan cppcheck
 # seeds in fuzz/corpus/<name>/. New inputs go to $(B)/fuzz/corpus/<name>/,
 # crashes to $(B)/fuzz/crash-*; the checked-in seeds are never written.
 FUZZ_FLAGS = -O1 -g -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined \
-	-fno-sanitize-recover=all $(call warn,$(CLANG)) -DODI_FAKE_HW
+	-fno-sanitize-recover=all $(call warn,$(CLANG)) $(FAKE)
 $(B)/fuzz/fuzz_%: fuzz/fuzz_%.c $(FUZZ_DEPS)
 	@mkdir -p $(B)/fuzz
 	$(CLANG) $(FUZZ_FLAGS) -o $@ $< $(FUZZ_LIB) -lm
@@ -280,7 +286,7 @@ fuzz-run: $(B)/fuzz/fuzz_$(FUZZER)
 $(B)/afl/fuzz_%: fuzz/fuzz_%.c $(FUZZ_DEPS)
 	@mkdir -p $(B)/afl
 	AFL_USE_ASAN=1 AFL_USE_UBSAN=1 $(AFL_CC) -O1 -g -fsanitize=fuzzer $(call warn,$(CLANG)) \
-		-DODI_FAKE_HW -o $@ $< $(FUZZ_LIB) -lm
+		$(FAKE) -o $@ $< $(FUZZ_LIB) -lm
 afl: $(B)/afl/fuzz_$(FUZZER)
 	AFL_SKIP_CPUFREQ=1 AFL_NO_UI=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
 		$(AFL_FUZZ) -V $(FUZZ_TIME) -i fuzz/corpus/$(FUZZER) -o $(B)/afl/out-$(FUZZER) \

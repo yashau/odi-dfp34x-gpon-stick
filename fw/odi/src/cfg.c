@@ -551,6 +551,8 @@ int cfg_validate(const struct cfg *c, char *err, size_t cap)
 	if (!strcmp(cfg_str(c, K("identity.mac")), "auto") !=
 	    !strcmp(cfg_str(c, K("identity.mac_key")), "auto"))
 		return ferr(err, cap, "identity.mac and identity.mac_key must change together");
+	if (cfg_int(c, K("snmp.enable")) && !*cfg_str(c, K("snmp.community")))
+		return ferr(err, cap, "snmp.enable needs snmp.community");
 	if (*cfg_str(c, K("management.gateway"))) {
 		unsigned long gw, mask;
 
