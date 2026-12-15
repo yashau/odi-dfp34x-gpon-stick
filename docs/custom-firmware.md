@@ -162,6 +162,8 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_rg_initParam_get/set` | get | 13218 / 13219 | 156 | replayed, see below |
 | `rtk_rg_lanInterface_add` | get | 13220 | 76 | interface index returned @0x48 |
 | `rtk_rg_intfInfo_find` | get | 13235 | 396 | index @0x188 |
+| `rtk_port_adminEnable_get(port, &en)` | get | 11442 | 260 | port @0, enable @0x18 |
+| `rtk_port_adminEnable_set(port, en)` | set | 11439 | 260 | port @0, enable @0x18; the [host link drop](#host-link-drop) |
 
 Enumerations read from `diag`'s parser:
 
@@ -209,7 +211,7 @@ each first touch decompresses a whole block. On a stick with about 1 MB free,
 in, and everything stalls while it's read back. A burst of `diag` calls is
 enough to delay OMCI past the OLT's timeouts.
 
-`odi` makes the same calls directly: a static MIPS-I binary of 220,000 bytes
+`odi` makes the same calls directly: a static MIPS-I binary of 249,560 bytes
 (stripped), no shared libraries, one syscall per value.
 
 ## What is kept
@@ -226,7 +228,7 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 220,000 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/odi` | 249,560 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | 403,164 | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
@@ -304,7 +306,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 220 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 130 KB anonymous with the SNMP agent, 250 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
@@ -543,10 +545,12 @@ One process, one thread, a loop with a 1-second pass:
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 10 s | storm-control port enables differ from the config → re-asserted (`switch.enforce_storm_control`) |
+| 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to syslog and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
+| between passes | the SNMP agent: the 1-second sleep is a `select` on its UDP socket, answering requests from the snapshot |
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
-220 KB (text 207 KB, data 6 KB, `.bss` 430 KB of which the daemon touches
+250 KB (text 233 KB, data 7 KB, `.bss` 437 KB of which the daemon touches
 only the config and file buffers; the 64 KB firmware buffers and the 32 KB
 U-Boot environment copies stay untouched). A host build of the same code,
 run as `odi daemon --foreground` with every pass active, has 112 KB
@@ -630,6 +634,20 @@ max_frame = 1536           # rtk_switch_maxPktLenByPort_set on ports 0 and 2
 
 [pon]
 cdr_reset = true           # live; odi daemon
+link_drop = { enable = false, grace = 10, hold_down = 30 }   # live; host link down while GPON is down
+
+[snmp]                     # live; odi daemon
+enable = false             # needs community
+community = ""             # secret
+listen = ""                # empty = all addresses
+port = 161
+allowed_sources = []       # addresses or a.b.c.d/n; empty = any
+sys_name = ""
+sys_location = ""
+sys_contact = ""
+trap_receivers = []        # "a.b.c.d" or "a.b.c.d:port" (162), up to 4
+trap_repeat = 300          # s between repeats of a still-active trap; 0 = never
+rx_power_low = ""          # dBm, e.g. "-28"; empty = no rxPowerLow
 
 [system]
 watchdog = true            # reboot
@@ -701,6 +719,8 @@ calls above. v1 = exposed in the first release.
 | `switch.rate_limit.{ingress,egress}` | — | `rtk_rate_port{Igr,Egr}BandwidthCtrlRate_set` | live | no |
 | `rg.*` rate limits | — | `/proc/rg/*` | live | no |
 | `pon.cdr_reset` | (`pondetect`) | `odi daemon` | live | yes |
+| `pon.link_drop.*` | — | `odi daemon`, `rtk_port_adminEnable_set` | live | yes |
+| `snmp.*` | — | `odi daemon` | live | yes |
 | `pon.led_spec` | `PON_LED_SPEC` | `rtk_pon_led_SpecType_set` | reboot | no |
 | `loop_detect.*` | `LBD_*` | `rldp_drv.ko` isn't in the image | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
@@ -779,6 +799,127 @@ covers the lockout traps in [AGENTS.md](../AGENTS.md#lockout-traps):
 `/bin/nv.real`, except `setenv` of `sw_active`, `sw_commit`, `sw_tryactive`
 and `sw_commit_later`, which it refuses and logs to the kernel log
 ([OMCI hazards](#omci-hazards)).
+
+## SNMP and events
+
+The stick fails loudly. The host it sits in can read the optics over the SFP
+I²C bus ([DOM to the host](#dom-to-the-host)), but nothing outside the stick
+sees the GPON side: the ONU state, the PON alarms, whether the OMCI stack
+runs. `odi daemon` watches them every second, turns every failure and
+recovery into an event that goes to syslog and, with `[snmp]` set up, to
+SNMPv2c trap receivers, and answers SNMPv2c read requests for the same
+state. It all runs inside the daemon: no extra process, no thread, no exec.
+
+### Events
+
+| Event (trap) | Raised | Cleared (trap) | Repeated |
+|---|---|---|---|
+| `odiGponDown` | the ONU leaves O5; or has not reached O5 180 s after the daemon started (about 3 minutes from power-up to a working WAN) | back in O5 (`odiGponUp`) | yes |
+| `odiAlarmRaised` | a PON alarm (LOS, LOF, LOM, SF, SD, TX too long, TX mismatch: `rtk_gpon_alarmStatus_get`) is raised; `odiEventAlarm` says which | `odiAlarmCleared` | yes |
+| `odiOmciAppDown` | `omci_app` is gone at a check (every 5 s, while `identity.gpon_sn` is set and not in a MAC trial) | running again, or a new pid between two checks (`odiOmciAppUp`) | yes |
+| `odiRxPowerLow` | RX power below `snmp.rx_power_low` | 1 dB above it (`odiRxPowerNormal`) | yes |
+| `odiHostLinkDown` | the [host link drop](#host-link-drop) takes the link down; sent just before | `odiHostLinkRestored`, 5 s after the link is back so the host can receive it | no |
+| `odiConfigRollback` | a `config apply --confirm` was rolled back (the deadline, or `odi config rollback`) | — | no |
+| `coldStart` | the daemon (the agent) started | — | no |
+
+A condition that is still active is reported again every `snmp.trap_repeat`
+seconds (default 300) with `odiEventRepeat` counting up, so one lost UDP
+datagram doesn't hide an outage. A value that can't be read leaves its
+condition as it was: a failed read is never a recovery. Dying gasp, rogue
+ONU and PLOAM disable have no RTDRV status call among the ones decoded;
+TX too long is the rogue symptom the alarm call has.
+
+Every event is one syslog message (facility daemon, severity crit for a
+failure, err for an alarm, notice for a recovery), with its data as
+RFC 5424 SD parameters, e.g.
+`odi[123]: GPON down: the ONU is in O1, not O5 [gponDown state="1" since="0"]`.
+All of them go through one function (`event_log`, one datagram to
+`/dev/log`) that the daemon's own log will replace once it owns `/dev/log`;
+until then nothing reads `/dev/log` on the image, and each event is also
+written to the daemon's log, the kernel log.
+
+**Todo**: a trial boot the [trial guard](#the-trial-guard) rolls back reboots
+into the committed bank before anything can be sent, and its state is in
+RAM: reporting it after the reboot needs a marker on flash.
+
+### The agent
+
+SNMPv2c only, read-only: GetRequest, GetNextRequest and GetBulkRequest are
+answered, a SetRequest gets `noAccess`, and SNMPv1/v3, a wrong community or
+a source outside `snmp.allowed_sources` get no answer at all. It is off
+until `snmp.enable = true` and a `snmp.community` are set; every `[snmp]`
+key applies live (the socket is reopened when `listen` or `port` change).
+Traps go from the agent's socket to each of `snmp.trap_receivers`.
+
+The objects are a static table sorted by OID: the discovery scalars of the
+SNMPv2-MIB system group (`sysDescr`, `sysObjectID`, `sysUpTime`, which is
+the daemon's uptime, `sysContact`, `sysName`, `sysLocation`) and
+[`fw/odi/mib/ODI-MIB.txt`](../fw/odi/mib/ODI-MIB.txt):
+
+| Group | Objects |
+|---|---|
+| `odiGpon` | ONU state (O1–O7), seconds in it, `sysUpTime` of the last change, the 7 alarms, OLT mode, `identity.gpon_sn`, signal detect and sync, PON port octets in and out (Counter64) |
+| `odiOptics` | temperature, voltage, bias, TX and RX power, the SFF-8472 words of `rtk_ponmac_transceiver_get` as the module reports them (the vendor's `diag` invents its temperature with `rand()`; this one is the module's word) |
+| `odiSystem` | odi version, image version, running and committed bank, trial boot, daemon uptime, `omci_app` running and its restarts, `config apply --confirm` state, the last config event (applied, confirmed, rolled back) and its time, host link dropped |
+
+Requests are answered from the snapshot the daemon takes every pass, so a
+walk costs no hardware access except the two octet counters, read when
+asked; a value that couldn't be read has no instance (GetNext skips it).
+The committed bank comes from the U-Boot environment, mapped for the read
+at start and every 5 minutes and unmapped again. The parser is strict:
+definite lengths of at most 2 bytes, integers that fit their type, OIDs of
+at most 32 arcs, at most 16 varbinds, nothing after the message;
+GetBulk max-repetitions is capped at 64 and the response at 1472 bytes.
+
+The enterprise arc is **1.3.6.1.4.1.32473**, IANA's Private Enterprise
+Number for documentation (RFC 5612): a placeholder, not a registration
+(one constant, `ODI_PEN` in `fw/odi/src/snmp_mib.h`, and the MIB).
+
+Cost: 29 KB of MIPS code (the stripped binary grows from 220,000 to
+249,560 bytes: text +27 KB, `.data` +0.9 KB) and 7 KB of `.bss`: 1.5 KB of
+datagram buffers, 2.8 KB of parsed request, 3 KB of state. A host build
+answering walks has 20 KB more anonymous memory than one without the agent.
+
+### Host link drop
+
+Off by default. With `pon.link_drop.enable = true`, once the ONU has been
+out of O5 for `grace` seconds (10) the daemon takes the SFP host link down,
+so a router with a backup WAN fails over at once instead of waiting for a
+timeout; it comes back when the ONU is in O5 again. `hold_down` (30 s) is
+the least time between two changes, so a flapping ONU doesn't flap the
+host link.
+
+- The mechanism is `rtk_port_adminEnable_set(0, 0)`: one sockopt, the
+  switch SDK's own port disable, undone with `(0, 1)`. Rewriting
+  `/proc/lan_sds/lan_sds_cfg` was not used: the mode is applied at boot
+  and a wrong mode is a lockout trap. **Unverified**: that the host sees
+  the link go down (and not only traffic stop) on a SerDes port; see
+  [Testing on a stick](#snmp-traps-and-the-host-link-drop).
+- The management address is reached over the same link, so management is
+  gone while the link is down, by design. The drop only happens once O5
+  was reached since the daemon started: a stick that never gets to O5 (a
+  wrong serial, a new install) stays reachable, and so does one that is
+  power-cycled during an outage.
+- `odiHostLinkDown` is sent before the link goes down; recoveries during
+  the outage can't leave, so `odiHostLinkRestored` follows 5 s after the
+  link is back, with the current ONU state.
+- A daemon that stops brings the link up; a daemon that starts finds it
+  down (it died while down) and brings it up.
+
+### DOM to the host
+
+The host reads the stick's diagnostics (SFF-8472 A2h: temperature, voltage,
+bias, TX and RX power) over the SFP I²C bus. The kernel keeps them fresh:
+the stock image runs no userland program that writes them. `sfpapp` (4 KB)
+only registers a packet redirect for setting the LOID and `flash default
+cs` in-band (its strings are the `flash set LOID`, `omcicli` and `flash
+default` commands and nothing about DDM); the only scripted access to
+`/proc/lan_sds` is `runlansds.sh` writing `lan_sds_cfg` and `sfp_app`;
+`europa_drv.ko`, the one module with "Update DDMI A2" code, drives a laser
+chip the 2IY3 doesn't load. What is left is the `sfp_main` kernel thread
+(SFP DDM emulation), which runs without any of them. So the daemon writes
+nothing for the host; the check is in
+[Testing on a stick](#snmp-traps-and-the-host-link-drop).
 
 ## OMCI hazards
 
@@ -907,7 +1048,8 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
-| `sfpapp` and `sfp_app=1` aren't needed for the host to read DDM | `cat /proc/lan_sds/sfp_app`; the host's optical readings with `sfpapp` stopped |
+| `sfpapp` and `sfp_app=1` aren't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | `cat /proc/lan_sds/sfp_app`; the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
+| `rtk_port_adminEnable_set(0, 0)` takes the SFP host link down as the host sees it | [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `omci_app` reaches O5 without `rtk_tr142.ko` and with `-m disable` | on a test boot: `diag gpon get onu-state` |
 | `omci_app` can be restarted without a reboot | how the web UI does it: `ps` before and after applying the GPON form |
 | What `omci_app` runs through `flash` | `flash` replaced by a logging wrapper on a test image, then a full OMCI provisioning |
@@ -1142,6 +1284,83 @@ Report the time from power-on to that reboot.
 (it means a broken config partition or image); the host tests cover it. If
 it happens, the stick reboots within 5 s of `odi init`'s last line and the
 console shows `odi: trial guard: odi init exited with status 1`.
+
+### SNMP, traps and the host link drop
+
+This needs the new firmware running, a machine on the management network
+with net-snmp (`snmpwalk`, `snmptrapd`; the router itself, or a PC behind
+it), and for step 4 a moment where losing the internet connection is fine
+(ask the user first). `10.0.2.1` is the stick's management address and
+`10.0.2.2` the machine with net-snmp below; use your own. Copy
+[`fw/odi/mib/ODI-MIB.txt`](../fw/odi/mib/ODI-MIB.txt) to that machine.
+
+**1. Enable the agent** (community and receiver are examples):
+
+```sh
+timeout 10 tools/stick-ssh.sh 'odi set snmp.enable true; odi set snmp.community s3cret;
+  odi set snmp.trap_receivers 10.0.2.2; odi set snmp.rx_power_low -28; odi config apply'
+```
+
+On `10.0.2.2`, start a trap receiver (it prints every trap):
+
+```sh
+printf 'disableAuthorization yes\n' > trapd.conf
+snmptrapd -f -Lo -C -c trapd.conf -M +. -m +ODI-MIB udp:162
+```
+
+**2. Walk it:**
+
+```sh
+snmpwalk -v2c -c s3cret -M +. -m +ODI-MIB 10.0.2.1 .1.3.6.1
+```
+
+Expected: about 39 lines, `SNMPv2-MIB::sysDescr.0 = STRING: DFP-34X-2IY3
+GPON ONU stick, ...`, `ODI-MIB::odiGponState.0 = INTEGER: o5Operation(5)`,
+every alarm `false(2)`, and the optics close to `odi show optics` (RX power
+in 0.01 dBm: `-2000` is -20.00 dBm). Compare `odiGponState`,
+`odiGponAlarm*` and `odiOptics*` with `odi show pon` and `odi show optics`
+(they come from the same calls, so a mismatch is a bug, not a layout
+problem). `snmpbulkwalk` with the same arguments must print the same
+objects. A wrong community (`-c x`) gets `Timeout`.
+
+**3. DOM to the host.** On the host (a MikroTik: `/interface ethernet
+monitor sfp1`; Linux: `ethtool -m <ifname>`), read the stick's optical
+readings twice, a minute apart, with the fibre in. Expected: RX and TX power
+present and close to `odiOpticsRxPower`/`odiOpticsTxPower`, and the values
+move a little between reads (they are live). On the new image `sfpapp` is
+not running and `/proc/lan_sds/sfp_app` was never written, so this shows the
+kernel keeps A2h fresh by itself. If the host shows nothing or values that
+never change, report `cat /proc/lan_sds/sfp_app; cat /proc/lan_sds/eeprom`
+next to the host's output.
+
+**4. Pull the fibre** for about 30 seconds, then put it back. Expected on
+the trap receiver, within a second or two of pulling it: `odiGponDown`
+(`odiGponState` not `o5Operation`), `odiAlarmRaised` with `odiEventAlarm =
+los(1)` (perhaps `lof` too) and `odiRxPowerLow`; after putting it back and
+ranging: `odiAlarmCleared`, `odiRxPowerNormal`, `odiGponUp`. On the stick,
+`cat /proc/kmsg` in the background (see
+[diagnostics](diagnostics.md)) shows the same events as lines like
+`GPON down: the ONU is in O1, not O5 [gponDown state="1" since="0"]`.
+Report what arrived and how many seconds after the pull.
+
+**5. The host link drop.** Only with someone at the router, and the user's
+OK: this cuts the internet connection and management for as long as the
+fibre is out.
+
+```sh
+timeout 10 tools/stick-ssh.sh 'odi set pon.link_drop.enable true; odi config apply'
+```
+
+Pull the fibre. Expected: `odiHostLinkDown` on the trap receiver, and about
+10 s after the pull the **host's** SFP port goes link-down (the router shows
+the port down, not only without traffic). Put the fibre back: once the ONU
+is in O5 (and at least 30 s after the drop) the link comes up again and
+`odiHostLinkRestored` arrives about 5 s later. Report whether the host saw
+the link go down, and how long each step took. If the host's port stays up
+with no traffic, `rtk_port_adminEnable_set` doesn't drop the SerDes on this
+chip: turn the feature off again (`odi set pon.link_drop.enable false; odi
+config apply`) and report it. A power cycle with the fibre out always gives
+the link back (the drop needs O5 first).
 
 ## Decisions
 
