@@ -18,7 +18,7 @@ read-only output of a running stick.
 
 | | Stock | New |
 |---|---|---|
-| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | 1,417,216 bytes, 1.16 MB free ([sizes](#image-size)) |
+| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | 1,404,928 bytes, 1.17 MB free ([sizes](#image-size)) |
 | Resident processes | configd, omci_app, pondetect, sfpapp, systemd, spppd, boa, udhcpd, dnsmasq, inetd, login | omci_app, dropbear, `odi` daemon, init, console shell |
 | Settings | `lastgood.xml` + `lastgood_hs.xml`, read through configd | `/var/config/odi.toml` |
 | Hardware access from tools | `diag` (1.9 MB) + `librtk.so` (1 MB) per call | direct `getsockopt`/`setsockopt` and `/proc` from a static `odi` |
@@ -228,8 +228,8 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 249,560 | CLI, init helper, daemon, `flash` and `nv` shims |
-| new: `bin/dropbearmulti` | 403,164 | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
+| new: `bin/odi` | 249,544 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/dropbearmulti` | 342,720 | key-only SSH, ed25519 only ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
 ## What is dropped
@@ -265,15 +265,15 @@ Partition: 2,572,288 bytes. The trial tree left about 1.5 MB free at 256 KiB
 blocks.
 
 The image `fw/build-image.sh` builds from a stock `r1` dump (128 KiB blocks)
-measures **1,417,216 bytes, 1,155,072 free** (45 % of the partition). Each
+measures **1,404,928 bytes, 1,167,360 free** (45 % of the partition). Each
 part packed on its own:
 
 | Part | Bytes |
 |---|---|
 | Vendor keep set (libraries, OMCI, modules, `/etc` files) | 835,584 |
 | `busybox` (825,788 uncompressed) | 327,680 |
-| `dropbearmulti` (403,164) | 163,840 |
-| `odi` (220,000) | 90,112 |
+| `dropbearmulti` (342,720; 403,164 and 163,840 with RSA and DH group14) | 143,360 |
+| `odi` (249,544) | 102,400 |
 | `fw/image/root` + keys | 4,096 |
 
 The free space is smaller than the trial tree's because the static BusyBox
@@ -286,7 +286,7 @@ life of the mount, so its fixed cost is four blocks: 1 MiB at the stock
 256 KiB, 512 KiB at 128 KiB, and 4 MiB with the 1 MiB blocks that
 [tools/build-rootfs.sh](../tools/build-rootfs.sh) and the SSH firmware
 currently use. Smaller blocks also mean less to decompress per page fault. The
-128 KiB image still leaves 1.16 MB free. Realtek's LZMA squashfs may differ
+128 KiB image still leaves 1.17 MB free. Realtek's LZMA squashfs may differ
 from mainline here; the live SSH-image stick shows 8 MB of unreclaimable slab,
 and comparing it with the stock bank settles it
 ([Verify](#verify-on-a-stick)).
@@ -625,7 +625,7 @@ gateway = ""               # optional, for NTP/syslog
 
 [ssh]
 port = 22                  # reboot + confirm
-authorized_keys = []       # live + confirm; added to the baked-in keys
+authorized_keys = []       # live + confirm; added to the baked-in keys; ssh-ed25519 only
 
 [switch]                   # live
 storm_control = { broadcast = 1000, unknown_unicast = 1000, unknown_multicast = 1000, multicast = 0, unit = "pps", ports = ["lan", "pon"] }
@@ -1383,7 +1383,11 @@ Settled by the owner:
    comes back and the stick reboots.
 7. **First SSH access**: `authorized_keys` are baked into the image at build
    time, and keys from `odi.toml` are added to them. Key-only, never
-   passwords.
+   passwords, and ed25519 only: dropbear is built without RSA, DSS, ECDSA and
+   the finite-field DH groups, which saves about 20 KiB of image and leaves
+   key exchange to curve25519 and the post-quantum hybrids mlkem768x25519 and
+   sntrup761x25519. `fw/build-image.sh` and `ssh.authorized_keys` refuse other
+   key types.
 8. **Testing is done by others.** This repository only builds; someone else
    runs things on a real stick, so [Testing on a stick](#testing-on-a-stick)
    must be enough on its own.
