@@ -18,7 +18,7 @@ read-only output of a running stick.
 
 | | Stock | New |
 |---|---|---|
-| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | about 1.05 MB, 1.5 MB free ([sizes](#image-size)) |
+| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | 1,417,216 bytes, 1.16 MB free ([sizes](#image-size)) |
 | Resident processes | configd, omci_app, pondetect, sfpapp, systemd, spppd, boa, udhcpd, dnsmasq, inetd, login | omci_app, dropbear, `odi` daemon, init, console shell |
 | Settings | `lastgood.xml` + `lastgood_hs.xml`, read through configd | `/var/config/odi.toml` |
 | Hardware access from tools | `diag` (1.9 MB) + `librtk.so` (1 MB) per call | direct `getsockopt`/`setsockopt` and `/proc` from a static `odi` |
@@ -209,7 +209,7 @@ each first touch decompresses a whole block. On a stick with about 1 MB free,
 in, and everything stalls while it's read back. A burst of `diag` calls is
 enough to delay OMCI past the OLT's timeouts.
 
-`odi` makes the same calls directly: a static MIPS-I binary of 170,668 bytes
+`odi` makes the same calls directly: a static MIPS-I binary of 220,000 bytes
 (stripped), no shared libraries, one syscall per value.
 
 ## What is kept
@@ -226,9 +226,9 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 170,668 | CLI, init helper, daemon, `flash` and `nv` shims |
-| new: `bin/dropbearmulti` | ~400 KB | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
-| new: `bin/busybox` + applet links | ~830 KB | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
+| new: `bin/odi` | 220,000 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/dropbearmulti` | 403,164 | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
+| new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
 ## What is dropped
 
@@ -259,8 +259,24 @@ standing in for `dropbearmulti` and `odi`.
 | Keep set | **1,052,672** | 1,101,824 | 1,191,936 |
 | Keep set + `diag` (not shipped) | 1,257,472 | | |
 
-Partition: 2,572,288 bytes. The new image leaves about 1.5 MB free at 256 KiB
+Partition: 2,572,288 bytes. The trial tree left about 1.5 MB free at 256 KiB
 blocks.
+
+The image `fw/build-image.sh` builds from a stock `r1` dump (128 KiB blocks)
+measures **1,417,216 bytes, 1,155,072 free** (45 % of the partition). Each
+part packed on its own:
+
+| Part | Bytes |
+|---|---|
+| Vendor keep set (libraries, OMCI, modules, `/etc` files) | 835,584 |
+| `busybox` (825,788 uncompressed) | 327,680 |
+| `dropbearmulti` (403,164) | 163,840 |
+| `odi` (220,000) | 90,112 |
+| `fw/image/root` + keys | 4,096 |
+
+The free space is smaller than the trial tree's because the static BusyBox
+is larger than the stock one it replaces. The build is reproducible: the same
+dump, keys and commit give the same image and padded MD5.
 
 **128 KiB blocks (decided).** Squashfs 4.0 as in mainline 2.6.30 allocates one data
 block and three fragment blocks of cache at mount time and keeps them for the
@@ -268,10 +284,7 @@ life of the mount, so its fixed cost is four blocks: 1 MiB at the stock
 256 KiB, 512 KiB at 128 KiB, and 4 MiB with the 1 MiB blocks that
 [tools/build-rootfs.sh](../tools/build-rootfs.sh) and the SSH firmware
 currently use. Smaller blocks also mean less to decompress per page fault. The
-128 KiB image still leaves 1.47 MB free by this estimate; the image
-`fw/build-image.sh` builds from a stock `r1` dump measures 1,417,216 bytes,
-1,155,072 free (the static BusyBox, 826 KB, is larger than the stock one it
-replaces). Realtek's LZMA squashfs may differ
+128 KiB image still leaves 1.16 MB free. Realtek's LZMA squashfs may differ
 from mainline here; the live SSH-image stick shows 8 MB of unreclaimable slab,
 and comparing it with the stock bank settles it
 ([Verify](#verify-on-a-stick)).
@@ -291,7 +304,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 210 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 220 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
@@ -532,7 +545,7 @@ One process, one thread, a loop with a 1-second pass:
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
-210 KB (text 204 KB, data 6 KB, `.bss` 399 KB of which the daemon touches
+220 KB (text 207 KB, data 6 KB, `.bss` 430 KB of which the daemon touches
 only the config and file buffers; the 64 KB firmware buffers and the 32 KB
 U-Boot environment copies stay untouched). A host build of the same code,
 run as `odi daemon --foreground` with every pass active, has 112 KB
