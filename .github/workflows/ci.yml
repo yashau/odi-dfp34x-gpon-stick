@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.11.14
+      - name: Shell scripts (sh -n, shellcheck)
+        run: sh tools/check-shell.sh
+      - name: Workflows (actionlint)
+        run: actionlint
+      - name: Python tools compile
+        run: python -m py_compile tools/*.py
+
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The builder image (cross toolchain, 15-25 minutes to build) is cached
+      # as a docker-save archive, keyed on its tag: a hash of fw/build/.
+      - name: Builder image tag
+        id: image
+        run: echo "tag=$(sh fw/build.sh tag)" >> "$GITHUB_OUTPUT"
+      - name: Restore builder image
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/builder.tar.zst
+          key: ${{ steps.image.outputs.tag }}
+      - name: Load builder image
+        if: steps.restore.outputs.cache-hit == 'true'
+        run: zstd -dc "$RUNNER_TEMP/builder.tar.zst" | docker load
+      - name: Build builder image
+        if: steps.restore.outputs.cache-hit != 'true'
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        run: |
+          sh fw/build.sh image
+          docker save "$IMAGE" | zstd -T0 -3 -o "$RUNNER_TEMP/builder.tar.zst"
+          ls -l "$RUNNER_TEMP/builder.tar.zst"
+      - name: Save builder image
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/builder.tar.zst
+          key: ${{ steps.image.outputs.tag }}
+
+      - name: Build, audit, smoke test
+        run: sh fw/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fw-out
+          path: fw/out/
+          retention-days: 14
