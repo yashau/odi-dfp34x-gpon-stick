@@ -229,6 +229,8 @@ static void test_validators(void)
 	CHECK(parse_cidr("10.0.2.1/30", &a, &p) == 0 && a == 0x0a000201UL && p == 30);
 	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyBody0123456789 me@host", m, sizeof(m)) == 0);
 	CHECK(chk_ssh_key("ssh-dss AAAAB3NzaC1kc3MAAACBAP", m, sizeof(m)) != 0);
+	CHECK(chk_ssh_key("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC me@host", m, sizeof(m)) != 0);
+	CHECK(chk_ssh_key("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY me@host", m, sizeof(m)) != 0);
 	CHECK(chk_ssh_key("ssh-ed25519 short", m, sizeof(m)) != 0);
 	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3Nz!aC1lZDI1NTE5AAAA", m, sizeof(m)) != 0);
 	CHECK(sds_mode_value("1000base-x") == 1 && sds_mode_value("sgmii-mac") == 3 &&
