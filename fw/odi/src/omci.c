@@ -4,7 +4,7 @@
  *            -t bridge [-p <ploam>] [-l <loid>] [-w <loid pw>]
  *            -cb <n> -cr <n> -cmc <n> -cme <n>
  *            -iot_vt <0|1> -iot_vm <m> -iot_vid <v> -iot_pri <p>
- *            [-slot_veip <n>] -voice_vendor 0 -pon_mac_filter_mc <0|1>
+ *            -slot_veip <n> -voice_vendor 0 -pon_mac_filter_mc <0|1>
  *
  * The device type is always bridge and TR-069 over OMCI is off in v1
  * (-m disable). */
@@ -32,6 +32,33 @@ static int addn(struct omci_argv *a, long long v)
 
 	snprintf(num, sizeof(num), "%lld", v);
 	return add(a, num);
+}
+
+void omci_versions(const struct cfg *c, const char *const env_ver[2],
+		   const char *etc_version, struct omci_vers *v)
+{
+	static const char *const sw_def[] = { NULL, "V1R007C00S001", "V1.7.1", "V1.7.1" };
+	static const int omcc_def[] = { 0x80, 0x86, 0xa0, 0x80 };
+	int mode = enum_index(en_olt_mode, cfg_str(c, K("omci.olt_mode")));
+	int i;
+
+	if (mode < 0)
+		mode = 0;
+	for (i = 0; i < 2; i++) {
+		const char *s = cfg_list_item(c, K("omci.sw_version"), (unsigned)i);
+
+		if (!s || !*s) {
+			if (mode)
+				s = sw_def[mode];
+			else if (env_ver && env_ver[i] && *env_ver[i] && strcmp(env_ver[i], "0"))
+				s = env_ver[i];
+			else
+				s = etc_version ? etc_version : "";
+		}
+		snprintf(v->sw[i], sizeof(v->sw[i]), "%s", s);
+	}
+	v->omcc = cfg_int(c, K("omci.omcc_version")) ? (int)cfg_int(c, K("omci.omcc_version"))
+						      : omcc_def[mode];
 }
 
 int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t cap)
@@ -98,10 +125,10 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 		r |= addn(a, cfg_int(c, K("vlan.priority")));
 	else
 		r |= add(a, "255");
-	if (cfg_int(c, K("omci.veip_slot"))) {
-		r |= add(a, "-slot_veip");
-		r |= addn(a, cfg_int(c, K("omci.veip_slot")));
-	}
+	/* runomci.sh passes -slot_veip whenever the mib has a value, and
+	 * OMCI_VEIP_SLOT_ID always has one (default 255). */
+	r |= add(a, "-slot_veip");
+	r |= addn(a, cfg_int(c, K("omci.veip_slot")));
 	r |= add(a, "-voice_vendor");
 	r |= add(a, "0");
 	r |= add(a, "-pon_mac_filter_mc");
