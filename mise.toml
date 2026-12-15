@@ -1,0 +1,9 @@
+# Host-side tools for contributors and CI. The firmware itself builds in
+# Docker (fw/build.sh), which mise does not manage.
+[tools]
+# tools/*.py run on the PC (telnet bridge, netcat transfer, padded MD5).
+python = "3.14.11"
+# Lint for every shell script in the repo (CI runs it on all of them).
+shellcheck = "0.12.0"
+# Lint for .github/workflows/*.yml (CI runs it).
+actionlint = "1.7.12"
