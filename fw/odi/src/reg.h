@@ -1,0 +1,80 @@
+/* The key registry: every knob odi.toml may hold, its type, range,
+ * default, apply class and backend. Static, read-only data. */
+#ifndef ODI_REG_H
+#define ODI_REG_H
+
+#include <stddef.h>
+
+enum vtype { VT_BOOL = 1, VT_INT, VT_STR, VT_ENUM, VT_LIST };
+
+/* Apply classes (docs/custom-firmware.md, "Config model"). */
+enum aclass { AC_LIVE = 1, AC_OMCI, AC_REBOOT };
+
+/* Backends: what `odi config apply` has to drive when a key changes. */
+enum backend {
+	BK_NONE = 0,
+	BK_OMCI,     /* omci_app argv / flash answers: restart omci_app */
+	BK_STORM,    /* rtdrv storm control */
+	BK_MAXFRAME, /* rtdrv max packet length */
+	BK_MGMT,     /* br0 address, VLAN, gateway */
+	BK_SSHKEYS,  /* authorized_keys file */
+	BK_DAEMON,   /* read by `odi daemon` on its next pass */
+	BK_BOOT,     /* read only at boot */
+	BK_COUNT
+};
+
+#define KF_CONFIRM 0x1 /* a change needs `apply --confirm` (lockout risk) */
+#define KF_SECRET  0x2 /* masked in `odi show` */
+
+struct key {
+	const char *path;
+	unsigned char type, aclass, backend, flags;
+	long long min, max;   /* VT_INT: value range; VT_LIST: item count range */
+	unsigned short maxlen;/* VT_STR, VT_LIST items: max bytes */
+	const char *const *enums; /* VT_ENUM: NULL-terminated names */
+	/* VT_STR / VT_LIST items: extra syntax check; 0 = ok, else msg set */
+	int (*check)(const char *s, char *msg, size_t cap);
+	const char *def;      /* default, as a TOML value literal */
+	const char *help;
+};
+
+extern const struct key reg_keys[];
+extern const int reg_nkeys;
+
+/* Index of path, or -1. */
+int reg_find(const char *path);
+
+/* Names of classes/backends for output. */
+const char *reg_class_name(int aclass);
+
+/* Validators, exported for tests. */
+int chk_gpon_sn(const char *s, char *msg, size_t cap);
+int chk_vendor_id(const char *s, char *msg, size_t cap);
+int chk_printable(const char *s, char *msg, size_t cap);
+int chk_mac(const char *s, char *msg, size_t cap);
+int chk_mac_key(const char *s, char *msg, size_t cap);
+int chk_cidr(const char *s, char *msg, size_t cap);
+int chk_ipv4_or_empty(const char *s, char *msg, size_t cap);
+int chk_ssh_key(const char *s, char *msg, size_t cap);
+int chk_port_name(const char *s, char *msg, size_t cap);
+
+/* Parse "a.b.c.d" into a host-order address; 0 ok. */
+int parse_ipv4(const char *s, unsigned long *out);
+/* Parse "a.b.c.d/n"; 0 ok. */
+int parse_cidr(const char *s, unsigned long *addr, int *prefix);
+
+/* Index of name in an enum list, or -1. */
+int enum_index(const char *const *names, const char *s);
+
+/* Enum lists used by other modules. */
+extern const char *const en_olt_mode[];
+extern const char *const en_omci_log[];
+extern const char *const en_omci_debug[];
+extern const char *const en_vlan_mode[];
+extern const char *const en_sds_mode[];
+extern const char *const en_storm_unit[];
+
+/* host.sds_mode name -> LAN_SDS_MODE number. */
+int sds_mode_value(const char *name);
+
+#endif
