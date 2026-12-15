@@ -354,6 +354,10 @@ const struct key reg_keys[] = {
 	  "optical RX power (dBm) below which rxPowerLow is raised; empty = off"),
 
 	B("system.watchdog", AC_REBOOT, BK_BOOT, 0, "true", "hardware watchdog"),
+	I("system.trial_timeout", AC_REBOOT, BK_BOOT, 0, 60, 3600, "180",
+	  "trial boot of a new bank: seconds to prove healthy, else reboot to the committed bank"),
+	B("system.trial_omci", AC_REBOOT, BK_BOOT, 0, "true",
+	  "trial boot: omci_app must be running to count as healthy"),
 };
 
 const int reg_nkeys = (int)(sizeof(reg_keys) / sizeof(reg_keys[0]));

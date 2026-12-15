@@ -29,7 +29,7 @@ static int rt_fd = -1;
 static int rtsock(void)
 {
 	if (rt_fd < 0)
-		rt_fd = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
+		rt_fd = socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_RAW);
 	return rt_fd;
 }
 

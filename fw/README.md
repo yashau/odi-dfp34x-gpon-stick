@@ -50,6 +50,12 @@ It fails if the image doesn't fit the 2512 KiB rootfs partition with 64 KiB
 to spare (`MIN_FREE`), and prints a size breakdown and the padded MD5 for
 `tools/flash-inactive-bank.sh`.
 
+Builds are reproducible: the binaries, and the image for a given dump and
+keys file, are byte-identical for the same commit. Embedded timestamps
+(BusyBox's banner, the squashfs) are `SOURCE_DATE_EPOCH`, which `fw/build.sh`
+and `fw/build-image.sh` set to the last commit's time unless it is set already;
+odi's version is `git describe --always --dirty`.
+
 `fw/scripts/check-image.sh` then checks the image: no web UI, telnetd, diag,
 configd, mib tools and the like; our three binaries pass the audit; every
 other ELF is from the keep list and finds its interpreter and NEEDED
