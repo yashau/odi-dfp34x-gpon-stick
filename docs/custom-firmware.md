@@ -1008,6 +1008,68 @@ with the probe. When everything matches, the calls can be marked
 `verified = 1` in `fw/odi/src/rtdrv.c` and the `[unverified]` tags go away.
 Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
 
+### 2.5G host link (SerDes trial)
+
+This one **changes** the stick: it tries the `LAN_SDS_MODE` values that may
+run the host link at 2.5G, with an automatic return to the working mode. The
+two sticks differ, so each has its own table and confidence in
+[odi-coverage.md](odi-coverage.md#serdes-modes-lan_sds_mode); report results
+per stick. Ask the owner first: a mode the host can't link with cuts off
+management until the revert.
+
+**You need** a host port that does 2.5G on an SFP: an SFP+ cage that can run
+2500BASE-X (on RouterOS 7: `/interface ethernet set sfp-sfpplus1
+auto-negotiation=no speed=2.5G-baseX`; try `auto-negotiation=yes` as well),
+the stick running the custom firmware, and SSH working on the current mode
+(note it: `odi config show | grep sds_mode`, `cat
+/proc/lan_sds/lan_sds_cfg`). A 1.25G-only cage can't test this.
+
+**Which values, in order** (`mode4`..`mode6` in today's `odi`):
+
+- 2IY3: 4 first (its own firmware reports 4 as 2.5G with auto-negotiation
+  off, so expect a link with the host's auto-negotiation off), then 5 and 6.
+- 2C3: 4, 5, 6; nothing in its firmware favours one.
+- Either stick, when the 2.5G values are done: 2 (no evidence on either
+  stick) at the host's 1G settings, to name it.
+
+**Each try:**
+
+1. Arm the trial with a deadline long enough to reboot and retry the host
+   (here for 4):
+   ```sh
+   odi set host.sds_mode mode4
+   odi config apply --confirm 15m
+   reboot
+   ```
+   Reboot before the deadline: an armed reboot-class trial that expires
+   before the reboot just restores the startup config.
+2. Set the host port to 2.5G as above. The trial boot gets the full 15
+   minutes again.
+3. Within them, check from the host: link up, at what speed, SSH works; then
+   on the stick `cat /proc/lan_sds/lan_sds_cfg`, `odi show status`, and any
+   kernel message logged after the mode write (read `/proc/kmsg` briefly in
+   the background, [diagnostics.md](diagnostics.md); the dumps have no kernel
+   image, so whether it prints one is unknown). Write down the value, the host
+   settings (auto-negotiation on or off) and the messages.
+4. Then either `odi config confirm` to keep it, or let it lapse. With no link,
+   do nothing: at the deadline `odi` restores the old `odi.toml` and reboots.
+   A power cycle during the trial reverts at once. Set the host port back to
+   its old speed to get management back.
+
+What to report per stick and value: link yes/no and speed at each host
+setting, any kernel message naming the mode, and whether traffic flows
+(`odi show counters lan` moving). A 2.5G link can only beat 1G downstream
+(GPON is 2.488 Gbit/s down, 1.244 up): keep the host's egress at or below
+1.2 Gbit/s. If upload is slower than at 1G, try once with `omci.tm_option`
+changed and report both.
+
+On a stick still on stock or SSH firmware (the 2C3 today), the same trial is
+`flash set LAN_SDS_MODE <value>`, `mib commit` and the `sds_confirm` one-shot
+from `stick/rc.local`. Stock `boa` also steps through modes 1, 3, 4 and 7 on
+its own after about 20 s without a host link, so a value the host can't use
+doesn't stay (it never returns to 2, 5 or 6 itself): judge each value within
+those 20 s.
+
 ### Trial guard and watchdog
 
 This part needs the new firmware on one bank and a working firmware on the
