@@ -209,7 +209,7 @@ each first touch decompresses a whole block. On a stick with about 1 MB free,
 in, and everything stalls while it's read back. A burst of `diag` calls is
 enough to delay OMCI past the OLT's timeouts.
 
-`odi` makes the same calls directly: a static MIPS-I binary of 211,628 bytes
+`odi` makes the same calls directly: a static MIPS-I binary of 220,000 bytes
 (stripped), no shared libraries, one syscall per value.
 
 ## What is kept
@@ -226,7 +226,7 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 211,628 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/odi` | 220,000 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | 403,164 | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
@@ -271,7 +271,7 @@ part packed on its own:
 | Vendor keep set (libraries, OMCI, modules, `/etc` files) | 835,584 |
 | `busybox` (825,788 uncompressed) | 327,680 |
 | `dropbearmulti` (403,164) | 163,840 |
-| `odi` (211,628) | 86,016 |
+| `odi` (220,000) | 90,112 |
 | `fw/image/root` + keys | 4,096 |
 
 The free space is smaller than the trial tree's because the static BusyBox
@@ -304,7 +304,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 210 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 220 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
@@ -545,7 +545,7 @@ One process, one thread, a loop with a 1-second pass:
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
-210 KB (text 204 KB, data 6 KB, `.bss` 399 KB of which the daemon touches
+220 KB (text 207 KB, data 6 KB, `.bss` 430 KB of which the daemon touches
 only the config and file buffers; the 64 KB firmware buffers and the 32 KB
 U-Boot environment copies stay untouched). A host build of the same code,
 run as `odi daemon --foreground` with every pass active, has 112 KB
