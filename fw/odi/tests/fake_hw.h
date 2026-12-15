@@ -19,6 +19,8 @@ struct fake {
 	int set_rc;
 	uint32_t meters;
 	int nosync, storm_off;
+	int pon;        /* ONU state served; 0 = 5 (or $FAKE_PON) */
+	int port_down;  /* port 0 admin-disabled */
 };
 
 extern struct fake fake;

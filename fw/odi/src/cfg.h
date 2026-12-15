@@ -9,7 +9,7 @@
 #include "reg.h"
 #include "toml.h"
 
-#define REG_MAX 64
+#define REG_MAX 80
 #define CFG_POOL 8192
 #define CFG_MAX_UNK 24
 #define CFG_FILE_MAX 16384
