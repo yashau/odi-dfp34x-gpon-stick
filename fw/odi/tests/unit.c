@@ -1002,6 +1002,7 @@ static void test_flash(void)
 	CHECK_STR(fget("MAC_KEY", &c1, &x), "MAC_KEY=k3y");
 	x.found[X_MAC_KEY] = 0; /* a MAC without its key is no pair */
 	CHECK_STR(fget("MAC_KEY", &c1, &x), "MAC_KEY=");
+	CHECK_STR(fget("ELAN_MAC_ADDR", &c1, &x), "ELAN_MAC_ADDR=00e04c867001");
 
 	set1(&c1, "identity.gpon_sn", "ABCD12345678", err, sizeof(err));
 	CHECK_STR(fget("GPON_SN", &c1, NULL), "GPON_SN=ABCD12345678");
