@@ -17,7 +17,8 @@ SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-poi
 
 LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/ctl.c \
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
-      src/md5.c src/fw.c src/boot.c src/daemon.c
+      src/md5.c src/fw.c src/boot.c src/daemon.c \
+      src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c src/events.c
 HDR = $(wildcard src/*.h)
 
 all: odi
