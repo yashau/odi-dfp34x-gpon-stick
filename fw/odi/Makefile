@@ -117,11 +117,13 @@ fuzz-replay: $(FUZZERS:%=$(B)/replay/fuzz_%)
 			{ cat $(B)/replay/$$f.err; exit 1; }; \
 		echo "fuzz-replay: $$f: $$(ls fuzz/corpus/$$f | wc -l) inputs ok"; done
 
+# The shell suites, each run as `sh <suite> <odi-host>` by every variant.
+SUITES = tests/cli.sh tests/boot.sh tests/guard.sh
+run_suites = set -e; for t in $(SUITES); do $(1) sh $$t $(2); done
+
 test: unit odi-host odi fuzz-replay
 	./unit
-	sh tests/cli.sh ./odi-host
-	sh tests/boot.sh ./odi-host
-	sh tests/guard.sh ./odi-host
+	@$(call run_suites,,./odi-host)
 	sh tests/coverage.sh ./odi-host
 
 # The same suites built another way into $(B)/<variant>/: the variant's
@@ -141,13 +143,11 @@ $(eval $(call suite,cov,$(CLANG),$(COV)))
 
 test-clang: $(B)/clang/unit $(B)/clang/odi-host
 	$(B)/clang/unit
-	sh tests/cli.sh $(B)/clang/odi-host
-	sh tests/boot.sh $(B)/clang/odi-host
+	@$(call run_suites,,$(B)/clang/odi-host)
 
 test-msan: $(B)/msan/unit $(B)/msan/odi-host
 	$(B)/msan/unit
-	sh tests/cli.sh $(B)/msan/odi-host
-	sh tests/boot.sh $(B)/msan/odi-host
+	@$(call run_suites,,$(B)/msan/odi-host)
 
 # Valgrind on every process, the suites' odi-host runs included (through
 # a wrapper, so their output stays clean: reports go to a log each).
@@ -156,10 +156,8 @@ VG = $(VALGRIND) -q --error-exitcode=99 --leak-check=full --errors-for-leak-kind
 test-valgrind: $(B)/valgrind/unit $(B)/valgrind/odi-host
 	$(VG) $(B)/valgrind/unit
 	@rm -rf $(B)/valgrind/log; mkdir -p $(B)/valgrind/log
-	VG='$(VG)' VG_ODI=$$(pwd)/$(B)/valgrind/odi-host VG_LOG=$$(pwd)/$(B)/valgrind/log \
-		sh tests/cli.sh tests/valgrind.sh
-	VG='$(VG)' VG_ODI=$$(pwd)/$(B)/valgrind/odi-host VG_LOG=$$(pwd)/$(B)/valgrind/log \
-		sh tests/boot.sh tests/valgrind.sh
+	@$(call run_suites,VG='$(VG)' VG_ODI=$$(pwd)/$(B)/valgrind/odi-host \
+		VG_LOG=$$(pwd)/$(B)/valgrind/log,tests/valgrind.sh)
 	@if grep -l . $(B)/valgrind/log/vg.*; then \
 		cat $(B)/valgrind/log/vg.*; echo "valgrind: errors above" >&2; exit 1; fi
 	@echo "valgrind: $$(ls $(B)/valgrind/log/vg.* | wc -l) odi-host runs, no errors"
@@ -171,8 +169,7 @@ sanitize: test test-clang test-msan test-valgrind
 cov: $(B)/cov/unit $(B)/cov/odi-host
 	@rm -rf $(B)/cov/prof; mkdir -p $(B)/cov/prof
 	LLVM_PROFILE_FILE=$$(pwd)/$(B)/cov/prof/unit.%p.profraw $(B)/cov/unit > /dev/null
-	LLVM_PROFILE_FILE=$$(pwd)/$(B)/cov/prof/cli.%p.profraw sh tests/cli.sh $(B)/cov/odi-host
-	LLVM_PROFILE_FILE=$$(pwd)/$(B)/cov/prof/boot.%p.profraw sh tests/boot.sh $(B)/cov/odi-host
+	@$(call run_suites,LLVM_PROFILE_FILE=$$(pwd)/$(B)/cov/prof/sh.%p.profraw,$(B)/cov/odi-host)
 	$(LLVM_PROFDATA) merge -sparse -o $(B)/cov/odi.profdata $(B)/cov/prof/*.profraw
 	$(LLVM_COV) report $(B)/cov/odi-host -object $(B)/cov/unit -instr-profile=$(B)/cov/odi.profdata \
 		$(ODI_SRC) > $(B)/cov/report.txt
