@@ -1,0 +1,253 @@
+/* Apply planning and the backends; see apply.h. */
+#include "apply.h"
+
+#include <errno.h>
+#include <string.h>
+
+#include "omci.h"
+#include "util.h"
+
+void plan_build(const struct cfg *from, const struct cfg *to, struct plan *p)
+{
+	int k;
+
+	memset(p, 0, sizeof(*p));
+	for (k = 0; k < reg_nkeys; k++) {
+		const struct key *kd = &reg_keys[k];
+
+		if (cfg_key_equal(from, to, k))
+			continue;
+		p->keys[p->n++] = k;
+		p->backends |= 1u << kd->backend;
+		if (kd->aclass == AC_OMCI)
+			p->omci = 1;
+		if (kd->aclass == AC_REBOOT)
+			p->reboot = 1;
+		if (kd->flags & KF_CONFIRM)
+			p->confirm = 1;
+		if (!strncmp(kd->path, "identity.mac", 12))
+			p->mac = 1;
+	}
+	p->unknown = !cfg_unknown_equal(from, to);
+}
+
+/* Storm types odi manages, in rtk_rate_storm_group_t order. */
+static const struct {
+	int type;
+	const char *key;
+} storm_keys[] = {
+	{ RT_STORM_UNKNOWN_UC, "switch.storm_control.unknown_unicast" },
+	{ RT_STORM_UNKNOWN_MC, "switch.storm_control.unknown_multicast" },
+	{ RT_STORM_MC, "switch.storm_control.multicast" },
+	{ RT_STORM_BC, "switch.storm_control.broadcast" },
+};
+#define NSTORM 4
+
+static int rtfail(FILE *out, const char *what, int rc)
+{
+	char e[48];
+
+	fprintf(out, "  %s failed: %s\n", what, rt_strerr(rc, e, sizeof(e)));
+	return -1;
+}
+
+static int port_listed(const struct cfg *c, const char *name)
+{
+	int k = K("switch.storm_control.ports");
+	unsigned i;
+
+	for (i = 0; i < cfg_list_n(c, k); i++)
+		if (!strcmp(cfg_list_item(c, k, i), name))
+			return 1;
+	return 0;
+}
+
+/* As stock libmib RTK_Setup_Storm_Control, generalised to one shared
+ * meter per distinct rate, taken from the top of the meter table:
+ * meter rate + mode, the global per-type enable (read-modify-write, so
+ * DHCP/ARP/IGMP stay as they are), then per port the meter index and
+ * the enable. Port 1 is left alone. */
+int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
+{
+	static const struct { int port; const char *name; } ports[] = {
+		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	};
+	uint32_t rate[NSTORM], meters, nmeter = 0, mrate[NSTORM];
+	int midx[NSTORM], mode = !strcmp(cfg_str(c, K("switch.storm_control.unit")), "pps");
+	uint8_t buf[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	int t, m, p, rc;
+
+	for (t = 0; t < NSTORM; t++) {
+		rate[t] = (uint32_t)cfg_int(c, K(storm_keys[t].key));
+		midx[t] = -1;
+	}
+	if ((rc = rt_meters(&rt->ro, &meters)))
+		return rtfail(out, "reading the meter count", rc);
+	for (t = 0; t < NSTORM; t++) {
+		if (!rate[t])
+			continue;
+		for (m = 0; m < (int)nmeter && mrate[m] != rate[t]; m++)
+			;
+		if (m == (int)nmeter)
+			mrate[nmeter++] = rate[t];
+		midx[t] = (int)meters - 1 - m;
+	}
+	if (nmeter > meters || meters > 1024) {
+		fprintf(out, "  storm control needs %u shared meters, the switch reports %u\n",
+			nmeter, meters);
+		return -1;
+	}
+	for (m = 0; m < (int)nmeter; m++) {
+		int idx = (int)meters - 1 - m;
+
+		rt_enc_meter_set(buf, idx, mrate[m], 0);
+		if ((rc = rt_do_set(rt, RT_METER_SET, buf)))
+			return rtfail(out, "rtk_rate_shareMeter_set", rc);
+		rt_enc_meter_mode_set(buf, idx, mode);
+		if ((rc = rt_do_set(rt, RT_METER_MODE_SET, buf)))
+			return rtfail(out, "rtk_rate_shareMeterMode_set", rc);
+	}
+	if ((rc = rt_storm_en_get(&rt->ro, en)))
+		return rtfail(out, "rtk_rate_stormControlEnable_get", rc);
+	for (t = 0; t < NSTORM; t++)
+		en[storm_keys[t].type] = rate[t] ? 1 : 0;
+	rt_enc_storm_en_set(buf, en);
+	if ((rc = rt_do_set(rt, RT_STORM_EN_SET, buf)))
+		return rtfail(out, "rtk_rate_stormControlEnable_set", rc);
+	for (p = 0; p < 2; p++) {
+		int listed = port_listed(c, ports[p].name);
+
+		for (t = 0; t < NSTORM; t++) {
+			int on = listed && rate[t];
+
+			if (on) {
+				rt_enc_storm_idx_set(buf, ports[p].port, storm_keys[t].type, midx[t]);
+				if ((rc = rt_do_set(rt, RT_STORM_IDX_SET, buf)))
+					return rtfail(out, "rtk_rate_stormControlMeterIdx_set", rc);
+			}
+			rt_enc_storm_port_set(buf, ports[p].port, storm_keys[t].type, on);
+			if ((rc = rt_do_set(rt, RT_STORM_PORT_SET, buf)))
+				return rtfail(out, "rtk_rate_stormControlPortEnable_set", rc);
+		}
+	}
+	fprintf(out, "  storm control set (%u meter%s)\n", nmeter, nmeter == 1 ? "" : "s");
+	return 0;
+}
+
+/* rtk_switch_maxPktLenByPort_set on the LAN and PON ports. The design
+ * named maxPktLenLinkSpeed_set, but diag answers "Not support" for the
+ * link-speed form on this chip and uses ByPort. */
+int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
+{
+	uint32_t len = (uint32_t)cfg_int(c, K("switch.max_frame"));
+	uint8_t buf[RT_BUF_MAX];
+	int rc;
+
+	rt_enc_maxpkt_set(buf, RT_PORT_LAN, len);
+	if ((rc = rt_do_set(rt, RT_MAXPKT_SET, buf)))
+		return rtfail(out, "rtk_switch_maxPktLenByPort_set (lan)", rc);
+	rt_enc_maxpkt_set(buf, RT_PORT_PON, len);
+	if ((rc = rt_do_set(rt, RT_MAXPKT_SET, buf)))
+		return rtfail(out, "rtk_switch_maxPktLenByPort_set (pon)", rc);
+	fprintf(out, "  max frame %u on lan and pon\n", len);
+	return 0;
+}
+
+int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out)
+{
+	struct mgmt m;
+	char err[160];
+
+	memset(&m, 0, sizeof(m));
+	m.ifname = "br0";
+	m.vlan = (int)cfg_int(to, K("management.vlan"));
+	m.old_vlan = (int)cfg_int(from, K("management.vlan"));
+	if (parse_cidr(cfg_str(to, K("management.address")), &m.addr, &m.prefix))
+		return fprintf(out, "  management.address is invalid\n"), -1;
+	if (*cfg_str(to, K("management.gateway")))
+		parse_ipv4(cfg_str(to, K("management.gateway")), &m.gateway);
+	if (hw->mgmt_set(hw->ctx, &m, err, sizeof(err))) {
+		fprintf(out, "  management: %s\n", err);
+		return -1;
+	}
+	fprintf(out, "  management %s on br0%s%.0d\n", cfg_str(to, K("management.address")),
+		m.vlan ? "." : "", m.vlan);
+	/* rtk_rg_lanInterface_add needs the 76-byte struct captured from a
+	 * stock boot ([Verify] in the design); not sent until that is done. */
+	fprintf(out, "  note: the RG LAN interface is not updated (ABI unverified)\n");
+	return 0;
+}
+
+int apply_sshkeys(const struct cfg *c, FILE *out)
+{
+	static char buf[CFG_POOL + 4096];
+	int k = K("ssh.authorized_keys");
+	size_t o = 0;
+	unsigned i;
+	FILE *f;
+
+	if ((f = fopen(odi_path(P_BAKED_KEYS), "r"))) {
+		o = fread(buf, 1, 4096, f);
+		fclose(f);
+		if (o && buf[o - 1] != '\n')
+			buf[o++] = '\n';
+	}
+	for (i = 0; i < cfg_list_n(c, k); i++) {
+		const char *s = cfg_list_item(c, k, i);
+		size_t n = strlen(s);
+
+		if (o + n + 1 > sizeof(buf))
+			return fprintf(out, "  authorized_keys too large\n"), -1;
+		memcpy(buf + o, s, n);
+		o += n;
+		buf[o++] = '\n';
+	}
+	if (ensure_dir(odi_path(P_RUNDIR)) || atomic_write(odi_path(P_AUTHKEYS), buf, o) < 0) {
+		fprintf(out, "  %s: %s\n", odi_path(P_AUTHKEYS), strerror(errno));
+		return -1;
+	}
+	fprintf(out, "  %u authorized key%s written\n", cfg_list_n(c, k),
+		cfg_list_n(c, k) == 1 ? "" : "s");
+	return 0;
+}
+
+int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
+{
+	struct omci_argv a;
+	char err[160];
+
+	if (omci_build_argv(c, &a, err, sizeof(err))) {
+		fprintf(out, "  omci_app: %s\n", err);
+		return -1;
+	}
+	if (hw->omci_restart(hw->ctx, a.argv, err, sizeof(err))) {
+		fprintf(out, "  omci_app restart failed: %s\n", err);
+		return -1;
+	}
+	fprintf(out, "  omci_app restarted\n");
+	return 0;
+}
+
+int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to,
+	      const struct hw *hw, FILE *out)
+{
+	int bad = 0;
+
+#define HAS(b) (p->backends & (1u << (b)))
+	if (HAS(BK_STORM))
+		bad += apply_storm(to, &hw->rt, out) != 0;
+	if (HAS(BK_MAXFRAME))
+		bad += apply_maxframe(to, &hw->rt, out) != 0;
+	if (HAS(BK_SSHKEYS))
+		bad += apply_sshkeys(to, out) != 0;
+	if (HAS(BK_MGMT))
+		bad += apply_mgmt(from, to, hw, out) != 0;
+	if (HAS(BK_OMCI))
+		bad += apply_omci(to, hw, out) != 0;
+	if (HAS(BK_DAEMON))
+		fprintf(out, "  odi daemon picks up the change on its next pass\n");
+	if (HAS(BK_BOOT))
+		fprintf(out, "  takes effect at the next boot\n");
+#undef HAS
+	return bad;
+}

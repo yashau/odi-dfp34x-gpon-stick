@@ -1,0 +1,861 @@
+/* Host unit tests for odi. Run by `make test` under ASan/UBSan. */
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../src/apply.h"
+#include "../src/cfg.h"
+#include "../src/confirm.h"
+#include "../src/omci.h"
+#include "../src/rtdrv.h"
+#include "../src/toml.h"
+#include "../src/ubootenv.h"
+#include "../src/util.h"
+#include "fake_hw.h"
+
+static int fails, checks;
+
+#define CHECK(cond) do { checks++; if (!(cond)) { fails++; \
+	fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK_STR(a, b) do { const char *a_ = (a), *b_ = (b); checks++; \
+	if (!a_ || strcmp(a_, b_)) { fails++; fprintf(stderr, "%s:%d: got \"%s\", want \"%s\"\n", \
+	__FILE__, __LINE__, a_ ? a_ : "(null)", b_); } } while (0)
+
+static struct cfg c1, c2;
+
+/* ---- TOML ---- */
+
+struct coll {
+	char out[4096];
+	size_t o;
+};
+
+static int coll_cb(void *ud, const char *path, const struct tval *v, struct toml_err *e)
+{
+	struct coll *c = ud;
+	unsigned i;
+	const char *s;
+
+	(void)e;
+	c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "%s=", path);
+	switch (v->type) {
+	case TV_STR: c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "s:%s;", v->s); break;
+	case TV_INT: c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "i:%lld;", v->i); break;
+	case TV_BOOL: c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "b:%lld;", v->i); break;
+	case TV_LIST:
+		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "l%u:", v->n);
+		for (i = 0, s = v->s; i < v->n; i++, s += strlen(s) + 1)
+			c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "[%s]", s);
+		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, ";");
+		break;
+	}
+	return 0;
+}
+
+static const char *parse(const char *text, struct toml_err *e)
+{
+	static struct coll c;
+
+	memset(&c, 0, sizeof(c));
+	if (toml_parse(text, strlen(text), coll_cb, &c, e))
+		return NULL;
+	return c.out;
+}
+
+static void expect_err(const char *text, int line, const char *msg)
+{
+	struct toml_err e;
+
+	checks++;
+	if (parse(text, &e)) {
+		fails++;
+		fprintf(stderr, "parse of %s succeeded, want error \"%s\"\n", text, msg);
+		return;
+	}
+	if (e.line != line || !strstr(e.msg, msg)) {
+		fails++;
+		fprintf(stderr, "error for %s: line %d \"%s\", want line %d \"%s\"\n", text, e.line,
+			e.msg, line, msg);
+	}
+}
+
+static void test_toml(void)
+{
+	struct toml_err e;
+	struct tval v;
+	char scr[256], buf[128];
+	size_t n;
+
+	CHECK_STR(parse("# c\n\na = 1\n[t]\nb = \"x\\ty\\u00e9\" # c\nc = 'lit\\n'\n"
+			"[t.u]\nd = true\ne = [\"p\", 'q',\n  # c\n  \"r\",\n]\n"
+			"f = { g = 0x1F, h.i = -1_000 }\nj . k = false\n", &e),
+		  "a=i:1;t.b=s:x\ty\xc3\xa9;t.c=s:lit\\n;t.u.d=b:1;t.u.e=l3:[p][q][r];"
+		  "t.u.f.g=i:31;t.u.f.h.i=i:-1000;t.u.j.k=b:0;");
+	CHECK_STR(parse("x = []\r\ny = 0o17\nz = 0b101\nw = +9223372036854775807\n", &e),
+		  "x=l0:;y=i:15;z=i:5;w=i:9223372036854775807;");
+	CHECK_STR(parse("v = -9223372036854775808", &e), "v=i:-9223372036854775808;");
+	CHECK_STR(parse("\"quoted\" = 1\n", &e), "quoted=i:1;");
+
+	expect_err("a = 1\nb = 1.5\n", 2, "floats are not supported");
+	expect_err("a = 1e3\n", 1, "floats");
+	expect_err("a = inf\n", 1, "floats");
+	expect_err("a = 1979-05-27\n", 1, "dates");
+	expect_err("a = \"open\n", 1, "unterminated string");
+	expect_err("\n\na = \"\\q\"\n", 3, "invalid escape");
+	expect_err("a = [1, 2]\n", 1, "only arrays of strings");
+	expect_err("a = \"\"\"x\"\"\"\n", 1, "multi-line strings");
+	expect_err("a = 007\n", 1, "leading zeros");
+	expect_err("a = 1 2\n", 1, "unexpected '2'");
+	expect_err("[[t]]\n", 1, "arrays of tables");
+	expect_err("[t]\n[u]\n[t]\n", 3, "defined twice");
+	expect_err("a = 9223372036854775808\n", 1, "out of range");
+	expect_err("a = 1_\n", 1, "'_'");
+	expect_err("a = 1\rb = 2\n", 1, "");
+	expect_err("a\n", 1, "expected '='");
+	expect_err("a =\n", 1, "missing value");
+	expect_err("a = { b = 1, }\n", 1, "trailing comma");
+	expect_err("a = [\"x\"\n", 2, "unterminated array");
+	expect_err("a = \"\\u0000\"\n", 1, "NUL");
+	expect_err("\"a.b\" = 1\n", 1, "only A-Z");
+	expect_err("a = -0x1\n", 1, "sign not allowed");
+	expect_err("a = tru\n", 1, "invalid value");
+
+	CHECK(toml_parse_value("[\"a\", \"b\"]", &v, scr, sizeof(scr), &e) == 0 && v.n == 2);
+	CHECK(toml_parse_value("12 x", &v, scr, sizeof(scr), &e) != 0);
+
+	n = toml_put_str(buf, sizeof(buf), 0, "a\"b\\c\nd\x01");
+	CHECK(n != (size_t)-1);
+	CHECK_STR(buf, "\"a\\\"b\\\\c\\nd\\u0001\"");
+	CHECK(toml_put_str(buf, 4, 0, "long") == (size_t)-1);
+	toml_put_key(buf, sizeof(buf), 0, "needs.quote");
+	CHECK_STR(buf, "\"needs.quote\"");
+}
+
+/* ---- registry and config ---- */
+
+static void test_registry(void)
+{
+	const struct cfg *d = cfg_defaults();
+	static char text[CFG_FILE_MAX];
+	char err[256];
+	int k, j;
+
+	CHECK(reg_nkeys <= REG_MAX);
+	for (k = 0; k < reg_nkeys; k++) {
+		const struct key *kd = &reg_keys[k];
+
+		CHECK(cfg_is_set(d, k));
+		CHECK(kd->path && strchr(kd->path, '.') && strlen(kd->path) < TOML_PATH_MAX);
+		CHECK(kd->aclass >= AC_LIVE && kd->aclass <= AC_REBOOT);
+		CHECK(kd->backend < BK_COUNT);
+		CHECK(kd->help && *kd->help);
+		if (kd->type == VT_ENUM)
+			CHECK(kd->enums && kd->enums[0]);
+		if (kd->type == VT_STR || kd->type == VT_LIST)
+			CHECK(kd->maxlen > 0);
+		if (kd->type == VT_INT)
+			CHECK(kd->min <= cfg_int(d, k) && cfg_int(d, k) <= kd->max);
+		for (j = 0; j < k; j++) {
+			size_t lj = strlen(reg_keys[j].path), lk = strlen(kd->path);
+
+			CHECK(strcmp(reg_keys[j].path, kd->path));
+			/* no key may be a table of another */
+			CHECK(!(lj < lk && !strncmp(reg_keys[j].path, kd->path, lj) && kd->path[lj] == '.'));
+			CHECK(!(lk < lj && !strncmp(reg_keys[j].path, kd->path, lk) && reg_keys[j].path[lk] == '.'));
+		}
+	}
+	/* Defaults are consistent, and survive write -> load. */
+	CHECK(cfg_validate(d, err, sizeof(err)) == 0);
+	CHECK(cfg_write(d, text, sizeof(text)) != (size_t)-1);
+	CHECK(cfg_load_text(&c1, text, strlen(text), "defaults", NULL, err, sizeof(err)) == 0);
+	for (k = 0; k < reg_nkeys; k++)
+		CHECK(cfg_key_equal(&c1, d, k));
+	/* Registry order keeps each table together (the writer and
+	 * `config show` rely on it for readable output). */
+	for (k = 1; k < reg_nkeys; k++) {
+		const char *a = reg_keys[k - 1].path, *b = reg_keys[k].path;
+		size_t ta = (size_t)(strrchr(a, '.') - a), tb = (size_t)(strrchr(b, '.') - b);
+
+		if (ta != tb || strncmp(a, b, ta))
+			for (j = k + 1; j < reg_nkeys; j++)
+				CHECK(strlen(reg_keys[j].path) <= ta ||
+				      strncmp(reg_keys[j].path, a, ta) || reg_keys[j].path[ta] != '.' ||
+				      strchr(reg_keys[j].path + ta + 1, '.'));
+	}
+}
+
+static int set1(struct cfg *c, const char *key, const char *val, char *err, size_t cap)
+{
+	char *argv[1];
+
+	argv[0] = (char *)val;
+	return cfg_set_args(c, K(key), 1, argv, err, cap);
+}
+
+static void test_validators(void)
+{
+	char m[128];
+	unsigned long a;
+	int p;
+
+	CHECK(chk_gpon_sn("ABCD0123abcd", m, sizeof(m)) == 0);
+	CHECK(chk_gpon_sn("", m, sizeof(m)) == 0);
+	CHECK(chk_gpon_sn("abcd01234567", m, sizeof(m)) != 0);
+	CHECK(chk_gpon_sn("ABCD0123456g", m, sizeof(m)) != 0);
+	CHECK(chk_gpon_sn("ABCD0123456", m, sizeof(m)) != 0);
+	CHECK(chk_mac("02:11:22:33:44:55", m, sizeof(m)) == 0);
+	CHECK(chk_mac("auto", m, sizeof(m)) == 0);
+	CHECK(chk_mac("01:11:22:33:44:55", m, sizeof(m)) != 0); /* multicast */
+	CHECK(chk_mac("02-11-22-33-44-55", m, sizeof(m)) != 0);
+	CHECK(chk_cidr("192.168.1.1/24", m, sizeof(m)) == 0);
+	CHECK(chk_cidr("192.168.1.0/24", m, sizeof(m)) != 0);
+	CHECK(chk_cidr("192.168.1.255/24", m, sizeof(m)) != 0);
+	CHECK(chk_cidr("192.168.1.1", m, sizeof(m)) != 0);
+	CHECK(chk_cidr("192.168.01.1/24", m, sizeof(m)) != 0);
+	CHECK(chk_cidr("256.1.1.1/24", m, sizeof(m)) != 0);
+	CHECK(chk_cidr("10.0.0.1/33", m, sizeof(m)) != 0);
+	CHECK(chk_cidr("127.0.0.1/8", m, sizeof(m)) != 0);
+	CHECK(parse_cidr("10.0.2.1/30", &a, &p) == 0 && a == 0x0a000201UL && p == 30);
+	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyBody0123456789 me@host", m, sizeof(m)) == 0);
+	CHECK(chk_ssh_key("ssh-dss AAAAB3NzaC1kc3MAAACBAP", m, sizeof(m)) != 0);
+	CHECK(chk_ssh_key("ssh-ed25519 short", m, sizeof(m)) != 0);
+	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3Nz!aC1lZDI1NTE5AAAA", m, sizeof(m)) != 0);
+	CHECK(sds_mode_value("1000base-x") == 1 && sds_mode_value("sgmii-mac") == 3 &&
+	      sds_mode_value("sgmii-force") == 7 && sds_mode_value("hsgmii") == -1);
+}
+
+static void test_cfg(void)
+{
+	static char text[CFG_FILE_MAX];
+	char err[256], v[64];
+	char *two[2] = { "lan", "pon" };
+	const char *file =
+		"# a comment\n"
+		"[identity]\n"
+		"gpon_sn = \"ABCD12345678\"\n"
+		"[omci]\n"
+		"wan_qos_queues = 8   # not in v1: kept\n"
+		"custom = { bdp = 200 }\n"
+		"[future]\n"
+		"list = [\"a\", \"b\"]\n";
+
+	CHECK(cfg_load_text(&c1, file, strlen(file), "odi.toml", NULL, err, sizeof(err)) == 0);
+	CHECK_STR(cfg_str(&c1, K("identity.gpon_sn")), "ABCD12345678");
+	CHECK(cfg_int(&c1, K("omci.custom.bdp")) == 200);
+	CHECK(cfg_int(&c1, K("omci.custom.me")) == 36928); /* default */
+	CHECK(!cfg_is_set(&c1, K("omci.custom.me")));
+	CHECK(c1.nunk == 2);
+	CHECK(cfg_write(&c1, text, sizeof(text)) != (size_t)-1);
+	CHECK_STR(text,
+		  "# odi configuration: change it with `odi set`, see docs/custom-firmware.md\n"
+		  "\n[identity]\ngpon_sn = \"ABCD12345678\"\n"
+		  "\n[omci.custom]\nbdp = 200\n"
+		  "\n[omci]\nwan_qos_queues = 8\n"
+		  "\n[future]\nlist = [\"a\", \"b\"]\n");
+	CHECK(cfg_load_text(&c2, text, strlen(text), "again", NULL, err, sizeof(err)) == 0);
+	CHECK(cfg_unknown_equal(&c1, &c2));
+
+	/* Load errors carry file name and line. */
+	CHECK(cfg_load_text(&c2, "[vlan]\nvid = \"7\"\n", 17, "odi.toml", NULL, err, sizeof(err)) < 0);
+	CHECK_STR(err, "odi.toml:2: vlan.vid: expected an integer");
+	CHECK(cfg_load_text(&c2, "[vlan]\nvid = 5000\n", 18, "f", NULL, err, sizeof(err)) < 0);
+	CHECK_STR(err, "f:2: vlan.vid: 5000 is out of range 0..4094");
+	CHECK(cfg_load_text(&c2, "[vlan]\nmode = \"tagged\"\n", 22, "f", NULL, err, sizeof(err)) < 0);
+	CHECK(strstr(err, "f:2: vlan.mode: \"tagged\" is not one of: auto, transparent, pvid") != NULL);
+	CHECK(cfg_load_text(&c2, "vlan.vid = 1\n[vlan]\nvid = 2\n", 27, "f", NULL, err, sizeof(err)) < 0);
+	CHECK_STR(err, "f:3: vlan.vid is defined twice");
+	CHECK(cfg_load_text(&c2, "[vlan]\nvid.x = 2\n", 17, "f", NULL, err, sizeof(err)) < 0);
+	CHECK(strstr(err, "conflicts with vlan.vid") != NULL);
+	CHECK(cfg_load_text(&c2, "[switch]\nstorm_control = 5\n", 27, "f", NULL, err, sizeof(err)) < 0);
+	CHECK(strstr(err, "conflicts with") != NULL);
+	CHECK(cfg_load_text(&c2, "[omci]\nsw_version = [\"a\"]\n", 26, "f", NULL, err, sizeof(err)) < 0);
+	CHECK(strstr(err, "needs exactly 2 items") != NULL);
+
+	/* Command-line values. */
+	cfg_init(&c2);
+	CHECK(set1(&c2, "vlan.vid", "0x10", err, sizeof(err)) == 0 && cfg_int(&c2, K("vlan.vid")) == 16);
+	CHECK(set1(&c2, "vlan.vid", "abc", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "pon.cdr_reset", "yes", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "pon.cdr_reset", "false", err, sizeof(err)) == 0 && !cfg_int(&c2, K("pon.cdr_reset")));
+	CHECK(set1(&c2, "identity.loid", "has space", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "identity.loid", "0123456789012345678901234", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "switch.storm_control.ports", "[\"pon\"]", err, sizeof(err)) == 0);
+	CHECK(cfg_list_n(&c2, K("switch.storm_control.ports")) == 1);
+	CHECK(cfg_set_args(&c2, K("switch.storm_control.ports"), 2, two, err, sizeof(err)) == 0);
+	CHECK_STR(cfg_list_item(&c2, K("switch.storm_control.ports"), 1), "pon");
+	CHECK(set1(&c2, "switch.storm_control.ports", "cpu", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "identity.ploam_password", "secret123", err, sizeof(err)) == 0);
+	cfg_fmt(&c2, K("identity.ploam_password"), 0, v, sizeof(v));
+	CHECK_STR(v, "(set, hidden)");
+	cfg_fmt(&c2, K("identity.ploam_password"), 1, v, sizeof(v));
+	CHECK_STR(v, "\"secret123\"");
+	cfg_unset(&c2, K("vlan.vid"));
+	CHECK(!cfg_is_set(&c2, K("vlan.vid")) && cfg_int(&c2, K("vlan.vid")) == 0);
+
+	/* Repeated sets don't run out of pool (compaction). */
+	{
+		int i, ok = 1;
+		char key[600];
+
+		memset(key, 0, sizeof(key));
+		snprintf(key, sizeof(key), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI");
+		memset(key + strlen(key), 'A', 500);
+		for (i = 0; i < 200 && ok; i++)
+			ok = set1(&c2, "ssh.authorized_keys", key, err, sizeof(err)) == 0;
+		CHECK(ok);
+		CHECK(c2.used < CFG_POOL);
+		CHECK_STR(cfg_str(&c2, K("identity.ploam_password")), "secret123");
+	}
+
+	/* Cross-key validation. */
+	cfg_init(&c2);
+	CHECK(cfg_validate(&c2, err, sizeof(err)) == 0);
+	set1(&c2, "vlan.mode", "pvid", err, sizeof(err));
+	CHECK(cfg_validate(&c2, err, sizeof(err)) != 0);
+	set1(&c2, "vlan.vid", "100", err, sizeof(err));
+	CHECK(cfg_validate(&c2, err, sizeof(err)) == 0);
+	set1(&c2, "identity.mac", "02:11:22:33:44:55", err, sizeof(err));
+	CHECK(cfg_validate(&c2, err, sizeof(err)) != 0); /* mac_key still auto */
+	set1(&c2, "identity.mac_key", "0123abcd", err, sizeof(err));
+	CHECK(cfg_validate(&c2, err, sizeof(err)) == 0);
+	set1(&c2, "management.gateway", "10.9.9.9", err, sizeof(err));
+	CHECK(cfg_validate(&c2, err, sizeof(err)) != 0);
+	set1(&c2, "management.gateway", "192.168.1.254", err, sizeof(err));
+	CHECK(cfg_validate(&c2, err, sizeof(err)) == 0);
+}
+
+/* ---- plan ---- */
+
+static void test_plan(void)
+{
+	struct plan p;
+	char err[200];
+
+	cfg_init(&c1);
+	cfg_init(&c2);
+	plan_build(&c1, &c2, &p);
+	CHECK(p.n == 0 && !p.unknown && !p.backends);
+	/* Setting a key to its default is not a change. */
+	set1(&c2, "switch.max_frame", "1536", err, sizeof(err));
+	plan_build(&c1, &c2, &p);
+	CHECK(p.n == 0);
+
+	set1(&c2, "switch.storm_control.broadcast", "500", err, sizeof(err));
+	set1(&c2, "switch.storm_control.unit", "kbps", err, sizeof(err));
+	plan_build(&c1, &c2, &p);
+	CHECK(p.n == 2 && p.backends == 1u << BK_STORM && !p.omci && !p.reboot && !p.confirm);
+
+	set1(&c2, "omci.log", "raw", err, sizeof(err));
+	plan_build(&c1, &c2, &p);
+	CHECK(p.omci && !p.confirm && (p.backends & (1u << BK_OMCI)));
+
+	set1(&c2, "management.address", "10.0.2.1/24", err, sizeof(err));
+	plan_build(&c1, &c2, &p);
+	CHECK(p.confirm && !p.reboot && (p.backends & (1u << BK_MGMT)));
+
+	cfg_init(&c2);
+	set1(&c2, "host.sds_mode", "sgmii-mac", err, sizeof(err));
+	plan_build(&c1, &c2, &p);
+	CHECK(p.reboot && p.confirm && !p.omci && !p.mac);
+
+	cfg_init(&c2);
+	set1(&c2, "identity.mac", "02:11:22:33:44:55", err, sizeof(err));
+	set1(&c2, "identity.mac_key", "0123abcd", err, sizeof(err));
+	plan_build(&c1, &c2, &p);
+	CHECK(p.mac && p.confirm && p.reboot && p.n == 2);
+
+	cfg_init(&c2);
+	set1(&c2, "system.watchdog", "false", err, sizeof(err));
+	plan_build(&c1, &c2, &p);
+	CHECK(p.reboot && !p.confirm);
+
+	CHECK(cfg_load_text(&c2, "[x]\ny = 1\n", 10, "f", NULL, err, sizeof(err)) == 0);
+	plan_build(&c1, &c2, &p);
+	CHECK(p.n == 0 && p.unknown);
+}
+
+/* ---- omci_app argv ---- */
+
+static const char *joined(const struct omci_argv *a)
+{
+	static char b[600];
+	size_t o = 0;
+	int i;
+
+	b[0] = 0;
+	for (i = 0; i < a->argc; i++)
+		o += (size_t)snprintf(b + o, sizeof(b) - o, "%s%s", i ? " " : "", a->argv[i]);
+	return b;
+}
+
+static void test_argv(void)
+{
+	struct omci_argv a;
+	char err[200];
+
+	cfg_init(&c1);
+	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) != 0);
+	CHECK(strstr(err, "gpon_sn") != NULL);
+	set1(&c1, "identity.gpon_sn", "ABCD12345678", err, sizeof(err));
+	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
+	CHECK_STR(joined(&a), "/bin/omci_app -s ABCD12345678 -f off -m disable -d off -t bridge "
+		  "-cb 136 -cr 0 -cmc 0 -cme 36928 -iot_vt 0 -iot_vm 255 -iot_vid 65535 -iot_pri 255 "
+		  "-voice_vendor 0 -pon_mac_filter_mc 0");
+	CHECK(a.argv[a.argc] == NULL);
+
+	set1(&c1, "identity.ploam_password", "pw", err, sizeof(err));
+	set1(&c1, "identity.loid", "user", err, sizeof(err));
+	set1(&c1, "identity.loid_password", "lpw", err, sizeof(err));
+	set1(&c1, "omci.log", "both", err, sizeof(err));
+	set1(&c1, "omci.log_mask", "0xff", err, sizeof(err));
+	set1(&c1, "omci.debug", "warn", err, sizeof(err));
+	set1(&c1, "omci.veip_slot", "3", err, sizeof(err));
+	set1(&c1, "omci.mac_filter_mc", "true", err, sizeof(err));
+	set1(&c1, "vlan.mode", "pvid", err, sizeof(err));
+	set1(&c1, "vlan.vid", "100", err, sizeof(err));
+	set1(&c1, "vlan.priority", "5", err, sizeof(err));
+	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
+	CHECK_STR(joined(&a), "/bin/omci_app -s ABCD12345678 -f both 0xff -m disable -d warn -t bridge "
+		  "-p pw -l user -w lpw -cb 136 -cr 0 -cmc 0 -cme 36928 "
+		  "-iot_vt 1 -iot_vm 1 -iot_vid 100 -iot_pri 5 -slot_veip 3 "
+		  "-voice_vendor 0 -pon_mac_filter_mc 1");
+
+	set1(&c1, "vlan.mode", "transparent", err, sizeof(err));
+	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
+	CHECK(strstr(joined(&a), "-iot_vt 1 -iot_vm 0 -iot_vid 65535 -iot_pri 255") != NULL);
+}
+
+/* ---- confirm state machine ---- */
+
+static void test_confirm(void)
+{
+	struct cstate s;
+	unsigned a;
+
+	memset(&s, 0, sizeof(s));
+	CHECK(confirm_step(&s, CE_APPLY, 100, 0, 0) == 0 && s.st == CS_IDLE); /* plain apply */
+	CHECK(confirm_step(&s, CE_CONFIRM, 100, 0, 0) == CA_REFUSE);
+	CHECK(confirm_step(&s, CE_ROLLBACK, 100, 0, 0) == CA_REFUSE);
+	CHECK(confirm_step(&s, CE_TICK, 1000, 0, 0) == 0);
+	CHECK(confirm_step(&s, CE_BOOT, 1, 0, 0) == 0);
+
+	/* live apply, confirmed */
+	a = confirm_step(&s, CE_APPLY, 100, 300, 0);
+	CHECK(a == (CA_SAVE_POINT | CA_START_TIMER) && s.st == CS_ARMED && s.deadline == 400);
+	CHECK(confirm_step(&s, CE_APPLY, 101, 300, 0) == CA_REFUSE);
+	CHECK(confirm_step(&s, CE_TICK, 399, 0, 0) == 0 && s.st == CS_ARMED);
+	CHECK(confirm_step(&s, CE_CONFIRM, 200, 0, 0) == CA_DROP_POINT && s.st == CS_IDLE);
+
+	/* live apply, expires */
+	confirm_step(&s, CE_APPLY, 100, 300, 0);
+	CHECK(confirm_step(&s, CE_TICK, 400, 0, 0) == (CA_RESTORE_APPLIED | CA_DROP_POINT));
+	CHECK(s.st == CS_IDLE);
+
+	/* live apply, manual rollback */
+	confirm_step(&s, CE_APPLY, 100, 300, 0);
+	CHECK(confirm_step(&s, CE_ROLLBACK, 150, 0, 0) == (CA_RESTORE_APPLIED | CA_DROP_POINT));
+
+	/* live apply, then a reboot: nothing to restore */
+	confirm_step(&s, CE_APPLY, 100, 300, 0);
+	CHECK(confirm_step(&s, CE_BOOT, 5, 0, 0) == CA_DROP_POINT && s.st == CS_IDLE);
+
+	/* reboot-class apply, expires before the reboot */
+	confirm_step(&s, CE_APPLY, 100, 300, 1);
+	CHECK(confirm_step(&s, CE_TICK, 500, 0, 0) ==
+	      (CA_RESTORE_APPLIED | CA_RESTORE_STARTUP | CA_DROP_POINT));
+
+	/* reboot-class apply, reboot, confirmed in the trial */
+	confirm_step(&s, CE_APPLY, 100, 300, 1);
+	{
+		unsigned id = s.id;
+
+		CHECK(confirm_step(&s, CE_BOOT, 20, 0, 0) == CA_START_TIMER);
+		CHECK(s.st == CS_TRIAL && s.deadline == 320 && s.id != id);
+	}
+	CHECK(confirm_step(&s, CE_CONFIRM, 30, 0, 0) == CA_DROP_POINT && s.st == CS_IDLE);
+
+	/* trial expires: old startup back, reboot */
+	confirm_step(&s, CE_APPLY, 100, 300, 1);
+	confirm_step(&s, CE_BOOT, 20, 0, 0);
+	CHECK(confirm_step(&s, CE_TICK, 319, 0, 0) == 0);
+	CHECK(confirm_step(&s, CE_TICK, 320, 0, 0) ==
+	      (CA_RESTORE_STARTUP | CA_REBOOT | CA_DROP_POINT));
+
+	/* trial, power cycled before confirming: restore at boot */
+	confirm_step(&s, CE_APPLY, 100, 300, 1);
+	confirm_step(&s, CE_BOOT, 20, 0, 0);
+	CHECK(confirm_step(&s, CE_BOOT, 20, 0, 0) == (CA_RESTORE_STARTUP | CA_DROP_POINT));
+	CHECK(s.st == CS_IDLE);
+
+	/* MAC check: only in a trial after a MAC change */
+	confirm_step(&s, CE_APPLY, 100, 300, 1);
+	s.mac = 1;
+	CHECK(confirm_omci_check(&s, 0) == 0 && s.misses == 0); /* armed: old omci_app */
+	confirm_step(&s, CE_BOOT, 20, 0, 0);
+	CHECK(confirm_omci_check(&s, 0) == 0 && s.misses == 1);
+	CHECK(confirm_omci_check(&s, 1) == 0 && s.misses == 0);
+	CHECK(confirm_omci_check(&s, 0) == 0);
+	CHECK(confirm_omci_check(&s, 0) == 0);
+	CHECK(confirm_omci_check(&s, 0) == (CA_RESTORE_STARTUP | CA_REBOOT | CA_DROP_POINT));
+	CHECK(s.st == CS_IDLE);
+	/* without a MAC change, omci_app going away is not a MAC failure */
+	confirm_step(&s, CE_APPLY, 100, 300, 1);
+	confirm_step(&s, CE_BOOT, 20, 0, 0);
+	CHECK(confirm_omci_check(&s, 0) == 0 && confirm_omci_check(&s, 0) == 0 &&
+	      confirm_omci_check(&s, 0) == 0 && s.st == CS_TRIAL);
+
+	CHECK(confirm_parse_time("5m") == 300);
+	CHECK(confirm_parse_time("90s") == 90);
+	CHECK(confirm_parse_time("120") == 120);
+	CHECK(confirm_parse_time("1h") == 3600);
+	CHECK(confirm_parse_time("10") == -1);
+	CHECK(confirm_parse_time("2d") == -1);
+	CHECK(confirm_parse_time("-5m") == -1);
+	CHECK(confirm_parse_time("25h") == -1);
+}
+
+/* ---- RTDRV encoders/decoders against the disassembly ---- */
+
+struct word {
+	unsigned off;
+	uint32_t v;
+};
+
+/* buf must be all zero except the listed big-endian words. */
+static int buf_is(const uint8_t *buf, unsigned len, const struct word *w, int n)
+{
+	uint8_t want[RT_BUF_MAX];
+	int i;
+
+	memset(want, 0, sizeof(want));
+	for (i = 0; i < n; i++)
+		rt_put32(want + w[i].off, w[i].v);
+	if (memcmp(buf, want, len)) {
+		unsigned o;
+
+		for (o = 0; o < len; o++)
+			if (buf[o] != want[o])
+				fprintf(stderr, "  byte 0x%x: got %02x want %02x\n", o, buf[o], want[o]);
+		return 0;
+	}
+	return 1;
+}
+
+#define BUF_IS(buf, call, ...) do { static const struct word w_[] = { __VA_ARGS__ }; \
+	CHECK(buf_is(buf, rt_calls[call].len, w_, (int)(sizeof(w_) / sizeof(w_[0])))); } while (0)
+
+static void test_rtdrv(void)
+{
+	uint8_t b[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	uint32_t x, y;
+	char sn[13];
+	double v;
+	int k;
+
+	/* option numbers and lengths: librtk.so wrappers */
+	CHECK(rt_calls[RT_PON_STATUS].opt == 12519 && rt_calls[RT_PON_STATUS].len == 4);
+	CHECK(rt_calls[RT_STAT_GET].opt == 11822 && rt_calls[RT_STAT_GET].len == 376);
+	CHECK(rt_calls[RT_PVID_GET].opt == 12434 && rt_calls[RT_PVID_GET].len == 132);
+	CHECK(rt_calls[RT_MAXPKT_SET].opt == 12127 && rt_calls[RT_MAXPKT_SET].len == 656);
+	CHECK(rt_calls[RT_STORM_EN_SET].opt == 12727 && rt_calls[RT_STORM_EN_SET].dir == 's');
+	CHECK(rt_calls[RT_DEVINFO].opt == 12119 && rt_calls[RT_DEVINFO].dir == 'g');
+	for (k = 0; k < RT_NCALLS; k++) {
+		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
+		CHECK(!rt_calls[k].verified); /* until `odi probe` on a stick says otherwise */
+	}
+
+	memset(b, 0xee, sizeof(b));
+	rt_enc_alarm(b, 3);
+	BUF_IS(b, RT_ALARM, { 0, 3 });
+	memset(b, 0xee, sizeof(b));
+	rt_enc_link(b, 1);
+	BUF_IS(b, RT_LINK, { 0x40, 1 });
+	rt_enc_trcv(b, 6);
+	BUF_IS(b, RT_TRCV, { 0x24, 6 });
+	rt_enc_stat_get(b, 2, 17);
+	BUF_IS(b, RT_STAT_GET, { 0, 2 }, { 0x20, 17 });
+	rt_enc_stat_reset(b, 2);
+	BUF_IS(b, RT_STAT_RESET, { 0, 2 });
+	rt_enc_pvid_get(b, 2);
+	BUF_IS(b, RT_PVID_GET, { 0x34, 2 });
+	rt_enc_meter_get(b, 7);
+	BUF_IS(b, RT_METER_GET, { 0x1c, 7 });
+	rt_enc_meter_set(b, 7, 1000, 1);
+	BUF_IS(b, RT_METER_SET, { 0x4, 1000 }, { 0x8, 1 }, { 0x1c, 7 });
+	rt_enc_meter_mode_set(b, 7, 1);
+	BUF_IS(b, RT_METER_MODE_SET, { 0x1c, 7 }, { 0x34, 1 });
+	rt_enc_meter_mode_get(b, 6);
+	BUF_IS(b, RT_METER_MODE_GET, { 0x1c, 6 });
+	rt_enc_storm_port_set(b, 2, 3, 1);
+	BUF_IS(b, RT_STORM_PORT_SET, { 0, 2 }, { 0xc, 1 }, { 0x18, 3 });
+	rt_enc_storm_port_get(b, 2, 3);
+	BUF_IS(b, RT_STORM_PORT_GET, { 0, 2 }, { 0x18, 3 });
+	rt_enc_storm_idx_set(b, 0, 1, 7);
+	BUF_IS(b, RT_STORM_IDX_SET, { 0x18, 1 }, { 0x1c, 7 });
+	rt_enc_storm_idx_get(b, 2, 0);
+	BUF_IS(b, RT_STORM_IDX_GET, { 0, 2 });
+	memcpy(en, "\1\1\0\1\0\1\0", 7);
+	rt_enc_storm_en_set(b, en);
+	BUF_IS(b, RT_STORM_EN_SET, { 0x20, 0x01010001 }, { 0x24, 0x00010000 });
+	rt_enc_maxpkt_set(b, 2, 1536);
+	BUF_IS(b, RT_MAXPKT_SET, { 0x240, 2 }, { 0x24c, 1536 });
+	rt_enc_maxpkt_get(b, 0);
+	BUF_IS(b, RT_MAXPKT_GET, { 0x240, 0 });
+
+	/* decoders, from buffers laid out as the wrappers read them */
+	memset(b, 0, sizeof(b));
+	rt_put32(b + 4, 1);
+	CHECK(rt_dec_alarm(b) == 1);
+	rt_put32(b + 0x40, 1);
+	rt_put32(b + 0x44, 1);
+	rt_put32(b + 0x48, 0);
+	rt_dec_link(b, &x, &y);
+	CHECK(rt_dec_pon_mode(b) == 1 && x == 1 && y == 0);
+	memset(b, 0, sizeof(b));
+	rt_put32(b + 0x10, 0x00000001);
+	rt_put32(b + 0x14, 0x80000000);
+	CHECK(rt_dec_stat(b) == 0x180000000ULL);
+	rt_put32(b + 0x44, 100);
+	CHECK(rt_dec_pvid(b) == 100);
+	memset(b, 0, sizeof(b));
+	rt_put32(b + 4, 1000);
+	rt_put32(b + 8, 1);
+	rt_dec_meter(b, &x, &y);
+	CHECK(x == 1000 && y == 1);
+	rt_put32(b + 0xc, 1);
+	CHECK(rt_dec_storm_port(b) == 1);
+	rt_put32(b + 0x1c, 7);
+	CHECK(rt_dec_storm_idx(b) == 7);
+	rt_put32(b + 0x34, 1);
+	CHECK(rt_dec_meter_mode(b) == 1);
+	memset(b, 0, sizeof(b));
+	memcpy(b + 0x20, "\1\0\1\1\0\0\1", 7);
+	rt_dec_storm_en(b, en);
+	CHECK(!memcmp(en, "\1\0\1\1\0\0\1", 7));
+	rt_put32(b + 0x24c, 1536);
+	CHECK(rt_dec_maxpkt(b) == 1536);
+	rt_put32(b + 0xb4, 8);
+	CHECK(rt_dec_devinfo_meters(b) == 8);
+	memcpy(b, "ABCD\x01\x23\xab\xcd", 8);
+	rt_dec_serial(b, sn);
+	CHECK_STR(sn, "ABCD0123ABCD");
+	memset(b, 0, sizeof(b));
+	b[0x28] = 0x12;
+	CHECK(rt_dec_trcv(b)[0] == 0x12);
+
+	/* SFF-8472 scaling */
+	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\x2d\x80", &v) == 0 && v == 45.5);
+	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\xff\x00", &v) == 0 && v == -1.0);
+	CHECK(rt_trcv_value(RT_TRCV_VOLT, (const uint8_t *)"\x80\xe8", &v) == 0 && fabs(v - 3.3) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_BIAS, (const uint8_t *)"\x1b\x58", &v) == 0 && fabs(v - 14.0) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_RXPWR, (const uint8_t *)"\x00\x64", &v) == 0 && fabs(v + 20.0) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_TXPWR, (const uint8_t *)"\x27\x10", &v) == 0 && fabs(v) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_VENDOR, (const uint8_t *)"AB", &v) == -1);
+
+	/* get/set direction is enforced */
+	{
+		struct hw *h = fake_hw();
+
+		CHECK(rt_do_get(&h->rt.ro, RT_METER_SET, b) == -22);
+		CHECK(rt_do_set(&h->rt, RT_PON_STATUS, b) == -22);
+	}
+}
+
+/* ---- backends through the fake ---- */
+
+static int set_is(int i, int call, unsigned off1, uint32_t v1, unsigned off2, uint32_t v2,
+		  unsigned off3, uint32_t v3)
+{
+	return i < fake.nsets && fake.sets[i].call == call &&
+	       rt_be32(fake.sets[i].buf + off1) == v1 && rt_be32(fake.sets[i].buf + off2) == v2 &&
+	       rt_be32(fake.sets[i].buf + off3) == v3;
+}
+
+static void test_apply_storm(void)
+{
+	struct hw *h = fake_hw();
+	char err[200];
+	FILE *null = fopen("/dev/null", "w");
+	int i;
+
+	/* stock defaults: bc, uu, umc at 1000 pps, ports lan and pon */
+	fake_reset();
+	cfg_init(&c1);
+	CHECK(apply_storm(&c1, &h->rt, null) == 0);
+	/* one meter (8 meters: index 7), packets, global enable, then per port */
+	CHECK(set_is(0, RT_METER_SET, 0x1c, 7, 4, 1000, 8, 0));
+	CHECK(set_is(1, RT_METER_MODE_SET, 0x1c, 7, 0x34, 1, 0, 0));
+	CHECK(fake.sets[2].call == RT_STORM_EN_SET &&
+	      !memcmp(fake.sets[2].buf + 0x20, "\1\1\0\1\0\0\1", 7)); /* igmp kept from the get */
+	/* lan: uu (idx, enable), umc (idx, enable), mc (disable), bc (idx, enable) */
+	CHECK(set_is(3, RT_STORM_IDX_SET, 0, 0, 0x18, 0, 0x1c, 7));
+	CHECK(set_is(4, RT_STORM_PORT_SET, 0, 0, 0x18, 0, 0xc, 1));
+	CHECK(set_is(5, RT_STORM_IDX_SET, 0, 0, 0x18, 1, 0x1c, 7));
+	CHECK(set_is(6, RT_STORM_PORT_SET, 0, 0, 0x18, 1, 0xc, 1));
+	CHECK(set_is(7, RT_STORM_PORT_SET, 0, 0, 0x18, 2, 0xc, 0));
+	CHECK(set_is(8, RT_STORM_IDX_SET, 0, 0, 0x18, 3, 0x1c, 7));
+	CHECK(set_is(9, RT_STORM_PORT_SET, 0, 0, 0x18, 3, 0xc, 1));
+	CHECK(set_is(10, RT_STORM_IDX_SET, 0, 2, 0x18, 0, 0x1c, 7));
+	CHECK(fake.nsets == 3 + 2 * 7);
+
+	/* distinct rates get distinct meters; unlisted port disabled */
+	fake_reset();
+	set1(&c1, "switch.storm_control.broadcast", "200", err, sizeof(err));
+	set1(&c1, "switch.storm_control.multicast", "1000", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unit", "kbps", err, sizeof(err));
+	set1(&c1, "switch.storm_control.ports", "[\"pon\"]", err, sizeof(err));
+	CHECK(apply_storm(&c1, &h->rt, null) == 0);
+	CHECK(set_is(0, RT_METER_SET, 0x1c, 7, 4, 1000, 8, 0));
+	CHECK(set_is(1, RT_METER_MODE_SET, 0x1c, 7, 0x34, 0, 0, 0));
+	CHECK(set_is(2, RT_METER_SET, 0x1c, 6, 4, 200, 8, 0));
+	CHECK(fake.sets[4].call == RT_STORM_EN_SET &&
+	      !memcmp(fake.sets[4].buf + 0x20, "\1\1\1\1\0\0\1", 7));
+	for (i = 5; i < 9; i++) /* lan: all four disabled, no index set */
+		CHECK(set_is(i, RT_STORM_PORT_SET, 0, 0, 0xc, 0, 0x18, (uint32_t)(i - 5)));
+	CHECK(set_is(15, RT_STORM_IDX_SET, 0, 2, 0x18, 3, 0x1c, 6)); /* pon bc -> meter 6 */
+
+	/* all off: no meters, global enables cleared */
+	fake_reset();
+	cfg_init(&c1);
+	set1(&c1, "switch.storm_control.broadcast", "0", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unknown_unicast", "0", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unknown_multicast", "0", err, sizeof(err));
+	CHECK(apply_storm(&c1, &h->rt, null) == 0);
+	CHECK(fake.sets[0].call == RT_STORM_EN_SET &&
+	      !memcmp(fake.sets[0].buf + 0x20, "\0\0\0\0\0\0\1", 7));
+
+	/* a kernel error stops the sequence and is reported */
+	fake_reset();
+	fake.set_rc = 0x1003;
+	CHECK(apply_storm(&c1, &h->rt, null) != 0);
+	CHECK(fake.nsets == 1);
+
+	/* max frame on lan and pon */
+	fake_reset();
+	cfg_init(&c1);
+	set1(&c1, "switch.max_frame", "2000", err, sizeof(err));
+	CHECK(apply_maxframe(&c1, &h->rt, null) == 0);
+	CHECK(set_is(0, RT_MAXPKT_SET, 0x240, 0, 0x24c, 2000, 0, 0));
+	CHECK(set_is(1, RT_MAXPKT_SET, 0x240, 2, 0x24c, 2000, 0, 0));
+	fclose(null);
+}
+
+/* ---- U-Boot environment ---- */
+
+static void put_crc(uint8_t *blob, size_t len, int hdr, int be)
+{
+	uint32_t c = crc32_ieee(blob + hdr, len - (size_t)hdr);
+
+	if (be)
+		rt_put32(blob, c);
+	else {
+		blob[0] = (uint8_t)c;
+		blob[1] = (uint8_t)(c >> 8);
+		blob[2] = (uint8_t)(c >> 16);
+		blob[3] = (uint8_t)(c >> 24);
+	}
+}
+
+static void test_env(void)
+{
+	static const char vars[] = "sw_active=1\0sw_commit=0\0empty=\0";
+	uint8_t a[256], b[256];
+	struct envblob ea, eb;
+
+	CHECK(crc32_ieee((const uint8_t *)"123456789", 9) == 0xcbf43926u);
+	memset(a, 0, sizeof(a));
+	memcpy(a + 4, vars, sizeof(vars));
+	put_crc(a, sizeof(a), 4, 0);
+	CHECK(env_check(&ea, a, sizeof(a)) == 0 && ea.hdr == 4 && !ea.big_endian);
+	CHECK_STR(env_get(&ea, "sw_active"), "1");
+	CHECK_STR(env_get(&ea, "sw_commit"), "0");
+	CHECK_STR(env_get(&ea, "empty"), "");
+	CHECK(env_get(&ea, "sw") == NULL);
+	CHECK(env_get(&ea, "missing") == NULL);
+
+	memset(b, 0, sizeof(b));
+	b[4] = 1; /* flags: active */
+	memcpy(b + 5, vars, sizeof(vars));
+	b[5 + 10] = '0'; /* sw_active=0 */
+	put_crc(b, sizeof(b), 5, 1);
+	CHECK(env_check(&eb, b, sizeof(b)) == 0 && eb.hdr == 5 && eb.big_endian && eb.flags == 1);
+	CHECK_STR(env_get(&eb, "sw_active"), "0");
+
+	a[100] ^= 1; /* corrupt */
+	CHECK(env_check(&ea, a, sizeof(a)) != 0 && env_get(&ea, "sw_active") == NULL);
+	CHECK(env_pick(&ea, &eb) == 1);
+	a[100] ^= 1;
+	memset(a, 0, sizeof(a));
+	a[4] = 0; /* obsolete */
+	memcpy(a + 5, vars, sizeof(vars));
+	put_crc(a, sizeof(a), 5, 0);
+	env_check(&ea, a, sizeof(a));
+	CHECK(ea.hdr == 5 && env_pick(&ea, &eb) == 1);
+	b[4] = 0;
+	put_crc(b, sizeof(b), 5, 1);
+	env_check(&eb, b, sizeof(b));
+	a[4] = 255;
+	put_crc(a, sizeof(a), 5, 0);
+	env_check(&ea, a, sizeof(a));
+	CHECK(env_pick(&ea, &eb) == 1); /* 0 after 255 wraps: newer */
+}
+
+/* ---- atomic writes ---- */
+
+static void test_atomic(void)
+{
+	char dir[256], path[300], buf[16];
+	const char *t = getenv("TMPDIR");
+	struct stat st1, st2;
+	FILE *f;
+	size_t n;
+
+	snprintf(dir, sizeof(dir), "%s/odi-unit-XXXXXX", t ? t : ".");
+	CHECK(mkdtemp(dir) != NULL);
+	snprintf(path, sizeof(path), "%s/f", dir);
+	CHECK(atomic_write(path, "abc", 3) == 0);
+	CHECK(stat(path, &st1) == 0 && st1.st_size == 3 && (st1.st_mode & 0777) == 0600);
+	CHECK(atomic_write(path, "abc", 3) == 1); /* unchanged: no write */
+	CHECK(stat(path, &st2) == 0 && st2.st_ino == st1.st_ino);
+	CHECK(atomic_write(path, "ab", 2) == 0);
+	CHECK(atomic_write(path, "abcd", 4) == 0);
+	f = fopen(path, "r");
+	n = f ? fread(buf, 1, sizeof(buf), f) : 0;
+	if (f)
+		fclose(f);
+	CHECK(n == 4 && !memcmp(buf, "abcd", 4));
+	snprintf(buf, sizeof(buf), "x");
+	CHECK(access(path, F_OK) == 0);
+	{
+		char tmp[310];
+
+		snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+		CHECK(access(tmp, F_OK) != 0);
+	}
+	snprintf(path, sizeof(path), "%s/nodir/f", dir);
+	CHECK(atomic_write(path, "x", 1) < 0 && errno == ENOENT);
+	snprintf(path, sizeof(path), "%s/f", dir);
+	unlink(path);
+	rmdir(dir);
+}
+
+int main(void)
+{
+	test_toml();
+	test_registry();
+	test_validators();
+	test_cfg();
+	test_plan();
+	test_argv();
+	test_confirm();
+	test_rtdrv();
+	test_apply_storm();
+	test_env();
+	test_atomic();
+	printf("unit: %d checks, %d failed\n", checks, fails);
+	return fails != 0;
+}
