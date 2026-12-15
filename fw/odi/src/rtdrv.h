@@ -38,10 +38,11 @@ enum rt_call {
 	RT_PON_STATUS, RT_ALARM, RT_SERIAL, RT_PON_MODE, RT_LINK, RT_TRCV,
 	RT_STAT_GET, RT_PVID_GET, RT_METER_GET, RT_METER_MODE_GET,
 	RT_STORM_PORT_GET, RT_STORM_IDX_GET, RT_STORM_EN_GET, RT_MAXPKT_GET,
-	RT_DEVINFO, RT_RG_INIT_GET, RT_RG_INTF_FIND,
+	RT_DEVINFO, RT_RG_INIT_GET, RT_RG_INTF_FIND, RT_PORT_ADMIN_GET,
 	/* sets */
 	RT_CDR_RESET, RT_STAT_RESET, RT_METER_SET, RT_METER_MODE_SET,
 	RT_STORM_PORT_SET, RT_STORM_IDX_SET, RT_STORM_EN_SET, RT_MAXPKT_SET,
+	RT_PORT_ADMIN_SET,
 	RT_NCALLS
 };
 
@@ -95,6 +96,8 @@ void rt_enc_storm_port_set(uint8_t *buf, int port, int type, int enable);
 void rt_enc_storm_idx_set(uint8_t *buf, int port, int type, int idx);
 void rt_enc_storm_en_set(uint8_t *buf, const uint8_t en[RT_STORM_NTYPES]);
 void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len);
+void rt_enc_port_admin_get(uint8_t *buf, int port);
+void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);
@@ -112,6 +115,7 @@ uint32_t rt_dec_storm_idx(const uint8_t *buf);
 void rt_dec_storm_en(const uint8_t *buf, uint8_t en[RT_STORM_NTYPES]);
 uint32_t rt_dec_maxpkt(const uint8_t *buf);
 uint32_t rt_dec_devinfo_meters(const uint8_t *buf);
+uint32_t rt_dec_port_admin(const uint8_t *buf);
 
 /* Transceiver words as SFF-8472 values (the 2-byte word at the start
  * of the 24 bytes). Returns 0 and sets *v, or -1 if not applicable. */
