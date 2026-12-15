@@ -19,6 +19,8 @@ struct fake {
 	int set_rc;
 	uint32_t meters;
 	int nosync, storm_off;
+	int steps, slews;
+	long long clock_off;
 };
 
 extern struct fake fake;

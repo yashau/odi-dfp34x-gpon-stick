@@ -9,6 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "clock.h"
 #include "ctl.h"
 #include "fw.h"
 #include "show.h"
@@ -166,22 +167,6 @@ int guard_decide(const struct gstate *g, const struct ghealth *x, int init_gone,
 	return GA_WAIT;
 }
 
-static void kmsg(const char *fmt, const char *a, int n)
-{
-	int fd = open("/dev/kmsg", O_WRONLY);
-	char t[256];
-	int len;
-
-	if (fd < 0)
-		return;
-	len = snprintf(t, sizeof(t), "odi: trial guard: ");
-	len += snprintf(t + len, sizeof(t) - (size_t)len, fmt, a, n);
-	if (len > 0 && write(fd, t, (size_t)len < sizeof(t) ? (size_t)len : sizeof(t) - 1) < 0) {
-		/* the kernel log is best effort */
-	}
-	close(fd);
-}
-
 static void guard_loop(const struct hw *h)
 {
 	struct hw_ro ro = hw_readonly(h);
@@ -213,8 +198,8 @@ static void guard_loop(const struct hw *h)
 				continue;
 			g.st = G_HEALTHY;
 			guard_save(&g);
-			kmsg("bank %s%d is healthy; make it permanent with "
-			     "`odi system firmware install --commit`\n", "", g.bank);
+			kmsg_line(5, "odi: trial guard: bank %d is healthy; make it permanent with "
+				  "`odi system firmware install --commit`", g.bank);
 			return;
 		}
 		good = 0;
@@ -222,9 +207,9 @@ static void guard_loop(const struct hw *h)
 			g.st = G_REBOOT;
 			snprintf(g.why, sizeof(g.why), "%s", why);
 			guard_save(&g);
-			kmsg("%s; rebooting to the committed bank (trial bank %d)\n", why, g.bank);
-			sync();
-			h->reboot(h->ctx);
+			kmsg_line(2, "odi: trial guard: %s; rebooting to the committed bank "
+				  "(trial bank %d)", why, g.bank);
+			sys_reboot(h);
 			return;
 		}
 	}

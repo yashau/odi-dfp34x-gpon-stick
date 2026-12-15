@@ -25,8 +25,9 @@ lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok;
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 same() { if cmp -s "$1" "$2"; then ok; else bad "$1 differs from $2"; fi; }
-# reboot: RAM (the run directory) is gone, the log starts empty
-reboot() { rm -rf "${T:?}/run"; : >"$T/log"; }
+# reboot: RAM (the run directory) is gone, the log starts empty, the clock
+# is back to where it starts (the host's, in these tests)
+reboot() { rm -rf "${T:?}/run" "$R/fake/clock"; : >"$T/log"; }
 
 # The 2IY3 flash layout (sizes scaled down: 16 KiB kernels, 64 KiB rootfs).
 mkdir -p "$R/proc" "$R/etc" "$R/dev" "$T/cfg"
@@ -133,6 +134,49 @@ run 0 init
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
 has 'DEBUG_MODE=1' "$T/cfg/omci_custom_opt.conf"
 has 'DEBUG_MODE set: kept' "$T/out"
+
+# -- the fake-hwclock: restored before anything starts, saved on reboots
+reboot
+rm -f "$T/cfg/odi.clock"
+run 0 init
+has 'no saved time' "$T/out"
+lacks 'clock step' "$T/log"
+has 'state=unsynced' "$T/run/time"
+run 0 clock save
+absent "$T/cfg/odi.clock"  # a 1970 clock is never saved
+future=$(($(date +%s) + 86400))
+echo "$future" >"$T/cfg/odi.clock"
+reboot
+run 0 init
+has 'clock restored to' "$T/out"
+has 'clock step ' "$T/log"
+# after the config partition, before the config and omci_app
+if awk '/odi init: config partition/{p=NR} /odi init: clock$/{c=NR} /odi init: config$/{k=NR}
+	/omci_app started/{o=NR} END{exit !(p && p<c && c<k && k<o)}' "$T/out"; then ok; else
+	bad "clock restore out of order"; cat "$T/out" >&2; fi
+if awk '/clock step/{c=NR} /omci_restart/{o=NR} END{exit !(c && c<o)}' "$T/log"; then ok; else
+	bad "clock step after omci_app"; fi
+has 'state=restored' "$T/run/time"
+run 0 show time
+has 'restored, not synced' "$T/out"
+# odi init's lines go to the kernel log too, for odi daemon
+has '^<6>odi init: clock$' "$T/run/dev-kmsg"
+has '^<6>odi init: done, 0 failures' "$T/run/dev-kmsg"
+# the shutdown hook saves it (it moved on since the restore)
+sleep 1
+run 0 clock save
+saved=$(cat "$T/cfg/odi.clock")
+if [ "$saved" -gt "$future" ]; then ok; else bad "odi.clock $saved, not past $future"; fi
+echo junk >"$T/cfg/odi.clock"
+reboot
+run 0 init
+has 'no saved time' "$T/out"
+echo "$future" >"$T/cfg/odi.clock"
+reboot
+FAKE_CLOCK_FAIL=1 run 1 init
+has 'setting the clock to .* failed' "$T/out"
+has '^<3>odi init:   setting the clock' "$T/run/dev-kmsg"
+has 'state=unsynced' "$T/run/time"
 
 # -- leftovers from the last boot are cleared
 mkdir -p "$T/run"

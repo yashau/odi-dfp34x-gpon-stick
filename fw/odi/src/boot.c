@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "apply.h"
+#include "clock.h"
 #include "guard.h"
 #include "ctl.h"
 #include "import.h"
@@ -258,6 +259,9 @@ static int init_steps(const struct hw *h, FILE *o)
 
 	cfg_ok = step_config_fs(h, o) == 0;
 	fails += !cfg_ok;
+	/* before omci_app and the daemons: their lines carry this time */
+	STEP(o, "clock");
+	fails += clock_restore(h, o);
 	if ((r = step_config(h, o, cfg_ok, c)) < 0)
 		return -1;
 	fails += r;
@@ -345,13 +349,51 @@ static int init_steps(const struct hw *h, FILE *o)
 	return fails;
 }
 
-int odi_init(const struct hw *h, FILE *o)
-{
-	int rc = init_steps(h, o);
+/* odi init's output goes to the console and, line by line, to the
+ * kernel log, where odi daemon finds it (the daemon starts after). */
+static FILE *tee_out;
+static char tee_buf[480];
+static size_t tee_n;
 
+static ssize_t tee_write(void *c, const char *b, size_t n)
+{
+	size_t k;
+
+	(void)c;
+	fwrite(b, 1, n, tee_out);
+	for (k = 0; k < n; k++) {
+		if (b[k] != '\n' && tee_n < sizeof(tee_buf) - 1) {
+			tee_buf[tee_n++] = b[k];
+			continue;
+		}
+		tee_buf[tee_n] = 0;
+		kmsg_line(strstr(tee_buf, "failed") || strstr(tee_buf, "NOT ") ? 3 : 6, "%s", tee_buf);
+		tee_n = 0;
+		if (b[k] != '\n')
+			tee_buf[tee_n++] = b[k];
+	}
+	return (ssize_t)n;
+}
+
+int odi_init(const struct hw *h, FILE *out)
+{
+	cookie_io_functions_t io = { NULL, tee_write, NULL, NULL };
+	FILE *o;
+	int rc;
+
+	tee_out = out;
+	tee_n = 0;
+	if (!(o = fopencookie(NULL, "w", io)))
+		o = out;
+	else
+		setvbuf(o, NULL, _IOLBF, 0);
+	rc = init_steps(h, o);
 	/* The guard reboots a trial boot at once for anything but 0. */
 	fflush(o);
+	fflush(out);
 	guard_init_done(rc < 0 ? 255 : rc);
+	if (o != out)
+		fclose(o);
 	return rc;
 }
 

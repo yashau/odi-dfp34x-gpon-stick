@@ -1,6 +1,7 @@
 /* odi: the stick's management CLI. Also /bin/nv when called as nv. */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -14,11 +15,14 @@
 #include "apply.h"
 #include "boot.h"
 #include "cfg.h"
+#include "clock.h"
 #include "confirm.h"
+#include "dns.h"
 #include "flash.h"
 #include "fw.h"
 #include "hw.h"
 #include "import.h"
+#include "log.h"
 #include "omci.h"
 #include "show.h"
 #include "util.h"
@@ -32,7 +36,9 @@
 static int usage(void)
 {
 	fputs("usage:\n"
-	      "  odi show [status|identity|pon|optics|omci]\n"
+	      "  odi show [status|identity|pon|optics|omci|time]\n"
+	      "  odi show dns [<name>]         resolvers; resolve a name once\n"
+	      "  odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n"
 	      "  odi show counters [lan|pon] [--all] [--clear]\n"
 	      "  odi set <key> <value>...      change the pending config\n"
 	      "  odi unset <key>               back to the default\n"
@@ -47,7 +53,8 @@ static int usage(void)
 	      "  odi system firmware install --commit\n"
 	      "  odi system firmware status\n"
 	      "  odi probe [-v]                read-only RTDRV layout check\n"
-	      "  odi init | daemon | sshd      (run by the image's init)\n", stderr);
+	      "  odi init | daemon | sshd      (run by the image's init)\n"
+	      "  odi clock save                (at shutdown: the fake-hwclock)\n", stderr);
 	return 2;
 }
 
@@ -423,6 +430,89 @@ static int cmd_config(int argc, char **argv)
 	return usage();
 }
 
+static int show_dns(int argc, char **argv)
+{
+	static struct dnsc d;
+	char a[16], e[160];
+	unsigned long addr;
+	int k;
+
+	if (argc > 1)
+		return usage();
+	if (load_applied(&ca))
+		return 1;
+	dns_init(&d);
+	dns_config(&d, &ca);
+	if (!d.nsrv)
+		printf("resolvers   none (set management.dns or management.gateway)\n");
+	for (k = 0; k < d.nsrv; k++) {
+		fmt_ipv4(d.srv[k], a, sizeof(a));
+		printf("%-12s%s:%u%s\n", k ? "" : "resolvers", a, d.port[k],
+		       cfg_list_n(&ca, K("management.dns")) ? "" : "  (management.gateway)");
+	}
+	if (!argc)
+		return 0;
+	if (dns_resolve_once(&ca, argv[0], 3000, &addr, e, sizeof(e)))
+		return err1("%s", e);
+	fmt_ipv4(addr, a, sizeof(a));
+	printf("%-12s%s\n", argv[0], a);
+	return 0;
+}
+
+static int cmd_log(int argc, char **argv)
+{
+	static struct lrec x;
+	struct ring r;
+	struct stat st, cur;
+	char line[LOG_LINE_MAX];
+	long last = -1, total = 0;
+	uint32_t pos;
+	int follow = 0, lost = 0, i;
+
+	for (i = 0; i < argc; i++) {
+		if (!strcmp(argv[i], "-f"))
+			follow = 1;
+		else if (!strcmp(argv[i], "-n") && i + 1 < argc && (last = atol(argv[++i])) >= 0)
+			;
+		else
+			return usage();
+	}
+	if (ring_open_ro(&r, odi_path(P_LOGRING)))
+		return err1("%s: %s (odi daemon keeps the log)", odi_path(P_LOGRING), strerror(errno));
+	if (last >= 0) {
+		for (pos = ring_tail(&r); ring_get(&r, &pos, &x, NULL);)
+			total++;
+	}
+	pos = ring_tail(&r);
+	for (; last >= 0 && total > last && ring_get(&r, &pos, &x, NULL); total--)
+		;
+	for (;;) {
+		while (ring_get(&r, &pos, &x, &lost)) {
+			log_fmt_local(&x, line, sizeof(line));
+			puts(line);
+		}
+		if (lost) {
+			fprintf(stderr, "odi log: some lines were overwritten before they were read\n");
+			lost = 0;
+		}
+		if (!follow)
+			break;
+		if (fflush(stdout) == EOF)
+			return 1;
+		poll(NULL, 0, 250);
+		/* a resized ring is a new file */
+		if (stat(odi_path(P_LOGRING), &st) == 0 && fstat(r.fd, &cur) == 0 &&
+		    cur.st_ino != st.st_ino) {
+			ring_close(&r);
+			if (ring_open_ro(&r, odi_path(P_LOGRING)))
+				return err1("%s: %s", odi_path(P_LOGRING), strerror(errno));
+			pos = ring_head(&r);
+		}
+	}
+	ring_close(&r);
+	return 0;
+}
+
 static int cmd_show(int argc, char **argv)
 {
 	struct hw *hw = odi_hw();
@@ -462,6 +552,8 @@ static int cmd_show(int argc, char **argv)
 		}
 		return 0;
 	}
+	if (!strcmp(area, "dns"))
+		return show_dns(argc - 1, argv + 1);
 	if (argc > 1)
 		return usage();
 	if (!strcmp(area, "pon"))
@@ -476,6 +568,8 @@ static int cmd_show(int argc, char **argv)
 		return show_identity(&ro, &ca, stdout);
 	if (!strcmp(area, "omci"))
 		return show_omci(&ro, &ca, stdout);
+	if (!strcmp(area, "time"))
+		return show_time(hw, &ca, stdout);
 	return usage();
 }
 
@@ -559,8 +653,7 @@ static int cmd_system(int argc, char **argv)
 
 static int cmd_daemon(int argc, char **argv)
 {
-	FILE *o = stderr, *k = NULL;
-	int passes = 0, fg = 0, i, rc;
+	int passes = 0, fg = 0, i;
 
 	for (i = 0; i < argc; i++) {
 		if (!strcmp(argv[i], "--passes") && i + 1 < argc)
@@ -570,14 +663,10 @@ static int cmd_daemon(int argc, char **argv)
 		else
 			return usage();
 	}
-	if (!fg && !passes && (k = fopen("/dev/kmsg", "w")))
-		o = k;
 	if (daemon_pid())
 		return err1("odi daemon is already running (pid %d)", daemon_pid());
-	rc = odi_daemon(odi_hw(), passes, o);
-	if (k)
-		fclose(k);
-	return rc;
+	/* its lines go to the log ring; to stderr too when watched */
+	return odi_daemon(odi_hw(), passes, fg || passes ? stderr : NULL);
 }
 
 /* /bin/nv: omci_app runs `nv setenv sw_active|sw_commit|sw_tryactive`
@@ -593,13 +682,8 @@ static int nv_main(int argc, char **argv)
 	if (argc >= 3 && !strcmp(argv[1], "setenv")) {
 		for (k = 0; guarded[k]; k++) {
 			if (!strcmp(argv[2], guarded[k])) {
-				FILE *f = fopen("/dev/kmsg", "w");
-
 				fprintf(stderr, "nv: %s is managed by odi; not changed\n", argv[2]);
-				if (f) {
-					fprintf(f, "odi: refused nv setenv %s\n", argv[2]);
-					fclose(f);
-				}
+				kmsg_line(4, "odi: refused nv setenv %s", argv[2]);
 				return 1;
 			}
 		}
@@ -642,6 +726,10 @@ int main(int argc, char **argv)
 		rc = cmd_daemon(argc - 2, argv + 2);
 	else if (!strcmp(argv[1], "sshd") && argc == 2)
 		rc = odi_sshd(odi_hw());
+	else if (!strcmp(argv[1], "log"))
+		rc = cmd_log(argc - 2, argv + 2);
+	else if (!strcmp(argv[1], "clock") && argc == 3 && !strcmp(argv[2], "save"))
+		rc = clock_save(odi_hw(), 0) < 0 ? err1("%s: %s", odi_path(P_CLOCK), strerror(errno)) : 0;
 	else if (!strcmp(argv[1], "flash"))
 		rc = flash_main(argc - 1, argv + 1);
 	else if (!strcmp(argv[1], "--version"))
