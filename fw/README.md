@@ -18,7 +18,8 @@ This:
    is tagged `dfp34x-builder:<hash of fw/build/>` and reused until a file in
    `fw/build/` changes;
 2. builds static BusyBox (`fw/busybox/config`) and dropbear
-   (`fw/dropbear/localoptions.h`) into `fw/out/`;
+   (`fw/dropbear/localoptions.h`) into `fw/out/`; runs odi's host tests
+   (`make -C fw/odi test`, under ASan and UBSan) and builds `fw/out/odi`;
 3. audits every binary in `fw/out/` (`fw/build/audit.sh`);
 4. checks the toolchain and audit themselves (`fw/scripts/test-audit.sh`);
 5. runs the binaries under qemu-user (`fw/scripts/smoke.sh`).
