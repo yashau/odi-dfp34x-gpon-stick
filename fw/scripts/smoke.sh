@@ -8,6 +8,7 @@ set -eu
 
 bb() { qemu-mips "$OUT/busybox" "$@"; }
 db() { qemu-mips "$OUT/dropbearmulti" "$@"; }
+odi() { qemu-mips "$OUT/odi" "$@"; }
 TMP=$WORK/smoke
 rm -rf "$TMP" && mkdir -p "$TMP"
 fails=0
@@ -42,6 +43,18 @@ check "touch + stat" 0 t_touch
 check "sha256sum" ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad t_sha
 check "dropbearkey ed25519" ssh-ed25519 t_key
 check "dropbear -V" "Dropbear v$(src_version dropbear)" t_dbver
+
+# odi against a temp config dir (ODI_CONFIG_DIR, ODI_RUN_DIR instead of
+# /var/config, /var/run/odi).
+export ODI_CONFIG_DIR="$TMP/cfg" ODI_RUN_DIR="$TMP/run" ODI_NO_TIMER=1
+mkdir -p "$ODI_CONFIG_DIR"
+t_odi_help() { odi --help 2>&1 | bb head -n 1; }
+t_odi_set() { odi set identity.gpon_sn ABCD12345678 > /dev/null && odi config show pending; }
+t_odi_default() { odi config show --all | bb grep '^address = '; }
+check "odi --version" "odi ${ODI_VERSION:-dev}" odi --version
+check "odi --help" "usage:" t_odi_help
+check "odi set + config show" "$(printf '[identity]\ngpon_sn = "ABCD12345678"')" t_odi_set
+check "odi config show --all" 'address = "192.168.1.1/24"  # default' t_odi_default
 
 # Applets the firmware relies on, and ones it must not have.
 list=$(bb --list)
