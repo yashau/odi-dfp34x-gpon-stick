@@ -56,7 +56,7 @@ fw/lint.sh fuzz FUZZER=xml FUZZ_TIME=3600   # one long fuzzing run
 
 | Target | What it does |
 | --- | --- |
-| `test` | unit, `tests/cli.sh`, `tests/boot.sh` with GCC ASan+UBSan (no recovery), `_FORTIFY_SOURCE=3`, `-fstack-protector-strong`; replays every fuzz seed. `fw/build.sh` runs it too. |
+| `test` | unit and the shell suites (`SUITES`: `tests/cli.sh`, `boot.sh`, `guard.sh`) with GCC ASan+UBSan (no recovery), `_FORTIFY_SOURCE=3`, `-fstack-protector-strong`; replays every fuzz seed; checks `coverage.tsv` (`tests/coverage.sh`). `fw/build.sh` runs it too. |
 | `analyze` | GCC `-fanalyzer` on every file, built both with fake and with real hardware. |
 | `tidy` | clang-tidy with `fw/odi/.clang-tidy`. Each disabled check has a comment saying why. |
 | `scan` | clang's scan-build with the security, unix and nullability checkers. |
