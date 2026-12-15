@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 *.bin
+*.bin.tree
 *.npk
 fw/out/
 fw/dl/

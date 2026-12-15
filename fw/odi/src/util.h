@@ -27,6 +27,8 @@ enum {
 	P_DAEMONPID,   /* odi daemon's pid */
 	P_FLASHSET,    /* values omci_app set with `flash set` (RAM only) */
 	P_CFGFAIL,     /* present when the config partition did not mount */
+	P_GUARD,       /* trial guard state (trial boot of a new bank) */
+	P_INITDONE,    /* `odi init` finished: its exit status */
 	P_NPATHS
 };
 

@@ -77,7 +77,7 @@ COV = -O0 -g -fprofile-instr-generate -fcoverage-mapping
 
 LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/ctl.c \
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
-      src/md5.c src/fw.c src/boot.c src/daemon.c
+      src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c
 HDR = $(wildcard src/*.h)
 ODI_SRC = $(LIB) src/main.c src/hw_linux.c
 HOST_SRC = $(ODI_SRC) tests/fake_hw.c
@@ -121,6 +121,8 @@ test: unit odi-host odi fuzz-replay
 	./unit
 	sh tests/cli.sh ./odi-host
 	sh tests/boot.sh ./odi-host
+	sh tests/guard.sh ./odi-host
+	sh tests/coverage.sh ./odi-host
 
 # The same suites built another way into $(B)/<variant>/: the variant's
 # unit and odi-host. RUN wraps every program the suites start.

@@ -23,7 +23,8 @@ const char *odi_path(int which)
 		[P_STARTUP_RST] = "odi.toml.rst2dfl", [P_HOSTKEY] = "dropbear_ed25519_host_key",
 		[P_OMCI_MIB] = "omci_mib.cfg", [P_OMCI_OPT] = "omci_custom_opt.conf",
 		[P_DAEMONPID] = "daemon.pid", [P_FLASHSET] = "flash-set",
-		[P_CFGFAIL] = "config-unmounted",
+		[P_CFGFAIL] = "config-unmounted", [P_GUARD] = "trial-guard",
+		[P_INITDONE] = "init-done",
 	};
 	const char *dir;
 

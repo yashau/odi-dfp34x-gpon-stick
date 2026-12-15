@@ -43,7 +43,7 @@ int lock_run(void)
 		return 0;
 	if (ensure_dir(odi_path(P_RUNDIR)))
 		return err1("%s: %s", odi_path(P_RUNDIR), strerror(errno));
-	lock_fd = open(odi_path(P_LOCK), O_RDWR | O_CREAT, 0600);
+	lock_fd = open(odi_path(P_LOCK), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	if (lock_fd < 0 || flock(lock_fd, LOCK_EX) < 0)
 		return err1("%s: %s", odi_path(P_LOCK), strerror(errno));
 	return 0;
@@ -57,7 +57,7 @@ int lock_try_run(void)
 		return 0;
 	if (ensure_dir(odi_path(P_RUNDIR)))
 		return -1;
-	fd = open(odi_path(P_LOCK), O_RDWR | O_CREAT, 0600);
+	fd = open(odi_path(P_LOCK), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return -1;
 	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
