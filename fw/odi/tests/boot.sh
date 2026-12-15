@@ -329,26 +329,70 @@ has '^running     bank 0 (mtd4 kernel, mtd5 rootfs)$' "$T/out"
 has '^sw_commit   0$' "$T/out"
 head -c 40000 /dev/urandom >"$T/img"
 md5=$( (cat "$T/img"; head -c 25536 /dev/zero | tr '\0' '\377') | md5sum | cut -d' ' -f1)
-run 1 system firmware install
-has 'padded MD5' "$T/out"
-run 1 system firmware install --md5 xyz "$T/img"
-has 'padded MD5' "$T/out"
+# the build's sidecar manifest (fw/scripts/assemble-rootfs.sh writes it)
+manifest() { # <file> [<sed script>]
+	sed "${2:-}" >"$1" <<EOF
+# odi image manifest
+device = "dfp-34x-2iy3"
+version = "v1.2-3-gabcdef0"
+commit = "0123456789abcdef0123456789abcdef01234567"
+build_time = 1765000000
+payload_sha256 = "$(printf '%064d' 0)"
+image_size = 40000
+image_sha256 = "$(sha256sum <"$T/img" | cut -d' ' -f1)"
+partition_size = 65536
+padded_md5 = "$md5"
+EOF
+}
+manifest "$T/img.manifest"
+run 1 system firmware install "$T/img"
+has 'manifest' "$T/out"
+run 1 system firmware install --manifest "$T/none.manifest" "$T/img"
+has 'invalid manifest: .*none.manifest: No such file' "$T/out"
+# malformed, incomplete, another device, another partition size: nothing written
+cp "$R/dev/mtd7" "$T/mtd7.before"
+manifest "$T/m1" 's/^commit = .*/commit = "xyz"/'
+run 1 system firmware install --manifest "$T/m1" "$T/img"
+has 'invalid manifest: .*malformed' "$T/out"
+manifest "$T/m2" '/^padded_md5/d'
+run 1 system firmware install --manifest "$T/m2" "$T/img"
+has 'invalid manifest: .*no padded_md5' "$T/out"
+manifest "$T/m3" 's/^device = .*/device = "dfp-34x-2c3"/'
+run 1 system firmware install --manifest "$T/m3" "$T/img"
+has 'the image is for a dfp-34x-2c3, this is a dfp-34x-2iy3; nothing written' "$T/out"
+manifest "$T/m4" 's/^partition_size = .*/partition_size = 2572288/'
+run 1 system firmware install --manifest "$T/m4" "$T/img"
+has 'built for a 2572288-byte partition; mtd7 has 65536 bytes; nothing written' "$T/out"
+same "$T/mtd7.before" "$R/dev/mtd7"
+lacks 'nv.real' "$T/log"
+# keys a newer build adds are ignored
+manifest "$T/m5" 's/^# odi image manifest$/signature = "later"/'
+FAKE_TRYACTIVE=1 run 1 system firmware install --manifest "$T/m5" "$T/img"
+has 'already armed' "$T/out"
 # a wrong md5: bank 1 written but not armed
-run 1 system firmware install --md5 00000000000000000000000000000000 "$T/img"
+manifest "$T/m6" 's/^padded_md5 = .*/padded_md5 = "00000000000000000000000000000000"/'
+run 1 system firmware install --manifest "$T/m6" "$T/img"
 has 'rootfs verify failed' "$T/out"
 has 'boot settings untouched' "$T/out"
 lacks 'nv.real' "$T/log"
+# not the image the manifest describes
+head -c 30000 "$T/img" >"$T/short"
+run 1 system firmware install --manifest "$T/img.manifest" "$T/short"
+has 'read 30000 bytes, the manifest says 40000' "$T/out"
+has 'boot settings untouched' "$T/out"
 # too large
 head -c 70000 /dev/zero >"$T/big"
-run 1 system firmware install --md5 "$md5" "$T/big"
+manifest "$T/m7" 's/^image_size = .*/image_size = 60000/'
+run 1 system firmware install --manifest "$T/m7" "$T/big"
 has 'larger than the partition' "$T/out"
 # a trial already armed (by us, or by the OLT before odi): refused
-FAKE_TRYACTIVE=1 run 1 system firmware install --md5 "$md5" "$T/img"
+FAKE_TRYACTIVE=1 run 1 system firmware install --manifest "$T/img.manifest" "$T/img"
 has 'already armed' "$T/out"
-# stdin, as in `ssh root@stick odi system firmware install --md5 X < img`
+# stdin, as in `ssh root@stick odi system firmware install --manifest M < img`
 : >"$T/log"
-if "$ODI" system firmware install --md5 "$md5" <"$T/img" >"$T/out" 2>&1; then ok
+if "$ODI" system firmware install --manifest "$T/img.manifest" <"$T/img" >"$T/out" 2>&1; then ok
 else bad "firmware install failed"; cat "$T/out" >&2; fi
+has '^image v1.2-3-gabcdef0 (commit 0123456789ab), built 2025-12-06 05:46:40 UTC, for dfp-34x-2iy3$' "$T/out"
 has 'writing bank 1 (mtd6 kernel, mtd7 rootfs)' "$T/out"
 has "md5 $md5 (want $md5)" "$T/out"
 has 'armed: the next boot tries bank 1' "$T/out"
@@ -356,6 +400,15 @@ has '^run /bin/nv.real setenv sw_tryactive 1$' "$T/log"
 same "$R/dev/mtd4" "$R/dev/mtd6"
 if head -c 40000 "$R/dev/mtd7" | cmp -s - "$T/img"; then ok; else bad "rootfs not written"; fi
 if [ "$(tail -c 25536 "$R/dev/mtd7" | tr -d '\377' | wc -c)" = 0 ]; then ok; else bad "tail not erased"; fi
+# odi version: the image's own manifest
+sed -n '1,6p' "$T/img.manifest" >"$T/etc-manifest"
+ODI_MANIFEST="$T/etc-manifest" run 0 version
+has '^image       v1.2-3-gabcdef0$' "$T/out"
+has '^commit      0123456789abcdef0123456789abcdef01234567$' "$T/out"
+has '^built       2025-12-06 05:46:40 UTC$' "$T/out"
+has '^device      dfp-34x-2iy3$' "$T/out"
+ODI_MANIFEST="$T/none" run 1 version
+has '^image       no valid manifest' "$T/out"
 # commit: nothing to do on the committed bank; after the trial boot, commit it
 run 0 system firmware install --commit
 has 'already committed' "$T/out"
