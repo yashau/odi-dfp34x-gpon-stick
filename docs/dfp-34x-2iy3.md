@@ -84,7 +84,10 @@ one times out.
 The router runs its WAN client untagged on the SFP port. The stick answers on
 its management IP untagged as well.
 
-### Why bridge mode
+#For a Calix AXOS OLT, see the untested notes in
+[calix-axos.md](calix-axos.md#dfp-34x-2iy3-untested).
+
+## Why bridge mode
 
 `DEVICE_TYPE` is passed to `omci_app` as `-t bridge|router|hybrid`. In router
 mode the OLT's service is handed to the stick's own WAN interfaces (`nas0_0`,

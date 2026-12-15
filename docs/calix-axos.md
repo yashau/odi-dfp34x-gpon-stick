@@ -141,6 +141,29 @@ reboot
 upstream. On the router, run the WAN client (PPPoE, DHCP, ...) directly on the
 interface facing the stick, with no VLAN interface.
 
+## DFP-34X-2IY3 (untested)
+
+Not yet tried on a Calix line. What carries over, judging from the 2C3 and the
+2IY3 on a Huawei OLT:
+
+- `DEVICE_TYPE 0` (bridge), as on any OLT.
+- VLAN: PVID mode with the PON-side VLAN and an untagged router, as above. The
+  2IY3 uses the same mode on Huawei.
+- `OMCI_FAKE_OK=1` is already the 2IY3 default.
+- Storm control: the 2IY3's OMCI driver handles `Dot1RateLimiter`, so expect
+  the same 0 kbps meters on port 0, and the same `diag storm-control set`
+  commands to clear them.
+
+Two differences:
+
+- The 2IY3 already has broadcast and unknown-unicast storm control enabled on
+  port 0 by default, at meter 15 (1000 packets/s). The 2C3 watchdog disables
+  anything enabled; [examples/calix-axos-2iy3-rc.local](../examples/calix-axos-2iy3-rc.local)
+  only acts when the meter's rate is 0.
+- Stock 2IY3 firmware has no boot hook. The watchdog needs the
+  [SSH firmware](ssh-firmware.md), which adds `rc40`. Leave out the 2C3
+  script's `LAN_SDS_MODE` block: the 2IY3 numbers its modes differently.
+
 ## Timing
 
 After a stick power cycle, the WAN connection comes back in about 3 minutes:

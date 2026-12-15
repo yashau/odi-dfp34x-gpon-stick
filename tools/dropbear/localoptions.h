@@ -23,5 +23,5 @@
 #define DROPBEAR_SFTPSERVER 0
 #define INETD_MODE 1
 #define NON_INETD_MODE 1
-#define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin:/etc/scripts"
-#define DEFAULT_ROOT_PATH "/usr/sbin:/usr/bin:/sbin:/bin:/etc/scripts"
+#define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
+#define DEFAULT_ROOT_PATH "/usr/sbin:/usr/bin:/sbin:/bin"

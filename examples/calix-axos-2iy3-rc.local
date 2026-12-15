@@ -1,0 +1,27 @@
+#!/bin/sh
+# DFP-34X-2IY3 on a Calix AXOS OLT. UNTESTED: written from the 2C3 behaviour
+# and the 2IY3's defaults, not checked on a Calix line yet.
+# Needs the SSH firmware (docs/ssh-firmware.md), which adds the rc40 boot hook
+# that starts /var/config/rc.local. Do not copy the LAN_SDS_MODE block from the
+# 2C3 script: the 2IY3 numbers its SerDes modes differently.
+#
+# The 2IY3 ships with broadcast and unknown-unicast storm control enabled on
+# the LAN port (port 0) at meter 15, 1000 packets/s. That default is fine.
+# A Calix Dot1RateLimiter is expected to point port 0 at a 0 kbps meter
+# instead, which drops PPPoE PADI and DHCP DISCOVER. Only disable storm control
+# when the meter in use has a rate of 0, and keep the default cap otherwise.
+#
+# diag is slow on this stick and a burst of queries can stall it long enough
+# to drop the WAN session, so check rarely.
+while true; do
+	for type in broadcast multicast unknown-unicast; do
+		/bin/diag storm-control get $type port 0 < /dev/null 2> /dev/null |
+		while read port state meter; do
+			[ "$port" = 0 ] && [ "$state" = Enable ] || continue
+			if /bin/diag meter get entry $meter < /dev/null 2> /dev/null | /bin/grep -q "meter rate = 0 "; then
+				/bin/diag storm-control set $type port 0 state disable > /dev/null 2>&1
+			fi
+		done
+	done
+	/bin/sleep 60
+done

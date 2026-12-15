@@ -31,6 +31,7 @@ Network-specific notes:
 stick/rc40                     boot hook added to the stick's rootfs (/etc/init.d/rc40)
 stick/rc.local                 base boot script, goes in /var/config/rc.local
 examples/calix-axos-rc.local   rc.local for a Calix AXOS OLT (storm-control watchdog)
+examples/calix-axos-2iy3-rc.local  the same for a 2IY3 (untested)
 tools/stick-ssh.sh             SSH wrapper with the legacy algorithms the stick needs
 tools/build-rootfs.sh          rebuild a dumped rootfs with rc40 added (uses Docker)
 tools/flash-inactive-bank.sh   run on the stick: write rootfs + kernel to the inactive bank
