@@ -9,7 +9,8 @@ always a bridge.
 This page is the design. It describes how the stock firmware boots and reaches
 the hardware, what the new image keeps, the new boot sequence, the config model
 and CLI, and the assumptions that still need a live stick
-([Verify on a stick](#verify-on-a-stick)). Everything here was read from the
+([Verify on a stick](#verify-on-a-stick), [Testing on a stick](#testing-on-a-stick)).
+The owner's decisions are collected in [Decisions](#decisions). Everything here was read from the
 stock `V1.1.4-250620` rootfs (strings, ELF headers, MIPS disassembly) and from
 read-only output of a running stick.
 
@@ -136,23 +137,27 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 |---|---|---|---|---|
 | `rtk_gpon_ponStatus_get(&state)` | get | 12519 | 4 | the int itself; O1..O7 |
 | `rtk_gpon_alarmStatus_get(type, &st)` | get | 12520 | 8 | type @0, status @4 |
-| `rtk_gpon_serialNumber_get(&sn)` | get | 12517 | caller's struct | buffer passed straight through |
+| `rtk_gpon_serialNumber_get(&sn)` | get | 12517 | 8 | 4 vendor characters @0, 4 serial bytes @4 |
 | `rtk_gpon_flowCounter_get(flow, type, &c)` | get | 12549 | 24 | flow @0 |
-| `rtk_ponmac_linkState_get(mode, &sd, &sync)` | get | 11323 | 100 | mode @0x40, sd @0x44, sync @0x48 |
+| `rtk_ponmac_mode_get(&mode)` | get | 11322 | 100 | mode @0x40 |
+| `rtk_ponmac_linkState_get(mode, &sd, &sync)` | get | 11323 | 100 | mode @0x40 (from `rtk_ponmac_mode_get`, as `pondetect` does), sd @0x44, sync @0x48 |
 | `rtk_ponmac_serdesCdr_reset()` | set | 11325 | 100 | none |
 | `rtk_ponmac_transceiver_get(type, &data)` | get | 11321 | 100 | type @0x24, 24 raw bytes @0x28 |
 | `rtk_stat_port_get(port, idx, &u64)` | get | 11822 | 376 | port @0, counter index @0x20, value @0x10 (big-endian u64) |
 | `rtk_stat_port_reset(port)` | set | 11821 | 376 | port @0 |
-| `rtk_rate_shareMeter_set(idx, rate, ifg)` | set | 12729 | 64 | rate @4, ifg @8, idx @0x1c |
-| `rtk_rate_shareMeterMode_set(idx, mode)` | set | 12732 | 64 | idx @0x1c, mode @0x34 (0 = bit, 1 = packet) |
-| `rtk_rate_stormControlPortEnable_set(port, type, en)` | set | 12726 | 64 | port @0, enable @0xc, type @0x18 |
-| `rtk_rate_stormControlMeterIdx_set(port, type, idx)` | set | 12725 | 64 | port @0, type @0x18, idx @0x1c |
+| `rtk_switch_deviceInfo_get(&info)` | get | 12119 | 656 | shared meter count @0xb4 (stock uses the last meter, count − 1) |
+| `rtk_rate_shareMeter_get/set(idx, rate, ifg)` | get, set | 12729 | 64 | rate @4, ifg @8, idx @0x1c |
+| `rtk_rate_shareMeterMode_get/set(idx, mode)` | get, set | 12732 | 64 | idx @0x1c, mode @0x34 (0 = bit, 1 = packet) |
+| `rtk_rate_stormControlEnable_get/set(&en)` | get, set | 12727 | 64 | one byte per storm type @0x20..0x26, the global enable; stock read-modify-writes bytes 0, 1 and 3 |
+| `rtk_rate_stormControlPortEnable_get/set(port, type, en)` | get, set | 12726 | 64 | port @0, enable @0xc, type @0x18 |
+| `rtk_rate_stormControlMeterIdx_get/set(port, type, idx)` | get, set | 12725 | 64 | port @0, type @0x18, idx @0x1c |
 | `rtk_rate_portIgrBandwidthCtrlRate_set(port, rate)` | set | 12718 | 64 | port @0, rate @4 |
 | `rtk_rate_portEgrBandwidthCtrlRate_set(port, rate)` | set | 12720 | 64 | port @0, rate @4 |
 | `rtk_vlan_portPvid_get(port, &pvid)` | get | 12434 | 132 | port @0x34, pvid @0x44 |
 | `rtk_vlan_portPvid_set(port, pvid)` | set | 12438 | 132 | port @0x34, pvid @0x44 |
 | `rtk_l2_portLookupMissAction_set(port, type, action)` | set | 10832 | 516 | port @0x34, type @0x3c, action @0x40 |
-| `rtk_switch_maxPktLenLinkSpeed_set(speed, len)` | set | 12124 | 656 | @0x248, @0x24c |
+| `rtk_switch_maxPktLenByPort_get/set(port, len)` | get, set | 12127 | 656 | port @0x240, len @0x24c |
+| `rtk_switch_maxPktLenLinkSpeed_set(speed, len)` | set | 12124 | 656 | @0x248, @0x24c; `diag` says "Not support" on this chip, so `odi` uses `ByPort` |
 | `rtk_pon_led_SpecType_set(type)` | set | 13719 | 12 | type @0 |
 | `rtk_rg_initParam_get/set` | get | 13218 / 13219 | 156 | replayed, see below |
 | `rtk_rg_lanInterface_add` | get | 13220 | 76 | interface index returned @0x48 |
@@ -165,7 +170,10 @@ Enumerations read from `diag`'s parser:
 - Transceiver data type: 0 vendor name, 1 part number, 2 temperature,
   3 voltage, 4 bias current, 5 TX power, 6 RX power. The 24 bytes are raw
   SFF-8472 words (`_get_data_by_type` turns the first two bytes into °C, V, mA,
-  dBm).
+  dBm). The vendor code returns a **made-up temperature** built with `rand()`
+  rather than the module's reading; `odi` decodes the SFF-8472 word as it is,
+  so its temperature can differ from `diag`'s. Compare voltage, bias and power
+  instead.
 - Port counter index 0–68: `ifInOctets`, `ifInUcastPkts`, `ifInMulticastPkts`,
   `ifInBroadcastPkts`, `ifInDiscards`, `ifOutOctets`, `ifOutDiscards`,
   `ifOutUcastPkts`, `ifOutMulticastPkts`, `ifOutBroadcastPkts`,
@@ -175,7 +183,9 @@ Enumerations read from `diag`'s parser:
 The offsets come from tracing which stack slots each wrapper fills before the
 call and reads after it. They're the same for every caller, but they are only
 proven when a call returns the value `diag` shows for the same thing
-([Verify](#verify-on-a-stick)).
+([Testing on a stick](#testing-on-a-stick)). Until then every call is marked
+`verified = 0` in `fw/odi/src/rtdrv.c`, and `odi show` prints `[unverified]`
+after each value it read through RTDRV.
 
 Cheap `/proc` interfaces already exposing state (one `open`/`read` each):
 
@@ -199,8 +209,8 @@ each first touch decompresses a whole block. On a stick with about 1 MB free,
 in, and everything stalls while it's read back. A burst of `diag` calls is
 enough to delay OMCI past the OLT's timeouts.
 
-`odi` makes the same calls directly: a static binary of about 100 KB, no shared
-libraries, one syscall per value.
+`odi` makes the same calls directly: a static MIPS-I binary of 170,668 bytes
+(stripped), no shared libraries, one syscall per value.
 
 ## What is kept
 
@@ -218,7 +228,7 @@ libraries, one syscall per value.
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `bin/brctl`, `bin/flash_eraseall` | 27,212 | bridge setup, upgrades |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | ~120 KB | CLI, init helper, daemon, `flash` shim |
+| new: `bin/odi` | 170,668 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | ~400 KB | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
 
 ## What is dropped
@@ -227,7 +237,7 @@ Everything else, about 7.5 MB uncompressed. The largest items:
 
 | Dropped | Size | Note |
 |---|---|---|
-| `bin/diag` | 1,933,684 | replaced by direct calls; optionally shipped as a debug tool (+205 KB in the image) |
+| `bin/diag` | 1,933,684 | replaced by direct calls; not shipped, not even for debugging ([Decisions](#decisions)) |
 | `bin/boa`, `home/httpd` | 1,050,834 | web UI |
 | `bin/eponoamd`, `oamcli`, `lib/modules/epon*` | ~430 KB | EPON |
 | `bin/dhcpd`, `dhclient`, `udhcpd`, `udhcpc`, `dnsmasq`, `radvd`, `routed`, `spppd`, `ip`, `iptables`, `ip6tables`, `ebtables`, `igmpproxy` … | ~1.9 MB | router functions |
@@ -248,12 +258,12 @@ standing in for `dropbearmulti` and `odi`.
 |---|---|---|---|
 | Stock | 2,539,520 | 2,646,016 | 2,805,760 |
 | Keep set | **1,052,672** | 1,101,824 | 1,191,936 |
-| Keep set + `diag` | 1,257,472 | | |
+| Keep set + `diag` (not shipped) | 1,257,472 | | |
 
 Partition: 2,572,288 bytes. The new image leaves about 1.5 MB free at 256 KiB
 blocks.
 
-**Use 128 KiB blocks.** Squashfs 4.0 as in mainline 2.6.30 allocates one data
+**128 KiB blocks (decided).** Squashfs 4.0 as in mainline 2.6.30 allocates one data
 block and three fragment blocks of cache at mount time and keeps them for the
 life of the mount, so its fixed cost is four blocks: 1 MiB at the stock
 256 KiB, 512 KiB at 128 KiB, and 4 MiB with the 1 MiB blocks that
@@ -338,13 +348,14 @@ What bypassing loses, and how it's covered:
    bridge: `ip_forward=0`, IPv6 disabled on all interfaces.
 2. **Config partition.** Mount `/dev/mtdblock3` (`config`, found by name in
    `/proc/mtd`) as JFFS2 on `/var/config`. If it fails, **don't format it**
-   (it holds the stick's identity and `MAC_KEY`): continue on defaults with SSH
-   up and report it.
+   (it holds the stick's identity and `MAC_KEY`): boot on the built-in
+   defaults with SSH up and report it (decided).
 3. **Config.** `odi init config`: if the kernel command line has `rst2dfl=1`,
    move `odi.toml` aside. Load `odi.toml`, or import the stock XML if there's no
-   `odi.toml`, or fall back to built-in defaults. If an `apply --confirm` from
-   the previous boot is still unconfirmed and its deadline has passed, restore
-   the saved previous config first ([CLI](#cli)). Validate, render the `flash`
+   `odi.toml`, or fall back to built-in defaults. `odi config boot` settles a
+   reboot-class `apply --confirm` from the previous boot: the first boot after
+   it becomes the trial, and a boot that finds the trial still unconfirmed
+   restores the saved previous config first ([CLI](#cli)). Validate, render the `flash`
    shim's answers into `/var/run/odi/`, and write `/var/passwd`
    (`root:*:0:0::/:/bin/sh`: no password logins).
 4. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
@@ -372,8 +383,12 @@ What bypassing loses, and how it's covered:
     `omci_app` if it dies.
 11. **Watchdog.** `echo 1 > /proc/watchdog/watchdog_flag`, as stock.
 12. **SSH.** `dropbear` with the host key in `/var/config` (generated on first
-    boot), keys from `ssh.authorized_keys` plus the ones baked into the image.
-13. **Console.** `inittab` respawns a shell on `ttyS0`.
+    boot), key-only. The keys are the ones baked into the image at build time
+    (`/etc/odi/authorized_keys`) followed by `ssh.authorized_keys`; `odi`
+    writes both to `/var/run/odi/authorized_keys`, which the image links as
+    root's `authorized_keys`. Passwords are never accepted.
+13. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
+    (decided: physical access to the serial pins is already full control).
 
 ## Config model
 
@@ -389,7 +404,16 @@ Each knob has an apply class:
 - **live**: applied by a direct call or `/proc` write, no traffic loss;
 - **omci**: `omci_app` must restart (it drops the PON session for a few
   seconds; `odi` asks for confirmation);
-- **reboot**: read only during boot.
+- **reboot**: read only during boot. `config apply` writes these to the
+  startup config at once (the running system can't change them) and lists
+  them in `/var/run/odi/reboot-required`, which `odi show status` prints.
+
+Two flags sit on top of the class: **confirm** keys can cut off management, so
+`config apply` refuses them without `--confirm <time>`; **secret** keys are
+masked in `config show` (unless `--reveal`) and `show omci`.
+
+`odi config keys` prints the authoritative list with types, defaults and
+classes; the example below is the v1 set.
 
 ```toml
 [identity]                 # omci restart unless noted
@@ -397,27 +421,24 @@ gpon_sn = "VVVVxxxxxxxx"   # GPON_SN -> omci_app -s
 ploam_password = ""        # GPON_PLOAM_PASSWD -> -p
 loid = ""                  # LOID -> -l
 loid_password = ""         # LOID_PASSWD -> -w
-vendor_id = "VVVV"         # PON_VENDOR_ID (flash get)
+vendor_id = ""             # PON_VENDOR_ID (flash get); empty = gpon_sn's first 4
 hw_serial = ""             # HW_SERIAL_NO (flash get)
 onu_model = ""             # GPON_ONU_MODEL
 hw_version = ""            # HW_HWVER
 vendor_product_code = 0    # OMCI_VENDOR_PRODUCT_CODE
-mac = "auto"               # ELAN_MAC_ADDR; "auto" = the stick's own (reboot)
-mac_key = "auto"           # MAC_KEY; must match mac
+mac = "auto"               # ELAN_MAC_ADDR; "auto" = the stick's own (reboot + confirm)
+mac_key = "auto"           # MAC_KEY; changes with mac, under --confirm only (secret)
 
 [omci]
 olt_mode = "generic"       # generic|huawei|zte|custom -> sw versions, OMCC version
 sw_version = ["", ""]      # OMCI_SW_VER1/2; empty = from olt_mode
 omcc_version = 0           # OMCC_VER; 0 = from olt_mode (0x80, 0x86, 0xa0)
 tm_option = 2              # OMCI_TM_OPT
-custom = { bdp = 136, rdp = 0, mcast = 0, me = 36928 }   # -cb -cr -cmc -cme
 veip_slot = 0              # -slot_veip (0 = omit)
 mac_filter_mc = false      # -pon_mac_filter_mc
-wan_qos_queues = 0         # OMCI_WAN_QOS_QUEUE_NUM (0 = not set)
-tr069 = false              # -m enable_wq + rtk_tr142.ko (not shipped in v1)
 log = "off"                # off|raw|parsed|both -> -f; log_mask
 debug = "off"              # -d
-allow_olt_upgrade = false  # see OMCI hazards
+custom = { bdp = 136, rdp = 0, mcast = 0, me = 36928 }   # -cb -cr -cmc -cme
 
 [vlan]                     # omci restart
 mode = "auto"              # auto|transparent|pvid -> -iot_vt/-iot_vm
@@ -425,31 +446,48 @@ vid = 0                    # -iot_vid (pvid mode)
 priority = 0               # -iot_pri
 
 [host]
-sds_mode = "1000base-x"    # reboot + confirm; 1000base-x|sgmii-mac|hsgmii|2500base-x|sgmii-force
+sds_mode = "1000base-x"    # reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|mode4|mode5|mode6 (1, 3, 7, 4, 5, 6)
 
 [management]               # live + confirm
 address = "192.168.1.1/24"
 vlan = 0                   # 0 = untagged on br0
 gateway = ""               # optional, for NTP/syslog
 
-[ssh]                      # live
-port = 22
-authorized_keys = []
+[ssh]
+port = 22                  # reboot + confirm
+authorized_keys = []       # live + confirm; added to the baked-in keys
 
 [switch]                   # live
 storm_control = { broadcast = 1000, unknown_unicast = 1000, unknown_multicast = 1000, multicast = 0, unit = "pps", ports = ["lan", "pon"] }
 enforce_storm_control = false   # re-assert after OMCI changes it (Calix)
-max_frame = 1536           # rtk_switch_maxPktLen*
-mcast_lookup_miss = "flood"     # ports 0 and 2
+max_frame = 1536           # rtk_switch_maxPktLenByPort_set on ports 0 and 2
 
 [pon]
 cdr_reset = true           # live; odi daemon
-led_spec = 0               # PON_LED_SPEC (reboot)
 
 [system]
 watchdog = true            # reboot
-console = "shell"          # shell|off (reboot)
 ```
+
+How `odi` implements the model (decisions taken while building it):
+
+- `odi set` and `odi unset` edit `pending.toml`, starting from a copy of the
+  applied config; `config apply` with no pending file says "nothing to apply".
+- `config save` copies applied to startup. Writes go to a temporary file,
+  `fsync`, `rename`, `fsync` of the directory, and are skipped when the
+  content is unchanged, so repeated saves don't wear the flash.
+- Keys `odi` doesn't know are kept and written back (`config show` lists them
+  as comments), so an older bank never drops a newer bank's settings.
+- A bad file fails with its path and line (`pending.toml:1: floats are not
+  supported`); the TOML subset is tables, dotted keys, strings, integers,
+  booleans, string arrays and inline tables.
+- Storm control uses one shared meter per distinct rate, counted down from the
+  last meter (`deviceInfo_get`'s count − 1), sets the global
+  `stormControlEnable` bytes with a read-modify-write, then each port's meter
+  index and enable.
+- `management.*` sets `br0`'s VLAN and address. It does **not** update the RG
+  LAN interface (`rtk_rg_lanInterface_add`) yet; `odi` says so when it
+  applies.
 
 The rendered `flash get` answers are exactly the keys listed in
 [the mib store](#the-vendor-mib-store-bypassed); anything else returns the
@@ -470,7 +508,7 @@ calls above. v1 = exposed in the first release.
 | `identity.onu_model` | `GPON_ONU_MODEL` | `flash get` | omci | yes |
 | `identity.hw_version` | `HW_HWVER` | `flash get` | omci | yes |
 | `identity.vendor_product_code` | `OMCI_VENDOR_PRODUCT_CODE` | `flash get` | omci | yes |
-| `identity.mac`, `mac_key` | `ELAN_MAC_ADDR`, `MAC_KEY` | `flash get`; `br0` MAC | reboot + confirm | read-only |
+| `identity.mac`, `mac_key` | `ELAN_MAC_ADDR`, `MAC_KEY` | `flash get`; `br0` MAC | reboot + confirm | yes, guarded |
 | `omci.olt_mode` | `OMCI_OLT_MODE` | sw version + OMCC tables | omci | yes |
 | `omci.sw_version` | `OMCI_SW_VER1/2` | `flash get` | omci | yes |
 | `omci.omcc_version` | `OMCC_VER` | `flash get` | omci | yes |
@@ -487,9 +525,9 @@ calls above. v1 = exposed in the first release.
 | `host.sds_mode` | `LAN_SDS_MODE` | `/proc/lan_sds/lan_sds_cfg` | reboot + confirm | yes |
 | `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` + `rtk_rg_lanInterface_add` | live + confirm | yes |
 | `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
-| `switch.storm_control` | (`Init_rg_api` defaults) | shared meter + storm control calls | live | yes |
+| `switch.storm_control` | (`Init_rg_api` defaults) | shared meter, `stormControlEnable`, per-port calls | live | yes |
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
-| `switch.max_frame` | `MTU` | `rtk_switch_maxPktLen*` | live | yes |
+| `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` | live | yes |
 | `switch.mcast_lookup_miss` | (`startup`) | `rtk_l2_portLookupMissAction_set` | live | no |
 | `switch.learning_limit`, `aging` | `BR_AGEING_TIME` | `rtk_l2_*LimitLearning*`, `rtk_l2_aging_set` | live | no |
 | `switch.rate_limit.{ingress,egress}` | — | `rtk_rate_port{Igr,Egr}BandwidthCtrlRate_set` | live | no |
@@ -498,7 +536,8 @@ calls above. v1 = exposed in the first release.
 | `pon.led_spec` | `PON_LED_SPEC` | `rtk_pon_led_SpecType_set` | reboot | no |
 | `loop_detect.*` | `LBD_*` | `rldp_drv.ko` isn't in the image | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
-| `ssh.*` | — | dropbear | live | yes |
+| `ssh.port` | — | dropbear | reboot + confirm | yes |
+| `ssh.authorized_keys` | — | dropbear | live + confirm | yes |
 | `PON_MODE`, `PON_DETECT_ENABLE`, `FIBER_MODE` | | always GPON, detection off | — | fixed |
 | `DEVICE_TYPE` | | always bridge | — | fixed |
 
@@ -508,53 +547,80 @@ TR-069 ACS, web users, EPON.
 ## CLI
 
 ```
-odi show [status|identity|pon|optics|counters [lan|pon] [--clear]|omci|config [startup|applied|pending]]
-odi set <path> <value>       # edits pending
-odi unset <path>             # back to default
-odi diff [startup|applied]   # pending vs.
-odi apply [--confirm <time>] # pending -> applied; live knobs now, omci knobs restart omci_app
-odi confirm                  # keep what the last apply --confirm did
-odi rollback                 # undo the last apply now
-odi save                     # applied -> startup (odi.toml)
-odi import [--from-stock]    # odi.toml from lastgood*.xml
-odi upgrade <image> <md5>    # write the inactive bank and arm a trial boot
-odi bank [commit|status]
+odi show [status|identity|pon|optics|omci]
+odi show counters [lan|pon] [--all] [--clear]
+odi set <key> <value>...            # edit pending; several values for a list
+odi unset <key>                     # back to the default, in pending
+odi config diff [applied|startup]   # what pending (or applied) changes
+odi config apply [--confirm <time>] [--yes]
+odi config confirm                  # keep what the last apply --confirm did
+odi config rollback                 # undo the last apply --confirm now
+odi config save                     # applied -> startup (odi.toml)
+odi config show [pending|applied|startup] [--all] [--reveal]
+odi config keys                     # every key with type, default and class
+odi config boot                     # run by init: settles a confirm across a reboot
+odi config tick                     # one check of a pending confirm
+odi probe [-v]                      # read-only RTDRV layout check
+odi system firmware install ...     # not implemented yet; the only path that changes banks
+odi import [--from-stock]           # not implemented yet; odi.toml from lastgood*.xml
 ```
 
-`show` never execs anything. `status` is `ponStatus_get`, alarms, SerDes mode,
-optics and the management address in one screen; `counters` reads the port MIB
-with `rtk_stat_port_get`; `omci` reads `/proc/omci/*` and, only with
-`--detail`, runs `omcicli`.
+`show` and `probe` never exec anything and never write: `status` is
+`ponStatus_get`, alarms, link, serial, optics, the SerDes mode, the management
+address, `omci_app`'s pid, the bank variables from the U-Boot environment and
+any pending confirm or reboot. `counters` reads the port MIB with
+`rtk_stat_port_get` (`--clear` is the one exception: it resets the port's
+counters). `omci` shows `omci_app`'s argument list as `odi` would build it,
+secrets masked. `optics` decodes the SFF-8472 words; see the
+[temperature note](#how-the-userland-reaches-the-hardware). Every value read
+through RTDRV is tagged `[unverified]` until its layout is proven.
 
-`apply --confirm <time>` saves the current applied and startup configs as the
-rollback point, applies, and starts a timer in `odi daemon`. Without
-`odi confirm` before it runs out, `odi` restores the rollback point. For a
-reboot-class change it also writes the new startup config with a marker; the
-next boot runs it, and if it isn't confirmed in time, `odi` restores the old
-file and reboots. `odi` requires `--confirm` (default 5 minutes) whenever the
-change could cut off management, which covers the lockout traps in
-[AGENTS.md](../AGENTS.md#lockout-traps):
+`config apply` takes pending to applied. Live keys go to the hardware
+directly, omci keys restart `omci_app` (which drops the PON session, so it
+asks, or takes `--yes`), reboot keys are written to the startup config and
+listed as needing a reboot.
+
+`apply --confirm <time>` (30s to 24h; `s`, `m`, `h` suffixes) saves the
+applied config, and the startup config if reboot keys change, as the rollback
+point, applies, and starts a timer: a detached child that runs
+`odi config tick` every 5 seconds (`odi daemon` takes this over later).
+Without `odi config confirm` before the deadline, `odi` restores the rollback
+point through the same backends. For a reboot-class change it also writes a
+marker to `/var/config/odi.confirm`, the only flash write the confirm makes;
+the next boot (`odi config boot`) is the trial, and if that trial isn't
+confirmed in time, or the stick boots again first, `odi` restores the old
+`odi.toml` and reboots. If a backend fails during an `apply --confirm`, it
+rolls back at once. `config save` is refused while a confirm is pending.
+`odi` requires `--confirm` whenever a change could cut off management, which
+covers the lockout traps in [AGENTS.md](../AGENTS.md#lockout-traps):
 
 | Trap | Guard |
 |---|---|
-| VLAN filtering enabled while port 0's PVID is 0 | `odi` never enables VLAN filtering on its own; `vlan.mode=pvid` with `vid=0` fails validation |
+| VLAN filtering enabled while port 0's PVID is 0 | `odi` never enables VLAN filtering on its own; `vlan.mode=pvid` without a `vid` fails validation |
 | A `LAN_SDS_MODE` the host can't link with | `host.sds_mode` is reboot + confirm: the old mode comes back on the following boot if nobody confirms (replaces `sds_confirm` in `rc.local`) |
-| `ELAN_MAC_ADDR` without a matching `MAC_KEY` | `identity.mac` and `mac_key` are imported, read-only in v1; when editing is allowed they must change together, under confirm, and `odi daemon` rolls back as soon as `omci_app` logs `mac_check fail` |
-| Management address or VLAN | live + confirm |
+| `ELAN_MAC_ADDR` without a matching `MAC_KEY` | `identity.mac` and `mac_key` are editable but must change together (both `auto` or both set), only with `--confirm`; in the trial boot, if `omci_app` is gone at three checks in a row (it exits on `mac_check fail`), `odi` restores the old startup config and reboots |
+| Management address or VLAN, SSH keys | live + confirm |
+| SSH port | reboot + confirm |
+
+`nv` in the image is a link to `odi`. It passes everything to the real
+`/bin/nv.real`, except `setenv` of `sw_active`, `sw_commit`, `sw_tryactive`
+and `sw_commit_later`, which it refuses and logs to the kernel log
+([OMCI hazards](#omci-hazards)).
 
 ## OMCI hazards
 
 `omci_app` can change things outside its own process when the OLT asks:
 
 - **Software download**: it writes the image to `/tmp/img.tar` and runs
-  `/etc/scripts/fwu_starter.sh`, which runs the `fwu.sh` inside it. With
-  `omci.allow_olt_upgrade = false` (default) the new image ships a
-  `fwu_starter.sh` that logs and fails, so the OLT sees a failed download.
+  `/etc/scripts/fwu_starter.sh`, which runs the `fwu.sh` inside it. The new
+  image ships a `fwu_starter.sh` that logs and fails, so the OLT always sees a
+  failed download. There is no setting to allow it (decided).
 - **Activate / commit image**: it runs `/bin/nv setenv` on `sw_active`,
   `sw_commit`, `sw_tryactive` and reboots. An OLT commit would make the stock
   bank permanent. The real `nv` moves to `/bin/nv.real`; `/bin/nv` is `odi`,
-  which passes `getenv` through and refuses those writes unless `odi` itself
-  is upgrading.
+  which passes everything else through and always refuses those writes (the
+  OLT's activate and commit fail). Only `odi system firmware install` changes
+  banks, and it calls `nv.real` itself.
 - **MIB reset to defaults**: the hsq plugin runs `flash default cs|hs`; the shim
   refuses it.
 - **Reboot**: `omci_app` reboots on the OLT's request and writes
@@ -562,26 +628,28 @@ change could cut off management, which covers the lockout traps in
 
 ## Firmware upgrade
 
-`odi upgrade` does what [tools/flash-inactive-bank.sh](../tools/flash-inactive-bank.sh)
+`odi system firmware install` (not implemented yet) does what [tools/flash-inactive-bank.sh](../tools/flash-inactive-bank.sh)
 does, without the script: the image is streamed over SSH straight to the
 inactive bank's rootfs MTD (no copy in RAM), verified against the padded MD5,
 the running kernel is copied to the inactive kernel partition and verified,
-and `sw_tryactive` is set. After the reboot, `odi bank commit` sets `sw_commit`
-once the new bank is working; a power cycle before that returns to the old
-bank. The config is shared, so both banks must accept the same `odi.toml`: the
+and `sw_tryactive` is set. After the reboot the same command family sets
+`sw_commit` once the new bank is working (its exact form is settled when it is
+built); a power cycle before that returns to the old bank. Nothing else may
+touch the bank variables: not the OLT, not `nv` from a shell. The config is shared, so both banks must accept the same `odi.toml`: the
 schema only grows, and unknown keys are kept and reported, not rejected.
 
 ## Verify on a stick
 
 Each assumption, and the read-only command that settles it. Run them over SSH
-on the current firmware (stock bank where noted).
+on the current firmware (stock bank where noted). The RTDRV layouts have their
+own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 
 | Assumption | Command |
 |---|---|
 | The watchdog runs from a kernel thread once `watchdog_flag=1`, with nothing to feed from userland | `cat /proc/watchdog/watchdog_flag /proc/watchdog/kick_wdg_time /proc/watchdog/wdg_timeout; ps \| grep -i wdg` |
 | How much RAM the dropped daemons really use | `for p in $(pidof configd systemd boa udhcpd dnsmasq spppd sfpapp pondetect inetd omci_app); do grep -E 'Name\|VmRSS\|VmData' /proc/$p/status; done` |
 | Squashfs block cache share of the slab (1 MiB SSH image vs 256 KiB stock) | `grep -E 'MemFree\|Slab\|SUnreclaim' /proc/meminfo; cat /proc/slabinfo` on each bank |
-| RTDRV sockopt layouts above | a static test tool calling `ponStatus_get`, `portPvid_get`, `stat_port_get`, `transceiver_get`, compared with `diag gpon get onu-state`, `diag vlan get pvid port 0`, `diag mib dump counter port 0`, `diag pon get transceiver rx-power` |
+| RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
 | RG init parameters and LAN interface can be captured and replayed | the test tool's `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` dumps on the stock bank, compared across two boots |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
@@ -595,9 +663,131 @@ on the current firmware (stock bank where noted).
 | Management works without `/proc/rtl8686gmac/dev_port_mapping` being re-written after `omci_app` (which also writes it) | `cat /proc/rtl8686gmac/dev_port_mapping` after O5 |
 | The kernel emulates `lwl`/`lwr`/`swl`/`swr` (`librtk.so`, `busybox` and uClibc use them) | `cat /proc/cpuinfo`; an unaligned-load test binary built without `-fno-expensive-optimizations` |
 
+## Testing on a stick
+
+This is for someone with a stick and no other context. It checks that `odi`'s
+RTDRV layouts read the same values as the vendor's `diag`. Nothing here
+changes the stick: `odi probe` and `odi show` only call `getsockopt` and read
+files. Don't run any other `odi` command, and don't use `show counters
+--clear`.
+
+**Before you start.** Read [AGENTS.md](../AGENTS.md) "Talking to the stick":
+one SSH session at a time, wrap every call in `timeout`, give `diag` a full
+command line. The stick runs the SSH firmware (stock plus dropbear), which
+still has `diag` and `nv`. Build `odi` for the stick:
+
+```sh
+make -C fw/odi CC=mips-linux-muslsf-gcc \
+  CFLAGS='-Os -march=mips1 -msoft-float -fno-expensive-optimizations' LDFLAGS=-static
+```
+
+Copy it to RAM (nothing is written to flash) and check it runs:
+
+```sh
+timeout 30 tools/stick-ssh.sh 'cat > /var/tmp/odi; chmod 755 /var/tmp/odi' < fw/odi/odi
+timeout 10 tools/stick-ssh.sh '/var/tmp/odi --version'
+```
+
+Expected: `odi dev` (or the version the build stamped). A `Segmentation fault` or `Illegal instruction` means
+the binary isn't MIPS-I soft-float static; check the build flags.
+
+**Run the probe** and keep its output:
+
+```sh
+timeout 30 tools/stick-ssh.sh '/var/tmp/odi probe' > probe.txt
+```
+
+Each block looks like this:
+
+```
+rtk_vlan_portPvid_get(port 0)  get opt 12434 len 132: ok
+    raw   @0x44=00000001
+    diag  diag vlan get pvid port 0
+    value pvid=1 (@0x44)
+```
+
+The first line is the call, its option number and buffer length, and the
+result: `ok`, an errno message (the kernel refused the call) or
+`RT_ERR 0x<code>` (the SDK refused it). `raw` lists every nonzero 32-bit word of the returned buffer, by byte
+offset. `diag` is the vendor command that reads the same thing. `value` is
+what `odi` decodes.
+
+**Check each block**: run its `diag` command, one SSH call each, and compare.
+
+| Probe block | Run | Matches when |
+|---|---|---|
+| `ponStatus_get` | `diag gpon get onu-state` | `state=N` is the same O-state (5 = O5, operation) |
+| `alarmStatus_get` (7 blocks) | `diag gpon get alarm-status` | each `status` is 1 exactly where `diag` shows that alarm raised |
+| `serialNumber_get` | `diag gpon get serial-number` | the 12 characters are the stick's GPON serial (don't paste it anywhere public) |
+| `ponmac_mode_get`, `linkState_get` | — | on a working fibre, `sd=1 sync=1`; with the fibre out, `sd=0` |
+| `transceiver_get` types 3–6 | `diag pon get transceiver voltage` (and `bias-current`, `tx-power`, `rx-power`) | the decoded number agrees with `diag` to the last digit shown |
+| `transceiver_get` type 2 | `diag pon get transceiver temperature` | **may differ**: the vendor's temperature is made up with `rand()`; check only that `odi`'s value is a plausible 20–70 °C |
+| `transceiver_get` types 0, 1 | `diag pon get transceiver vendor-name`, `part-number` | the raw words are the ASCII of the names `diag` prints (`56454e44` = `VEND`) |
+| `stat_port_get` (port 0, 2) | `diag mib dump counter port 0` (and `2`) | `ifInOctets` and `ifInUcastPkts` equal `diag`'s, or are a little higher (traffic between the two calls) |
+| `portPvid_get` | `diag vlan get pvid port 0` (and `2`) | same PVID |
+| `maxPktLenByPort_get` | `diag switch get max-pkt-len port 0` (and `2`) | same length |
+| `deviceInfo_get` | — | `shared meters` is a small nonzero count (tens); 0 or a huge number means the offset is wrong |
+| `shareMeter_get`, `shareMeterMode_get` | `diag meter get entry <N>` | same rate and unit for the meter shown |
+| `stormControlEnable_get` | `diag storm-control get broadcast` and the other types | each type's enable bit matches |
+| `stormControlPortEnable_get`, `MeterIdx_get` | `diag storm-control get <type> port 0` | same enable state and meter index |
+| U-Boot environment | `nv getenv sw_active`; `nv getenv sw_commit` | the same two values `odi` printed |
+
+**What a mismatch means.** Write down the block, its `raw` line and `diag`'s
+output, and report them; don't try to fix it on the stick.
+
+- A `value` that is wrong while the number `diag` shows appears in `raw` at
+  another offset: the layout offset is wrong. The `raw` line gives the right
+  one.
+- `Invalid argument`, `Bad address` or `Operation not supported` on the
+  first line: the option number or the buffer length is wrong for this
+  kernel.
+- `RT_ERR 0x...`: the call reached the SDK but the arguments (port, type, index)
+  were rejected; report it with the arguments in the first line.
+- Every block `Operation not permitted`: `odi` isn't running as root, or this kernel has
+  no RTDRV handler.
+- U-Boot environment `not found` or `no CRC match`: the environment partition
+  layout differs; `nv getenv` stays the reference.
+
+Then run `odi probe -v`, which prints every word, and `odi show`, `odi show
+pon`, `odi show optics` and `odi show counters lan`, and check that they agree
+with the probe. When everything matches, the calls can be marked
+`verified = 1` in `fw/odi/src/rtdrv.c` and the `[unverified]` tags go away.
+Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
+
+## Decisions
+
+Settled by the owner:
+
+1. **OLT firmware management is refused.** OMCI software download always fails
+   (`fwu_starter.sh` refuses), and the `nv` shim refuses the OLT's bank
+   activate and commit. Only `odi system firmware install` changes banks.
+2. **Squashfs block size: 128 KiB** ([Image size](#image-size)).
+3. **`diag` is not shipped**, not even as a debug tool. `odi probe` and
+   `odi show` cover what it was used for.
+4. **The `ttyS0` console is a root shell with no password.** Physical access
+   to the serial pins already means full control.
+5. **If the config partition fails to mount, never format it.** Boot on the
+   built-in defaults with SSH up, and report it.
+6. **`identity.mac` and `mac_key` are editable in v1, guarded.** Only through
+   `config apply --confirm <time>`, both together; `config apply` without
+   `--confirm` refuses them. In the trial boot, if `omci_app` stops (its
+   `mac_check` failed) or the confirm times out, the previous startup config
+   comes back and the stick reboots.
+7. **First SSH access**: `authorized_keys` are baked into the image at build
+   time, and keys from `odi.toml` are added to them. Key-only, never
+   passwords.
+8. **Testing is done by others.** This repository only builds; someone else
+   runs things on a real stick, so [Testing on a stick](#testing-on-a-stick)
+   must be enough on its own.
+9. **Built images are never published.** The repository ships the sources and
+   the build script only.
+
 ## Building
 
 Not part of this design: the build reuses [tools/dropbear/](../tools/dropbear/)
 (toolchain, musl patch) for `odi`, assembles the keep set from a dumped stock
 rootfs (no vendor files are committed), and packs it with
-`-comp lzma -b 131072 -all-root -no-xattrs`.
+`-comp lzma -b 131072 -all-root -no-xattrs`. Built images stay with whoever
+built them: they are never published or committed ([Decisions](#decisions)).
+`make -C fw/odi test` builds `odi` against a fake backend and runs the unit
+and CLI tests under ASan and UBSan on the host.
