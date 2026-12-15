@@ -222,6 +222,18 @@ static void test_ber_malformed(void)
 
 	n = mk(b, (const uint8_t *)"\x06\x02\x2b\x06\x05\x00", 6);
 	CHECK(snmp_parse(b, n, &sm) == 0 && oid_is(&sm.vb[0].oid, "1.3.6"));
+	/* an extra element inside the message, the PDU or the varbind list */
+	for (k = 0; k < 3; k++) {
+		n = mk(b, (const uint8_t *)"\x06\x02\x2b\x06\x05\x00", 6);
+		b[1] += 2;
+		if (k > 0)
+			b[9] += 2;
+		if (k > 1)
+			b[20] += 2;
+		b[n++] = 0x05;
+		b[n++] = 0x00;
+		CHECK(snmp_parse(b, n, &sm) == -1);
+	}
 	/* OID: leading 0x80, arc over 32 bits, empty, unterminated */
 	n = mk(b, (const uint8_t *)"\x06\x03\x2b\x80\x01\x05\x00", 7);
 	CHECK(snmp_parse(b, n, &sm) == -1);
