@@ -33,11 +33,16 @@ run() {
 has() { if grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
 lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
-# wait_state <state>: the guard reaches it within 5 s
+# wait_state <state>: the guard reaches it within 5 s ("rebooting": and
+# has called reboot, which comes after it saves the state)
 wait_state() {
 	i=0
 	while [ $i -lt 50 ]; do
-		grep -q "^state=$1\$" "$T/run/trial-guard" 2>/dev/null && { ok; return; }
+		if grep -q "^state=$1\$" "$T/run/trial-guard" 2>/dev/null &&
+			{ [ "$1" != rebooting ] || grep -q '^reboot' "$T/log"; }; then
+			ok
+			return
+		fi
 		sleep 0.1
 		i=$((i + 1))
 	done
