@@ -1,6 +1,7 @@
 #!/bin/sh
-# Coverage check: fw/odi/coverage.tsv against the key registry, and the
-# generated part of docs/odi-coverage.md against coverage.tsv.
+# Coverage check: fw/odi/coverage.tsv against the key registry, and
+# fw/odi/coverage.md (generated tables) against coverage.tsv. Both live in
+# fw/odi so the check runs where only fw/ is mounted (the build container).
 # usage: sh tests/coverage.sh <odi binary> [--write-doc]
 #
 # Fails if a class-a row names a key the registry lacks, a registry key has no
@@ -12,7 +13,7 @@ ODI=$1
 WRITE=${2:-}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 TSV=$HERE/coverage.tsv
-DOC=$(cd "$HERE/../.." && pwd)/docs/odi-coverage.md
+DOC=$HERE/coverage.md
 T=$(mktemp -d "${TMPDIR:-.}/odi-cov.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 
@@ -146,23 +147,21 @@ END {
 }
 ' "$TSV" >"$T/gen.md"
 
-BEGIN_MARK='<!-- coverage:begin (generated from fw/odi/coverage.tsv by fw/odi/tests/coverage.sh --write-doc; do not edit) -->'
-END_MARK='<!-- coverage:end -->'
-if ! grep -qxF "$BEGIN_MARK" "$DOC" || ! grep -qxF "$END_MARK" "$DOC"; then
-	echo "FAIL: $DOC lacks the coverage markers" >&2
-	exit 1
-fi
-awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v g="$T/gen.md" '
-	$0 == b { print; while ((getline l < g) > 0) print l; skip = 1; next }
-	$0 == e { skip = 0 }
-	!skip
-' "$DOC" >"$T/doc.md"
+{
+	echo "# odi.toml coverage tables"
+	echo
+	echo "Generated from [coverage.tsv](coverage.tsv) by \`sh tests/coverage.sh <odi> --write-doc\`;"
+	echo "do not edit. Method, SerDes tables, batches and decisions:"
+	echo "[docs/odi-coverage.md](../../docs/odi-coverage.md)."
+	echo
+	cat "$T/gen.md"
+} >"$T/doc.md"
 if [ "$WRITE" = "--write-doc" ]; then
-	cat "$T/doc.md" >"$DOC"
+	cp "$T/doc.md" "$DOC"
 	echo "coverage: wrote $DOC"
 elif ! cmp -s "$T/doc.md" "$DOC"; then
-	echo "FAIL: docs/odi-coverage.md is out of date; run sh fw/odi/tests/coverage.sh <odi> --write-doc" >&2
-	diff "$DOC" "$T/doc.md" | head -20 >&2
+	echo "FAIL: fw/odi/coverage.md is out of date; run sh fw/odi/tests/coverage.sh <odi> --write-doc" >&2
+	diff "$DOC" "$T/doc.md" 2>&1 | head -20 >&2
 	exit 1
 fi
 echo "coverage: $(awk '!/^#/{n++} END{print n-1}' "$TSV") rows ok, $(wc -l <"$T/reg") registry keys covered"
