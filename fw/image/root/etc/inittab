@@ -3,5 +3,6 @@
 ::respawn:/bin/odi sshd
 ttyS0::respawn:-/bin/sh
 ::restart:/bin/init
+::shutdown:/bin/odi clock save
 ::shutdown:/bin/sync
 ::shutdown:/bin/umount -a -r
