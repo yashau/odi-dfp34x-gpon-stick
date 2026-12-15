@@ -18,6 +18,7 @@ struct fake {
 	int omci_down;
 	int set_rc;
 	uint32_t meters;
+	int nosync, storm_off;
 };
 
 extern struct fake fake;

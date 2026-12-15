@@ -289,7 +289,8 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi` daemon, `dropbear` (static musl) | | tens of KB each |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 210 KB binary shared with page cache |
+| `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
 because the loader fills its 2,700-entry GOT and applies 2,500 data
@@ -315,80 +316,217 @@ new firmware keeps none of them, because the kept binaries don't need it:
   `GPON_SN`, `HW_SERIAL_NO` and `HW_CWMP_MANUFACTURER`, and can run
   `flash set` and `flash default cs|hs`. `omci_app` runs `flash set <KEY> <n>`.
 
-So `/etc/scripts/flash` becomes a link to `odi`, which answers `get` from the
-current config in the exact `KEY=value` form the vendor script prints, answers
-an unknown key with the vendor's failure output, records `set` in a runtime
-file (and logs it) without touching the startup config, and refuses `default`.
-Nothing writes to flash behind `odi`'s back, and nothing stays resident for it.
+So `/etc/scripts/flash` (and `/bin/flash`, since `omci_app` finds it through
+`PATH`) becomes a link to `odi`. It answers `get` from the applied config in
+the exact `KEY=value` form the vendor script prints, answers a key it has no
+value for with the vendor's failure line (`[ERR] entry(KEY) get failed`, exit
+0, no `=`: `omci_app` takes the text after the first `=` up to the newline,
+so no `=` reads as a failure), keeps `set` in RAM (`/var/run/odi/flash-set`,
+logged to the kernel log; later `get`s return it until reboot), and refuses
+`default`. Nothing writes to flash behind `odi`'s back, and nothing stays
+resident for it.
 
-`odi import` reads `lastgood_hs.xml` and `lastgood.xml` once (on first boot, or
-by hand) and writes `odi.toml`: identity, MAC + `MAC_KEY`, VLAN, OLT mode,
-`LAN_SDS_MODE`, management IP. The XML files stay where they are, so the stock
-bank still boots with its own settings.
+| `flash get` key | Answer | Source |
+|---|---|---|
+| `GPON_SN` | `identity.gpon_sn` | fails while unset |
+| `PON_VENDOR_ID` | `identity.vendor_id`, else the serial's first 4 characters | configd: `RTKG` |
+| `HW_SERIAL_NO` | `identity.hw_serial` | |
+| `GPON_ONU_MODEL` | `identity.onu_model` (default `IGD`) | configd default |
+| `HW_HWVER` | `identity.hw_version` (default `RTL960x`) | configd default |
+| `OMCI_VENDOR_PRODUCT_CODE` | `identity.vendor_product_code` (default 15) | configd default |
+| `ELAN_MAC_ADDR` | `identity.mac` as 12 hex digits; `auto`: the stock XML's value when it has a `MAC_KEY` too, else `00e04c867001` | the SDK placeholder, which is also `omci_app`'s built-in default: `mac_check` accepts it without a key |
+| `MAC_KEY` | `identity.mac_key`; `auto`: the stock XML's key when the XML has the MAC too, else empty | a MAC without its key makes `omci_app` exit |
+| `OMCI_TM_OPT` | `omci.tm_option` (2) | `OMCI_TM_OPT_DEF` is 2 for every OLT mode |
+| `OMCC_VER`, `OMCI_SW_VER1/2` | `omci.olt_mode` table below | libmib `checkOMCImib` |
+| `PORT_REMAPPING` | `00,01,00,00` | configd's 4-byte default; `omci_app` splits on `,` and `strtoul`s each |
+| `OMCI_WAN_QOS_QUEUE_NUM`, `OMCI_FAKE_OK` | `1` | configd defaults |
+| `HW_CWMP_MANUFACTURER` | `Realtek` | configd default (hsq plugin only) |
+
+`omci.olt_mode`, from libmib `checkOMCImib()` (`OMCI_SW_VER_DEF`,
+`OMCC_VER_DEF`; the mode names are boa's: Default, Huawei, ZTE, Customized):
+
+| Mode | `OMCI_SW_VER1`, `OMCI_SW_VER2` | `OMCC_VER` |
+|---|---|---|
+| `generic` (0) | U-Boot `sw_version0`, `sw_version1`; a `0` (unset, which `chk_swver.sh` fills in) is `/etc/version` | 0x80 |
+| `huawei` (1) | `V1R007C00S001` both | 0x86 |
+| `zte` (2) | `V1.7.1` both | 0xa0 |
+| `custom` (3) | `V1.7.1` both (editable in stock) | 0x80 |
+
+A non-empty `omci.sw_version` item or a non-zero `omci.omcc_version` overrides
+the table in any mode.
+
+`odi import` reads `lastgood_hs.xml` and `lastgood.xml` and maps what a stick
+moving from stock needs to keep. `odi init` does it once on the first boot with
+no `odi.toml` (straight into `odi.toml`); by hand it goes to the pending config,
+for review with `odi config diff`. The XML files stay where they are, so the
+stock bank still boots with its own settings.
+
+| Stock value | Config key | Rule |
+|---|---|---|
+| `GPON_SN`, `GPON_PLOAM_PASSWD`, `PON_VENDOR_ID`, `HW_SERIAL_NO`, `GPON_ONU_MODEL`, `HW_HWVER` | `identity.*` | as is |
+| `LOID`, `LOID_PASSWD`, `LOID_OLD`, `LOID_PASSWD_OLD` | `identity.loid`, `loid_password` | `runomci.sh`: the `_OLD` pair wins when it differs |
+| `ELAN_MAC_ADDR`, `MAC_KEY` | `identity.mac`, `mac_key` | only as a pair (a MAC without its key stays `auto`) |
+| `OMCI_OLT_MODE` | `omci.olt_mode` | 0–3; `OMCI_SW_VER1/2` and `OMCC_VER` only for modes 1–3 (generic takes them from U-Boot) |
+| `OMCI_VENDOR_PRODUCT_CODE`, `OMCI_TM_OPT`, `OMCI_CUSTOM_*`, `OMCI_VEIP_SLOT_ID` | `identity.vendor_product_code`, `omci.*` | as is |
+| `OMCI_LOGFILE`, `OMCI_LOGFILE_MASK`, `OMCI_DBGLVL` | `omci.log`, `log_mask`, `debug` | `runomci.sh`'s names |
+| `VLAN_CFG_TYPE` 1 with `VLAN_MANU_MODE` 0 / 1 | `vlan.mode` `transparent` / `pvid` + `vid`, `priority` | other manual modes are reported and stay `auto` |
+| `LAN_SDS_MODE` | `host.sds_mode` | by value; an unknown value is reported |
+| `LAN_IP_ADDR`, `LAN_SUBNET` | `management.address` | CIDR; a non-contiguous mask is reported |
+
+Only values directly in `MIB_TABLE` and `HW_MIB_TABLE` count (chain tables
+reuse names); entities are decoded; a file that isn't the plain XML (an
+encrypted `lastgood`) is refused. Anything that doesn't map is reported with
+secrets masked and left at the default.
 
 What bypassing loses, and how it's covered:
 
 | Stock behaviour lost | Covered by |
 |---|---|
 | `checkomci`'s `OMCI_OLT_MODE` → `OMCI_SW_VER1/2` table | `odi` renders the same table (`omci.olt_mode`), overridable per key |
-| `Init_rg_api`: RG init params | replay the 156-byte struct read from a stock boot with `rtk_rg_initParam_get` |
+| `Init_rg_api`: RG init params | **Todo**: replay the 156-byte struct read from a stock boot with `rtk_rg_initParam_get` (`odi probe` dumps it) |
 | `Init_rg_api`: storm control (last shared meter at 1000 pps, packet mode, unknown unicast, unknown multicast and broadcast on ports 0–2) | `switch.storm_control` |
-| `Init_RG_ELan`: RG LAN interface | `rtk_rg_lanInterface_add`, struct read back from a stock boot with `rtk_rg_intfInfo_find` |
+| `Init_RG_ELan`: RG LAN interface | **Todo**: `rtk_rg_lanInterface_add`, struct read back from a stock boot with `rtk_rg_intfInfo_find` (`odi probe` dumps it); management is on `br0` only until then |
 | `startup`'s bridge, port mapping, `/proc` writes | `odi init` (below) |
 | `pondetect`'s CDR reset | `odi` daemon |
 | Fiber Reset (replug 5–6 times → factory defaults) | gone, deliberately |
 
 ## New boot sequence
 
-`inittab` runs `/etc/init.d/rcS`, which is a short shell script calling
-`odi init <stage>`; nothing of the stock `rc*` survives. In order:
+`inittab` runs `/etc/init.d/rcS`, a short shell script that does the base
+system and then runs `odi init` once; nothing of the stock `rc*` survives.
+In order:
 
-1. **Base system.** Mount `proc`, `sysfs`, `ramfs` on `/var`, `tmpfs` on `/dev`,
-   `mdev -s`, create the `/var` directories, `lo` up, `nas0` up. Sysctls for a
-   bridge: `ip_forward=0`, IPv6 disabled on all interfaces.
-2. **Config partition.** Mount `/dev/mtdblock3` (`config`, found by name in
-   `/proc/mtd`) as JFFS2 on `/var/config`. If it fails, **don't format it**
-   (it holds the stick's identity and `MAC_KEY`): boot on the built-in
-   defaults with SSH up and report it (decided).
-3. **Config.** `odi init config`: if the kernel command line has `rst2dfl=1`,
-   move `odi.toml` aside. Load `odi.toml`, or import the stock XML if there's no
-   `odi.toml`, or fall back to built-in defaults. `odi config boot` settles a
-   reboot-class `apply --confirm` from the previous boot: the first boot after
-   it becomes the trial, and a boot that finds the trial still unconfirmed
-   restores the saved previous config first ([CLI](#cli)). Validate, render the `flash`
-   shim's answers into `/var/run/odi/`, and write `/var/passwd`
-   (`root:*:0:0::/:/bin/sh`: no password logins).
+1. **Base system** (rcS). Mount `proc`, `sysfs`, `ramfs` on `/var`, `tmpfs`
+   on `/dev`, `mdev -s`, create the `/var` directories, `lo` up, `nas0` up.
+   Sysctls for a bridge: `ip_forward=0`, IPv6 disabled on all interfaces.
+2. **Config partition** (`odi init` from here). Mount `/dev/mtdblock<N>`
+   (`config`, found by name in `/proc/mtd`) as JFFS2 on `/var/config`. If it
+   fails, **don't format it** (it holds the stick's identity and `MAC_KEY`):
+   boot on the built-in defaults with SSH up, say so on the console, and
+   leave `/var/run/odi/config-unmounted`, which makes `config save` refuse
+   (decided).
+3. **Config.** If the kernel command line has `rst2dfl=1`, move `odi.toml` to
+   `odi.toml.rst2dfl` (stock `reset_default.sh` deletes `lastgood.xml`; `odi`
+   loses nothing for good). With no `odi.toml` and stock XML present, import
+   it into `odi.toml` (once). `odi config boot` settles a reboot-class
+   `apply --confirm` from the previous boot: the first boot after it becomes
+   the trial, and a boot that finds the trial still unconfirmed restores the
+   saved previous config first ([CLI](#cli)). Load and validate `odi.toml`,
+   or fall back to the built-in defaults; clear the last boot's pending
+   config and `flash set` values; write the applied config. The `flash` shim
+   needs nothing rendered: it reads the applied config when called. The
+   passwd file is the image's own (`root` with no password, for the console).
 4. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
    Don't start `sfpapp` (see [Verify](#verify-on-a-stick) for `sfp_app`).
-5. **Banks.** If U-Boot's `sw_version0` and `sw_version1` are both `0`, set them
-   to `/etc/version` (`omci_app`'s software-image ME reports them).
-6. **RG and OMCI driver.** `rtk_rg_initParam_set` (replayed struct);
-   `/proc/rg/layer2LookupMissFlood2CPU=1`, `port_range_used_by_ps`,
-   `proc_to_pipe=1`; `insmod omcidrv.ko`; `insmod pf_rg.ko`.
-7. **Management.** `brctl addbr br0`; MAC from `identity.mac`; STP off,
-   forward delay 0; `brctl addif br0 eth0.2`;
-   `echo 0 eth0.2 > /proc/rtl8686gmac/dev_port_mapping`;
-   `rtk_rg_lanInterface_add`; address `management.address` on `br0`, or on a
-   `br0.<vid>` VLAN interface if `management.vlan` is set; `0` into
-   `/proc/power_flag`.
-8. **Switch.** Storm control, IP multicast lookup-miss flooding on ports 0 and
-   2, frame size, PON LED spec: direct calls.
+5. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
+   sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
+   shim answers `/etc/version` for a `0` instead (generic OLT mode).
+6. **RG and OMCI driver.** `/proc/rg/layer2LookupMissFlood2CPU=1`,
+   `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`; `insmod
+   omcidrv.ko`; `insmod pf_rg.ko`. **Todo**: `rtk_rg_initParam_set` with the
+   struct captured from a stock boot (`odi probe`); skipped, and said so on
+   the console, until then.
+7. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
+   stock XML's `ELAN_MAC_ADDR`, else the kernel's), forward delay 0;
+   `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; `management.address`
+   on `br0`, or on `br0.<vid>` if `management.vlan` is set; `0` into
+   `/proc/power_flag`. **Todo**: the RG LAN interface
+   (`rtk_rg_lanInterface_add`) once its layout is verified on a stick
+   (decided: `br0` only for now).
+8. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
+   multicast lookup-miss flooding on ports 0 and 2, PON LED spec.
 9. **OMCI.** Copy `omci_mib.cfg` and `omci_custom_opt.conf` to `/var/config`
-   only if they differ (the stock copy rewrites JFFS2 on every boot), then start
-   `omci_app` with arguments rendered from the config (`-t bridge` always;
-   `-m disable` unless TR-069 over OMCI is wanted).
-10. **Daemon.** `odi daemon &`: PON link watch with the CDR reset, storm-control
-    re-assertion after OMCI provisioning (the Calix case,
-    [calix-axos.md](calix-axos.md)), the `apply --confirm` timer, restarting
-    `omci_app` if it dies.
-11. **Watchdog.** `echo 1 > /proc/watchdog/watchdog_flag`, as stock.
-12. **SSH.** `dropbear` with the host key in `/var/config` (generated on first
-    boot), key-only. The keys are the ones baked into the image at build time
-    (`/etc/odi/authorized_keys`) followed by `ssh.authorized_keys`; `odi`
-    writes both to `/var/run/odi/authorized_keys`, which the image links as
-    root's `authorized_keys`. Passwords are never accepted.
+   only if they differ (the stock copy rewrites JFFS2 on every boot), and
+   keep a copy whose `DEBUG_MODE` is non-zero, as `runomci.sh` does; then
+   start `omci_app` with arguments rendered from the config (`-t bridge`
+   always; `-m disable` unless TR-069 over OMCI is wanted).
+10. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
+    followed by `ssh.authorized_keys` go to `/var/run/odi/authorized_keys`,
+    which the image links as root's `authorized_keys`. The ed25519 host key
+    in `/var/config` is generated on first boot (`dropbearkey`).
+11. **Watchdog.** `echo 1 > /proc/watchdog/watchdog_flag` when
+    `system.watchdog` is on (the default), as stock.
+12. **Daemons** (`inittab`). `odi daemon` and `odi sshd` are respawned by
+    init: the PON link watch with the CDR reset, storm-control re-assertion
+    after OMCI provisioning (the Calix case, [calix-axos.md](calix-axos.md)),
+    the `apply --confirm` deadline, restarting `omci_app` if it dies;
+    dropbear in the foreground, key-only.
 13. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
     (decided: physical access to the serial pins is already full control).
+
+### odi init and odi daemon
+
+The interface the image follows (`fw/image` builds it):
+
+```
+# /etc/inittab
+::sysinit:/etc/init.d/rcS
+::respawn:/bin/odi daemon
+::respawn:/bin/odi sshd
+ttyS0::respawn:-/bin/sh
+
+# /etc/init.d/rcS: base system (step 1), then
+/bin/odi init
+```
+
+| Path in the image | What |
+|---|---|
+| `/bin/odi` | the binary |
+| `/bin/flash`, `/etc/scripts/flash` | links to `odi` (`omci_app` and its plugin `popen("flash ...")`; init's `PATH` is `/sbin:/usr/sbin:/bin:/usr/bin`, and `odi init` sets `/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts` when it has none) |
+| `/bin/nv` | link to `odi` (refuses bank variables, passes the rest on) |
+| `/bin/nv.real` | the stock `nv` |
+| `/bin/dropbear`, `/bin/dropbearkey` | what `odi sshd` and `odi init` run |
+| `/lib/modules/omcidrv.ko`, `pf_rg.ko` | loaded by `odi init` |
+| `/etc/omci_mib.cfg`, `/etc/omci_custom_opt.conf` | copied to `/var/config` by `odi init` |
+| `/etc/version` | the image version (`flash` shim, generic OLT mode) |
+| `/etc/odi/authorized_keys` | baked-in keys |
+| `/.ssh/authorized_keys` | link to `/var/run/odi/authorized_keys` (root's home is `/`) |
+| `/etc/passwd` | `root:*:0:0::/:/bin/sh`: no password login anywhere; the console shell is spawned without `login`, dropbear is key-only |
+| `/var/run` | must exist (rcS); `odi init` creates `/var/config` (the mount point) and `/var/run/odi` |
+
+- **`odi init`** prints one `odi init: <step>` line per step and each failure
+  under it, and ends with `odi init: done, N failures`. Exit status 0 when
+  nothing failed, 1 otherwise; rcS carries on either way (SSH must come up).
+  A reboot-class trial still unconfirmed at boot is undone before anything
+  is applied (the old `odi.toml` comes back); the trial deadline itself is
+  `odi daemon`'s.
+- **`odi daemon`** runs until `SIGTERM`; it logs to the kernel log (`odi
+  daemon --foreground` logs to stderr, `--passes N` runs N passes without
+  sleeping, for tests). It refuses to start if another one runs
+  (`/var/run/odi/daemon.pid`). Everything runs under the same lock as the
+  CLI, so a pass is skipped while a command holds it.
+- **`odi sshd`** execs `dropbear -F -E -s -p <ssh.port> -r
+  /var/config/dropbear_ed25519_host_key` (`-s`: no passwords).
+
+Why C and not shell: the steps that depend on the config (paths, MAC, SerDes
+mode, `omci_app`'s arguments, storm meters) sit in one process that already
+parses `odi.toml`, instead of about 30 busybox forks re-reading it on a stick
+with about 1 MB free; the failure handling (never format, defaults with SSH
+up) is tested on the host with the rest of `odi`. What doesn't depend on the
+config (mounts of `proc`/`sysfs`/`/var`/`/dev`, `mdev`, `lo`) stays in rcS,
+where the image owns it.
+
+#### odi daemon
+
+One process, one thread, a loop with a 1-second pass:
+
+| Every | Does |
+|---|---|
+| 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode |
+| 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
+| 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
+| 10 s | storm-control port enables differ from the config → re-asserted (`switch.enforce_storm_control`) |
+
+The applied config is re-read only when `applied.toml` changes. All state is
+static; nothing is allocated after start. Resident size: the MIPS binary is
+210 KB (text 204 KB, data 6 KB, `.bss` 399 KB of which the daemon touches
+only the config and file buffers; the 64 KB firmware buffers and the 32 KB
+U-Boot environment copies stay untouched). A host build of the same code,
+run as `odi daemon --foreground` with every pass active, has 112 KB
+anonymous memory (80 KB `.bss`, 8 KB data, 8 KB heap, 16 KB stack) next to
+its text; expect about 100 KB of private memory on the stick plus the text
+pages in use, which are shared with the page cache. `VmRSS` on a stick is
+the real figure ([Verify](#verify-on-a-stick)).
 
 ## Config model
 
@@ -423,9 +561,9 @@ loid = ""                  # LOID -> -l
 loid_password = ""         # LOID_PASSWD -> -w
 vendor_id = ""             # PON_VENDOR_ID (flash get); empty = gpon_sn's first 4
 hw_serial = ""             # HW_SERIAL_NO (flash get)
-onu_model = ""             # GPON_ONU_MODEL
-hw_version = ""            # HW_HWVER
-vendor_product_code = 0    # OMCI_VENDOR_PRODUCT_CODE
+onu_model = "IGD"          # GPON_ONU_MODEL
+hw_version = "RTL960x"     # HW_HWVER
+vendor_product_code = 15   # OMCI_VENDOR_PRODUCT_CODE
 mac = "auto"               # ELAN_MAC_ADDR; "auto" = the stick's own (reboot + confirm)
 mac_key = "auto"           # MAC_KEY; changes with mac, under --confirm only (secret)
 
@@ -434,10 +572,11 @@ olt_mode = "generic"       # generic|huawei|zte|custom -> sw versions, OMCC vers
 sw_version = ["", ""]      # OMCI_SW_VER1/2; empty = from olt_mode
 omcc_version = 0           # OMCC_VER; 0 = from olt_mode (0x80, 0x86, 0xa0)
 tm_option = 2              # OMCI_TM_OPT
-veip_slot = 0              # -slot_veip (0 = omit)
+veip_slot = 255            # -slot_veip (always passed, as runomci.sh does)
 mac_filter_mc = false      # -pon_mac_filter_mc
-log = "off"                # off|raw|parsed|both -> -f; log_mask
-debug = "off"              # -d
+log = "off"                # off|raw|parsed|both|time|console -> -f
+log_mask = "0"             # -f's mask
+debug = "err"              # -d (stock OMCI_DBGLVL 0 = err)
 custom = { bdp = 136, rdp = 0, mcast = 0, me = 36928 }   # -cb -cr -cmc -cme
 
 [vlan]                     # omci restart
@@ -446,7 +585,7 @@ vid = 0                    # -iot_vid (pvid mode)
 priority = 0               # -iot_pri
 
 [host]
-sds_mode = "1000base-x"    # reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|mode4|mode5|mode6 (1, 3, 7, 4, 5, 6)
+sds_mode = "sgmii-mac"     # what stock ships (LAN_SDS_MODE 3); reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|mode4|mode5|mode6 (1, 3, 7, 4, 5, 6)
 
 [management]               # live + confirm
 address = "192.168.1.1/24"
@@ -486,8 +625,8 @@ How `odi` implements the model (decisions taken while building it):
   `stormControlEnable` bytes with a read-modify-write, then each port's meter
   index and enable.
 - `management.*` sets `br0`'s VLAN and address. It does **not** update the RG
-  LAN interface (`rtk_rg_lanInterface_add`) yet; `odi` says so when it
-  applies.
+  LAN interface (`rtk_rg_lanInterface_add`): decided, `br0` only until its
+  layout is verified on a stick (**Todo**); `odi` says so when it applies.
 
 The rendered `flash get` answers are exactly the keys listed in
 [the mib store](#the-vendor-mib-store-bypassed); anything else returns the
@@ -523,7 +662,7 @@ calls above. v1 = exposed in the first release.
 | `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | omci | yes |
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
 | `host.sds_mode` | `LAN_SDS_MODE` | `/proc/lan_sds/lan_sds_cfg` | reboot + confirm | yes |
-| `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` + `rtk_rg_lanInterface_add` | live + confirm | yes |
+| `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` (RG LAN interface: Todo) | live + confirm | yes |
 | `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
 | `switch.storm_control` | (`Init_rg_api` defaults) | shared meter, `stormControlEnable`, per-port calls | live | yes |
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
@@ -561,8 +700,12 @@ odi config keys                     # every key with type, default and class
 odi config boot                     # run by init: settles a confirm across a reboot
 odi config tick                     # one check of a pending confirm
 odi probe [-v]                      # read-only RTDRV layout check
-odi system firmware install ...     # not implemented yet; the only path that changes banks
-odi import [--from-stock]           # not implemented yet; odi.toml from lastgood*.xml
+odi import                          # lastgood*.xml -> pending config
+odi system firmware install --md5 <padded md5> [<image>]   # stdin if no file
+odi system firmware install --commit
+odi system firmware status
+odi init | daemon | sshd            # run by the image's init
+flash get|set|all|default ...       # as /bin/flash: the shim
 ```
 
 `show` and `probe` never exec anything and never write: `status` is
@@ -583,7 +726,7 @@ listed as needing a reboot.
 `apply --confirm <time>` (30s to 24h; `s`, `m`, `h` suffixes) saves the
 applied config, and the startup config if reboot keys change, as the rollback
 point, applies, and starts a timer: a detached child that runs
-`odi config tick` every 5 seconds (`odi daemon` takes this over later).
+`odi config tick` every 5 seconds, unless `odi daemon` runs, which does it.
 Without `odi config confirm` before the deadline, `odi` restores the rollback
 point through the same backends. For a reboot-class change it also writes a
 marker to `/var/config/odi.confirm`, the only flash write the confirm makes;
@@ -628,14 +771,37 @@ and `sw_commit_later`, which it refuses and logs to the kernel log
 
 ## Firmware upgrade
 
-`odi system firmware install` (not implemented yet) does what [tools/flash-inactive-bank.sh](../tools/flash-inactive-bank.sh)
-does, without the script: the image is streamed over SSH straight to the
-inactive bank's rootfs MTD (no copy in RAM), verified against the padded MD5,
-the running kernel is copied to the inactive kernel partition and verified,
-and `sw_tryactive` is set. After the reboot the same command family sets
-`sw_commit` once the new bank is working (its exact form is settled when it is
-built); a power cycle before that returns to the old bank. Nothing else may
-touch the bank variables: not the OLT, not `nv` from a shell. The config is shared, so both banks must accept the same `odi.toml`: the
+`odi system firmware install --md5 <padded md5> [<image>]` does what
+[tools/flash-inactive-bank.sh](../tools/flash-inactive-bank.sh) does, without
+the script and without a copy in RAM:
+
+```sh
+md5=$(tools/padded-md5.py rootfs.img <partition size>)
+tools/stick-ssh.sh "odi system firmware install --md5 $md5" < rootfs.img
+```
+
+1. The banks come from `/proc/mtd` (`k0`, `r0`, `k1`, `r1`) and the running
+   one from `root=31:<N>` on the kernel command line.
+2. If `sw_tryactive` is already 0 or 1 (a trial armed by `odi`, or by an
+   OLT before `odi`), it refuses: reboot into that trial first.
+3. The image (stdin, or the file) is streamed into the inactive rootfs MTD
+   one erase block at a time, padded with `0xff`; the rest of the partition is
+   erased; the partition's MD5 must equal the padded MD5. An image larger
+   than the partition stops it.
+4. The running kernel is copied to the inactive kernel MTD and checked (the
+   kernel must match the rootfs's modules).
+5. `nv.real setenv sw_tryactive <bank>`: the next boot tries the new bank
+   once; a power cycle after that returns to the committed bank.
+
+Any failure before step 5 leaves the boot settings alone ("bank N is not
+usable now"). After the trial boot works, `odi system firmware install
+--commit` sets `sw_commit` to the running bank (nothing to do if it already
+is). `odi system firmware status` prints the running bank and the variables.
+Nothing else may touch the bank variables: not the OLT, not `nv` from a shell.
+**Todo**: `sw_version<bank>` for the new bank (what the OMCI software-image ME
+reports) is not written; see the open questions in the PR.
+
+The config is shared, so both banks must accept the same `odi.toml`: the
 schema only grows, and unknown keys are kept and reported, not rejected.
 
 ## Verify on a stick
@@ -650,7 +816,8 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | How much RAM the dropped daemons really use | `for p in $(pidof configd systemd boa udhcpd dnsmasq spppd sfpapp pondetect inetd omci_app); do grep -E 'Name\|VmRSS\|VmData' /proc/$p/status; done` |
 | Squashfs block cache share of the slab (1 MiB SSH image vs 256 KiB stock) | `grep -E 'MemFree\|Slab\|SUnreclaim' /proc/meminfo; cat /proc/slabinfo` on each bank |
 | RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
-| RG init parameters and LAN interface can be captured and replayed | the test tool's `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` dumps on the stock bank, compared across two boots |
+| RG init parameters and LAN interface can be captured and replayed (Todo for `odi init`) | the `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` blocks of `odi probe` on the stock bank, compared across two boots. These are the only RG calls `odi` makes: `librtk` issues every `rtk_rg_*` call as a `getsockopt`, the mutating ones too (`rtk_rg_lanInterface_add` is get 13220), so the direction says nothing about safety |
+| `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
 | `sfpapp` and `sfp_app=1` aren't needed for the host to read DDM | `cat /proc/lan_sds/sfp_app`; the host's optical readings with `sfpapp` stopped |
@@ -782,6 +949,18 @@ Settled by the owner:
 9. **Built images are never published.** The repository ships the sources and
    the build script only.
 
+Settled by the coordinator (technical):
+
+10. **`host.sds_mode` defaults to `sgmii-mac`** (3), what the stock 2IY3 XML
+    ships and what the owner's stick links with in a MikroTik cage.
+    `odi import` takes the stick's own `LAN_SDS_MODE` over any default.
+11. **SerDes modes 4–6 stay as `mode4`..`mode6`** until a stick shows what
+    they do.
+12. **Management is on `br0` only** for now. The RG LAN interface update
+    comes once its layout is verified on a stick (Todo above; `odi probe`
+    captures it).
+13. **Storm control covers the LAN and PON ports only.**
+
 ## Building
 
 Not part of this design: the build reuses [tools/dropbear/](../tools/dropbear/)
@@ -790,4 +969,6 @@ rootfs (no vendor files are committed), and packs it with
 `-comp lzma -b 131072 -all-root -no-xattrs`. Built images stay with whoever
 built them: they are never published or committed ([Decisions](#decisions)).
 `make -C fw/odi test` builds `odi` against a fake backend and runs the unit
-and CLI tests under ASan and UBSan on the host.
+and CLI tests under ASan and UBSan on the host; `tests/boot.sh` runs `odi
+init`, `odi daemon`, the `flash` shim, `odi import` and `odi system firmware`
+on a fake root with fake MTD files.

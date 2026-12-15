@@ -492,6 +492,15 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 				fprintf(out, "    value meter=%u (@0x1c)\n", rt_dec_storm_idx(b));
 		}
 	}
+	/* Todo (RG): odi manages over br0 for now. Replaying stock
+	 * Init_rg_api (rtk_rg_initParam_set) and Init_RG_ELan
+	 * (rtk_rg_lanInterface_add) needs these two structs from a stock
+	 * boot; run `odi probe -v` there (and on odi) and compare. */
+	rt_enc(b, RT_RG_INIT_GET);
+	pcall(h, RT_RG_INIT_GET, b, "", "stock Init_rg_api's struct (Todo: RG init)", 1, out);
+	rt_enc(b, RT_RG_INTF_FIND);
+	pcall(h, RT_RG_INTF_FIND, b, "index 0 @0x188", "stock Init_RG_ELan's interface (Todo: RG LAN)",
+	      1, out);
 	rc = env_load(h, &ep);
 	fprintf(out, "U-Boot environment (/proc/mtd \"env\", \"env2\"):\n");
 	for (t = 0; t < 2 && !rc; t++) {

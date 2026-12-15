@@ -34,4 +34,8 @@ int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
 
+/* Port/type storm enables that differ from what c asks for (OMCI
+ * provisioning can change them); -1 if they can't be read. */
+int storm_drift(const struct cfg *c, const struct rtio *ro);
+
 #endif

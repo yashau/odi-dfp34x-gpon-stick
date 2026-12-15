@@ -1,0 +1,166 @@
+/* `odi daemon`: one process, one thread, one loop with a 1-second pass.
+ *
+ *   every 2 s   PON link: reset the SerDes CDR while there is signal
+ *               without sync (pon.cdr_reset; what stock pondetect does)
+ *   every 5 s   a pending `config apply --confirm`: the MAC check and
+ *               the deadline (the timer child is not forked while the
+ *               daemon runs)
+ *   every 5 s   omci_app supervision: restarted if it is gone for two
+ *               checks in a row, at most once a minute, never during a
+ *               MAC trial (there its exit means mac_check failed and
+ *               the confirm rolls back)
+ *   every 10 s  storm control re-asserted if OMCI changed the port
+ *               enables (switch.enforce_storm_control)
+ *
+ * The applied config is re-read only when applied.toml changes. The
+ * hardware is touched only under the run-directory lock (skipped for a
+ * pass while a command holds it). Everything is in static storage: no
+ * allocation after start. */
+#include "boot.h"
+
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "apply.h"
+#include "ctl.h"
+#include "util.h"
+
+static volatile sig_atomic_t stop;
+
+static void on_term(int sig)
+{
+	(void)sig;
+	stop = 1;
+}
+
+struct dstate {
+	long long applied_mtime;
+	int have_cfg;
+	int omci_gone;
+	long long last_restart;
+	int cdr_resets;  /* in the current no-sync episode */
+};
+
+static void reload(struct dstate *d, FILE *o)
+{
+	struct stat st;
+	long long m = stat(odi_path(P_APPLIED), &st) == 0 ? (long long)st.st_mtime * 1000000000LL +
+								 st.st_mtim.tv_nsec : -1;
+
+	if (d->have_cfg && m == d->applied_mtime)
+		return;
+	if (load_applied(&ca) < 0) {
+		fprintf(o, "odi daemon: applied config unreadable; using defaults\n");
+		cfg_init(&ca);
+	}
+	d->applied_mtime = m;
+	d->have_cfg = 1;
+}
+
+static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
+{
+	uint32_t mode, sd, sync;
+	uint8_t b[RT_BUF_MAX];
+	int rc;
+
+	if (!cfg_int(&ca, K("pon.cdr_reset")) || rt_link(&h->rt.ro, &mode, &sd, &sync))
+		return;
+	if (!sd || sync) {
+		if (d->cdr_resets)
+			fprintf(o, "odi daemon: PON sync after %d CDR reset%s\n", d->cdr_resets,
+				d->cdr_resets == 1 ? "" : "s");
+		d->cdr_resets = 0;
+		return;
+	}
+	rt_enc(b, RT_CDR_RESET);
+	if ((rc = rt_do_set(&h->rt, RT_CDR_RESET, b)) == 0 && d->cdr_resets++ == 0)
+		fprintf(o, "odi daemon: PON signal without sync: resetting the SerDes CDR\n");
+}
+
+static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate *s, FILE *o)
+{
+	long long now = mono_now();
+
+	if (!*cfg_str(&ca, K("identity.gpon_sn")) || (s->st == CS_TRIAL && s->mac)) {
+		d->omci_gone = 0;
+		return;
+	}
+	if (h->find_pid(h->ctx, "omci_app") > 0) {
+		d->omci_gone = 0;
+		return;
+	}
+	if (++d->omci_gone < 2 || (d->last_restart && now - d->last_restart < 60))
+		return;
+	fprintf(o, "odi daemon: omci_app is not running; starting it\n");
+	apply_omci(&ca, h, o);
+	d->last_restart = now;
+	d->omci_gone = 0;
+}
+
+static void pass_storm(const struct hw *h, FILE *o)
+{
+	int n;
+
+	if (!cfg_int(&ca, K("switch.enforce_storm_control")))
+		return;
+	if ((n = storm_drift(&ca, &h->rt.ro)) > 0) {
+		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n", n,
+			n == 1 ? "" : "s");
+		apply_storm(&ca, &h->rt, o);
+	}
+}
+
+int odi_daemon(const struct hw *h, int passes, FILE *o)
+{
+	struct dstate d;
+	char pid[16];
+	int n;
+
+	memset(&d, 0, sizeof(d));
+	stop = 0;
+	signal(SIGTERM, on_term);
+	signal(SIGINT, on_term);
+	signal(SIGHUP, SIG_IGN);
+	signal(SIGPIPE, SIG_IGN);
+	if (ensure_dir(odi_path(P_RUNDIR)))
+		return err1("%s: %s", odi_path(P_RUNDIR), strerror(errno));
+	snprintf(pid, sizeof(pid), "%d\n", (int)getpid());
+	if (atomic_write(odi_path(P_DAEMONPID), pid, strlen(pid)) < 0)
+		return err1("%s: %s", odi_path(P_DAEMONPID), strerror(errno));
+	fprintf(o, "odi daemon: started\n");
+	fflush(o);
+	for (n = 1; !stop && (!passes || n <= passes); n++) {
+		struct cstate s;
+
+		if (lock_try_run() == 0) {
+			reload(&d, o);
+			state_load(&s);
+			if (n % 2 == 0)
+				pass_link(h, &d, o);
+			if (n % 5 == 0) {
+				if (s.st != CS_IDLE) {
+					do_tick(o);
+					state_load(&s);
+				}
+				pass_omci(h, &d, &s, o);
+			}
+			if (n % 10 == 0)
+				pass_storm(h, o);
+			unlock_run();
+		}
+		fflush(o);
+		if (!passes) {
+			struct timespec ts = { 1, 0 };
+
+			nanosleep(&ts, NULL);
+		}
+	}
+	unlink(odi_path(P_DAEMONPID));
+	fprintf(o, "odi daemon: stopped\n");
+	return 0;
+}
