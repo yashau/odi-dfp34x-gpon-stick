@@ -15,12 +15,23 @@
 
 /* The 13 keys omci_app reads (MAC_KEY .. OMCI_SW_VER2), then the three
  * the hsq plugin adds. */
-const char *const flash_keys[] = {
-	"MAC_KEY", "ELAN_MAC_ADDR", "PORT_REMAPPING", "OMCI_WAN_QOS_QUEUE_NUM", "OMCI_FAKE_OK",
-	"HW_HWVER", "PON_VENDOR_ID", "OMCI_TM_OPT", "OMCC_VER", "GPON_ONU_MODEL",
-	"OMCI_VENDOR_PRODUCT_CODE", "OMCI_SW_VER1", "OMCI_SW_VER2",
-	"GPON_SN", "HW_SERIAL_NO", "HW_CWMP_MANUFACTURER", NULL
-};
+const char *const flash_keys[] = { "MAC_KEY",
+				   "ELAN_MAC_ADDR",
+				   "PORT_REMAPPING",
+				   "OMCI_WAN_QOS_QUEUE_NUM",
+				   "OMCI_FAKE_OK",
+				   "HW_HWVER",
+				   "PON_VENDOR_ID",
+				   "OMCI_TM_OPT",
+				   "OMCC_VER",
+				   "GPON_ONU_MODEL",
+				   "OMCI_VENDOR_PRODUCT_CODE",
+				   "OMCI_SW_VER1",
+				   "OMCI_SW_VER2",
+				   "GPON_SN",
+				   "HW_SERIAL_NO",
+				   "HW_CWMP_MANUFACTURER",
+				   NULL };
 
 /* omci_app's built-in ELAN MAC, the Realtek SDK placeholder (also the
  * configd default). mac_check() accepts it without a MAC_KEY, so it is

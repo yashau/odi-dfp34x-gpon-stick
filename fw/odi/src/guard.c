@@ -78,9 +78,11 @@ int guard_load(struct gstate *g)
 int guard_save(const struct gstate *g)
 {
 	char t[400];
-	int n = snprintf(t, sizeof(t), "state=%s\nbank=%d\narmed=%lld\ntimeout=%u\nomci=%d\nport=%d\n"
-			 "initpid=%d\nwhy=%s\n", gname[g->st], g->bank, g->armed, g->timeout, g->omci,
-			 g->port, g->initpid, g->why);
+	int n = snprintf(t, sizeof(t),
+			 "state=%s\nbank=%d\narmed=%lld\ntimeout=%u\nomci=%d\nport=%d\n"
+			 "initpid=%d\nwhy=%s\n",
+			 gname[g->st], g->bank, g->armed, g->timeout, g->omci, g->port, g->initpid,
+			 g->why);
 
 	return atomic_write(odi_path(P_GUARD), t, (size_t)n) < 0 ? -1 : 0;
 }
@@ -142,8 +144,11 @@ static void missing(const struct gstate *g, const struct ghealth *x, char *out, 
 	size_t o = 0;
 
 	out[0] = 0;
-#define ADD(cond, s) do { if (!(cond) && o < cap) \
-	o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", s); } while (0)
+#define ADD(cond, s)                                                                       \
+	do {                                                                               \
+		if (!(cond) && o < cap)                                                    \
+			o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", s); \
+	} while (0)
 	ADD(x->init_done, "odi init not finished");
 	ADD(x->ssh, "nothing listening on the SSH port");
 	ADD(x->daemon, "odi daemon not running");
@@ -218,15 +223,15 @@ static void guard_loop(const struct hw *h)
 			return;
 		}
 		guard_health(&ro, &g, &x);
-		a = guard_decide(&g, &x, getppid() != g.initpid, mono_now(),
-				 why, sizeof(why));
+		a = guard_decide(&g, &x, getppid() != g.initpid, mono_now(), why, sizeof(why));
 		if (a == GA_OK) {
 			if (++good < 2)
 				continue;
 			g.st = G_HEALTHY;
 			guard_save(&g);
 			kmsg("bank %d is healthy; make it permanent with "
-			     "`odi system firmware install --commit`\n", g.bank);
+			     "`odi system firmware install --commit`\n",
+			     g.bank);
 			return;
 		}
 		good = 0;
@@ -319,7 +324,8 @@ void guard_status(const struct hw_ro *h, int running, int commit, FILE *o)
 		fprintf(o, "trial       no (bank %d is committed)\n", running);
 		return;
 	}
-	fprintf(o, "trial       yes: bank %d runs once; a reboot returns to bank %d\n", running, commit);
+	fprintf(o, "trial       yes: bank %d runs once; a reboot returns to bank %d\n", running,
+		commit);
 	if (guard_load(&g)) {
 		fprintf(o, "guard       not armed (no %s)\n", odi_path(P_GUARD));
 		return;
@@ -332,20 +338,16 @@ void guard_status(const struct hw_ro *h, int running, int commit, FILE *o)
 		fprintf(o, "guard       armed: reboots in %lld s unless healthy (timeout %u s)\n",
 			left > 0 ? left : 0, g.timeout);
 		fprintf(o, "  health    init %s, ssh %s, daemon %s, omci_app %s%s\n",
-			!x.init_done ? "running" : x.init_rc ? "failed" : "ok",
+			!x.init_done ? "running"
+			: x.init_rc  ? "failed"
+				     : "ok",
 			x.ssh ? "ok" : "missing", x.daemon ? "ok" : "missing",
 			x.omci ? "ok" : "missing", g.omci ? "" : " (not required)");
 		break;
 	}
-	case G_HEALTHY:
-		fprintf(o, "guard       stood down: the boot was healthy\n");
-		break;
-	case G_COMMITTED:
-		fprintf(o, "guard       stopped: committed\n");
-		break;
-	default:
-		fprintf(o, "guard       rebooting: %s\n", g.why);
-		break;
+	case G_HEALTHY: fprintf(o, "guard       stood down: the boot was healthy\n"); break;
+	case G_COMMITTED: fprintf(o, "guard       stopped: committed\n"); break;
+	default: fprintf(o, "guard       rebooting: %s\n", g.why); break;
 	}
 	if (g.st == G_ARMED || g.st == G_HEALTHY)
 		fprintf(o, "  keep it:  odi system firmware install --commit\n");

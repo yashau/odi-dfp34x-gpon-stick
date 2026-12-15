@@ -128,8 +128,7 @@ static int dec_val(uint8_t t, const uint8_t *p, size_t n, struct snmp_val *v)
 	memset(v, 0, sizeof(*v));
 	v->type = t;
 	switch (t) {
-	case SNMP_INTEGER:
-		return dec_int(p, n, 4, &v->i);
+	case SNMP_INTEGER: return dec_int(p, n, 4, &v->i);
 	case SNMP_OCTETS:
 	case SNMP_OID:
 		if (t == SNMP_OID) {
@@ -147,17 +146,13 @@ static int dec_val(uint8_t t, const uint8_t *p, size_t n, struct snmp_val *v)
 		return n == 4 ? 0 : -1;
 	case SNMP_COUNTER32:
 	case SNMP_GAUGE32:
-	case SNMP_TIMETICKS:
-		return dec_uint(p, n, 32, &v->u);
-	case SNMP_COUNTER64:
-		return dec_uint(p, n, 64, &v->u);
+	case SNMP_TIMETICKS: return dec_uint(p, n, 32, &v->u);
+	case SNMP_COUNTER64: return dec_uint(p, n, 64, &v->u);
 	case SNMP_NULL:
 	case SNMP_NOSUCHOBJECT:
 	case SNMP_NOSUCHINSTANCE:
-	case SNMP_ENDOFMIBVIEW:
-		return n == 0 ? 0 : -1;
-	default:
-		return -1;
+	case SNMP_ENDOFMIBVIEW: return n == 0 ? 0 : -1;
+	default: return -1;
 	}
 }
 
@@ -311,8 +306,8 @@ void snmp_enc_int(struct snmp_enc *e, uint8_t tag, int64_t v)
 	for (int k = 7; k >= 0; k--, u >>= 8)
 		c[k] = (uint8_t)u;
 	/* drop redundant sign bytes */
-	while (n > 1 && ((c[8 - n] == 0 && !(c[9 - n] & 0x80)) ||
-			 (c[8 - n] == 0xff && (c[9 - n] & 0x80))))
+	while (n > 1 &&
+	       ((c[8 - n] == 0 && !(c[9 - n] & 0x80)) || (c[8 - n] == 0xff && (c[9 - n] & 0x80))))
 		n--;
 	prim(e, tag, c + 8 - n, (size_t)n);
 }
@@ -361,15 +356,11 @@ void snmp_enc_oid(struct snmp_enc *e, const struct snmp_oid *o)
 void snmp_enc_val(struct snmp_enc *e, const struct snmp_val *v)
 {
 	switch (v->type) {
-	case SNMP_INTEGER:
-		snmp_enc_int(e, v->type, v->i);
-		break;
+	case SNMP_INTEGER: snmp_enc_int(e, v->type, v->i); break;
 	case SNMP_COUNTER32:
 	case SNMP_GAUGE32:
 	case SNMP_TIMETICKS:
-	case SNMP_COUNTER64:
-		snmp_enc_uint(e, v->type, v->u);
-		break;
+	case SNMP_COUNTER64: snmp_enc_uint(e, v->type, v->u); break;
 	case SNMP_OID:
 		if (v->o)
 			snmp_enc_oid(e, v->o);
@@ -377,12 +368,8 @@ void snmp_enc_val(struct snmp_enc *e, const struct snmp_val *v)
 			snmp_enc_bytes(e, SNMP_OID, v->s, v->len);
 		break;
 	case SNMP_OCTETS:
-	case SNMP_IPADDR:
-		snmp_enc_bytes(e, v->type, v->s, v->len);
-		break;
-	default: /* NULL and the exceptions: empty */
-		snmp_enc_bytes(e, v->type, NULL, 0);
-		break;
+	case SNMP_IPADDR: snmp_enc_bytes(e, v->type, v->s, v->len); break;
+	default: /* NULL and the exceptions: empty */ snmp_enc_bytes(e, v->type, NULL, 0); break;
 	}
 }
 

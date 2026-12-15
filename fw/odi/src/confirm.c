@@ -5,8 +5,7 @@
 
 #include "util.h"
 
-unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout,
-		      int reboot)
+unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout, int reboot)
 {
 	switch (ev) {
 	case CE_APPLY:
@@ -65,8 +64,7 @@ unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout,
 			return CA_RESTORE_STARTUP | CA_DROP_POINT;
 		}
 		return 0;
-	default:
-		return CA_REFUSE;
+	default: return CA_REFUSE;
 	}
 }
 

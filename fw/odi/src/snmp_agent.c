@@ -50,7 +50,7 @@ static int32_t trap_id;
 
 /* Registry indices, looked up once. */
 static int k_enable, k_comm, k_listen, k_port, k_src, k_name, k_loc, k_contact, k_recv, k_repeat,
-	k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
+    k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
 
 static long long now_ms(void)
 {
@@ -128,7 +128,8 @@ int parse_receiver(const char *s, uint32_t *addr, unsigned *port)
 	const char *c = strchr(s, ':');
 
 	*port = 162;
-	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) || (c && (num(c + 1, 65535, port) || !*port)))
+	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) ||
+	    (c && (num(c + 1, 65535, port) || !*port)))
 		return -1;
 	return *addr ? 0 : -1;
 }
@@ -167,7 +168,8 @@ int chk_receiver(const char *s, char *m, size_t cap)
 	uint32_t a;
 	unsigned p;
 
-	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port") : 0;
+	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port")
+					 : 0;
 }
 
 int chk_dbm(const char *s, char *m, size_t cap)
@@ -176,7 +178,8 @@ int chk_dbm(const char *s, char *m, size_t cap)
 
 	if (!*s || !parse_dbm(s, &v))
 		return 0;
-	return msg(m, cap, "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
+	return msg(m, cap,
+		   "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
 }
 
 /* ---- syslog ---- */
@@ -356,9 +359,8 @@ void agent_wait(long ms)
 
 /* ---- events ---- */
 
-static const char *const alarm_ids[8] = {
-	"", "LOS", "LOF", "LOM", "SF", "SD", "TxTooLong", "TxMismatch"
-};
+static const char *const alarm_ids[8] = { "",   "LOS", "LOF",       "LOM",
+					  "SF", "SD",  "TxTooLong", "TxMismatch" };
 
 static void send_trap(const struct ev *ev)
 {
@@ -396,9 +398,7 @@ static void report(const struct ev *ev, unsigned grace)
 	if (ev->repeat)
 		snprintf(rep, sizeof(rep), " (still active, report %u)", (unsigned)ev->repeat + 1);
 	switch (ev->trap) {
-	case TRAP_COLDSTART:
-		event_log(6, "coldStart", NULL, "odi daemon started");
-		break;
+	case TRAP_COLDSTART: event_log(6, "coldStart", NULL, "odi daemon started"); break;
 	case TRAP_GPON_DOWN:
 	case TRAP_GPON_UP:
 		snprintf(sd, sizeof(sd), "state=\"%u\" since=\"%lld\"", (unsigned)s->pon,
@@ -430,9 +430,10 @@ static void report(const struct ev *ev, unsigned grace)
 	case TRAP_RX_LOW:
 	case TRAP_RX_NORMAL:
 		snprintf(sd, sizeof(sd), "rx_cdbm=\"%d\"", s->rx_cdbm);
-		event_log(ev->trap == TRAP_RX_LOW ? 3 : 5, ev->trap == TRAP_RX_LOW ? "rxPowerLow" :
-			  "rxPowerNormal", sd, "optical RX power %s%d.%02d dBm %s%s",
-			  s->rx_cdbm < 0 ? "-" : "", (s->rx_cdbm < 0 ? -s->rx_cdbm : s->rx_cdbm) / 100,
+		event_log(ev->trap == TRAP_RX_LOW ? 3 : 5,
+			  ev->trap == TRAP_RX_LOW ? "rxPowerLow" : "rxPowerNormal", sd,
+			  "optical RX power %s%d.%02d dBm %s%s", s->rx_cdbm < 0 ? "-" : "",
+			  (s->rx_cdbm < 0 ? -s->rx_cdbm : s->rx_cdbm) / 100,
 			  (s->rx_cdbm < 0 ? -s->rx_cdbm : s->rx_cdbm) % 100,
 			  ev->trap == TRAP_RX_LOW ? "is below snmp.rx_power_low" : "is normal again",
 			  rep);
@@ -445,8 +446,7 @@ static void report(const struct ev *ev, unsigned grace)
 	case TRAP_LINK_RESTORED:
 		event_log(5, "hostLinkRestored", NULL, "host link restored");
 		break;
-	default: /* TRAP_N or out of range: not a notification */
-		break;
+	default: /* TRAP_N or out of range: not a notification */ break;
 	}
 }
 

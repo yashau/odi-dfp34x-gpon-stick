@@ -55,8 +55,9 @@ struct dstate {
 static int reload(struct dstate *d, FILE *o)
 {
 	struct stat st;
-	long long m = stat(odi_path(P_APPLIED), &st) == 0 ? (long long)st.st_mtime * 1000000000LL +
-								 st.st_mtim.tv_nsec : -1;
+	long long m = stat(odi_path(P_APPLIED), &st) == 0
+			  ? (long long)st.st_mtime * 1000000000LL + st.st_mtim.tv_nsec
+			  : -1;
 
 	if (d->have_cfg && m == d->applied_mtime)
 		return 0;
@@ -119,8 +120,8 @@ static void pass_storm(const struct hw *h, FILE *o)
 	if (!cfg_int(&ca, K("switch.enforce_storm_control")))
 		return;
 	if ((n = storm_drift(&ca, &h->rt.ro)) > 0) {
-		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n", n,
-			n == 1 ? "" : "s");
+		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n",
+			n, n == 1 ? "" : "s");
 		apply_storm(&ca, &h->rt, o);
 	}
 }

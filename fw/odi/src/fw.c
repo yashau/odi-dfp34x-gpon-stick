@@ -253,9 +253,9 @@ int fw_install(const struct hw *h, int in_fd, const char *md5, FILE *o)
 		goto bad_bank;
 	}
 	for (off = 0; off < ksize; off += des) {
-		if (lseek(ksrc, (off_t)off, SEEK_SET) < 0 || read_full(ksrc, blk, des) != (long)des ||
-		    h->mtd_erase(h->ctx, kdst, off, des) || lseek(kdst, (off_t)off, SEEK_SET) < 0 ||
-		    write_full(kdst, blk, des)) {
+		if (lseek(ksrc, (off_t)off, SEEK_SET) < 0 ||
+		    read_full(ksrc, blk, des) != (long)des || h->mtd_erase(h->ctx, kdst, off, des) ||
+		    lseek(kdst, (off_t)off, SEEK_SET) < 0 || write_full(kdst, blk, des)) {
 			fprintf(o, "odi: copying the kernel failed at 0x%lx\n", off);
 			goto bad_bank;
 		}
@@ -268,8 +268,10 @@ int fw_install(const struct hw *h, int in_fd, const char *md5, FILE *o)
 
 	if (nv_set(h, "sw_tryactive", t, o))
 		goto bad_bank;
-	fprintf(o, "armed: the next boot tries bank %d once; a power cycle after it returns to "
-		   "bank %d.\nOnce it works: odi system firmware install --commit\n", t, b.running);
+	fprintf(o,
+		"armed: the next boot tries bank %d once; a power cycle after it returns to "
+		"bank %d.\nOnce it works: odi system firmware install --commit\n",
+		t, b.running);
 	rc = 0;
 	goto out;
 bad_bank:
@@ -311,8 +313,8 @@ int fw_commit(const struct hw *h, FILE *o)
 
 int fw_status(const struct hw_ro *h, FILE *o)
 {
-	static const char *const vars[] = { "sw_commit", "sw_tryactive", "sw_active",
-					    "sw_version0", "sw_version1", NULL };
+	static const char *const vars[] = { "sw_commit",   "sw_tryactive", "sw_active",
+					    "sw_version0", "sw_version1",  NULL };
 	const struct envblob *env;
 	struct banks b;
 	char err[128];

@@ -17,9 +17,7 @@ static int leaf(void *ud, const char *path, const struct tval *v, struct toml_er
 	(void)err;
 	FUZZ_ASSERT(strlen(path) < TOML_PATH_MAX);
 	switch (v->type) {
-	case TV_STR:
-		FUZZ_ASSERT(strlen(v->s) == v->len);
-		break;
+	case TV_STR: FUZZ_ASSERT(strlen(v->s) == v->len); break;
 	case TV_LIST:
 		for (k = 0; k < v->n; k++) {
 			FUZZ_ASSERT(o < v->len);
@@ -28,10 +26,8 @@ static int leaf(void *ud, const char *path, const struct tval *v, struct toml_er
 		FUZZ_ASSERT(o == v->len);
 		break;
 	case TV_INT:
-	case TV_BOOL:
-		break;
-	default:
-		FUZZ_FAIL("unknown value type");
+	case TV_BOOL: break;
+	default: FUZZ_FAIL("unknown value type");
 	}
 	return 0;
 }
@@ -40,7 +36,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	static struct cfg c, c2;
 	static char out[CFG_FILE_MAX + 1], out2[CFG_FILE_MAX + 1], scratch[TOML_SCRATCH],
-		text[4096], v[1200];
+	    text[4096], v[1200];
 	const char *t = (const char *)data;
 	struct toml_err terr;
 	struct tval tv;

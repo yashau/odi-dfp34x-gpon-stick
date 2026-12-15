@@ -33,8 +33,8 @@ static int fail(struct p *p, const char *fmt, ...)
 
 static int bare_ch(int c)
 {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-	       (c >= '0' && c <= '9') || c == '_' || c == '-';
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+	       c == '_' || c == '-';
 }
 
 static void skip_ws(struct p *p)
@@ -92,8 +92,7 @@ static int end_of_line(struct p *p)
 	return 0;
 }
 
-static int put_utf8(struct p *p, char *out, size_t *o, size_t cap,
-		    unsigned long cp)
+static int put_utf8(struct p *p, char *out, size_t *o, size_t cap, unsigned long cp)
 {
 	unsigned char b[4];
 	size_t n, k;
@@ -161,11 +160,11 @@ static int read_string(struct p *p, char *out, size_t cap, size_t *olen)
 			case 'n': c = '\n'; break;
 			case 'f': c = '\f'; break;
 			case 'r': c = '\r'; break;
-			case '"': case '\\': break;
+			case '"':
+			case '\\': break;
 			case 'u': nhex = 4; break;
 			case 'U': nhex = 8; break;
-			default:
-				return fail(p, "invalid escape '\\%c'", c);
+			default: return fail(p, "invalid escape '\\%c'", c);
 			}
 			if (nhex) {
 				for (k = 0; k < nhex; k++) {
@@ -174,10 +173,14 @@ static int read_string(struct p *p, char *out, size_t cap, size_t *olen)
 					if (p->s >= p->end)
 						return fail(p, "short unicode escape");
 					h = (unsigned char)*p->s++;
-					if (h >= '0' && h <= '9') h -= '0';
-					else if (h >= 'a' && h <= 'f') h -= 'a' - 10;
-					else if (h >= 'A' && h <= 'F') h -= 'A' - 10;
-					else return fail(p, "bad hex digit in unicode escape");
+					if (h >= '0' && h <= '9')
+						h -= '0';
+					else if (h >= 'a' && h <= 'f')
+						h -= 'a' - 10;
+					else if (h >= 'A' && h <= 'F')
+						h -= 'A' - 10;
+					else
+						return fail(p, "bad hex digit in unicode escape");
 					cp = cp * 16 + (unsigned long)h;
 				}
 				if (put_utf8(p, out, &o, cap, cp))
@@ -207,7 +210,8 @@ static int read_key_seg(struct p *p, char *path, size_t *plen)
 			return fail(p, "empty key");
 		for (k = 0; k < n; k++)
 			if (!bare_ch((unsigned char)seg[k]))
-				return fail(p, "key \"%s\": only A-Z a-z 0-9 _ - are supported in keys", seg);
+				return fail(p, "key \"%s\": only A-Z a-z 0-9 _ - are supported in keys",
+					    seg);
 	} else {
 		while (p->s < p->end && bare_ch((unsigned char)*p->s)) {
 			if (n + 1 >= sizeof(seg))
@@ -275,10 +279,14 @@ static int read_int(struct p *p, long long *out)
 			last_us = 1;
 			continue;
 		}
-		if (c >= '0' && c <= '9') d = c - '0';
-		else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
-		else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
-		else d = 99;
+		if (c >= '0' && c <= '9')
+			d = c - '0';
+		else if (c >= 'a' && c <= 'f')
+			d = c - 'a' + 10;
+		else if (c >= 'A' && c <= 'F')
+			d = c - 'A' + 10;
+		else
+			d = 99;
 		if (d >= base) {
 			if (c == '.' || c == 'e' || c == 'E')
 				return fail(p, "floats are not supported");
@@ -484,8 +492,7 @@ static int read_table_header(struct p *p)
 	return end_of_line(p);
 }
 
-int toml_parse(const char *text, size_t len, toml_cb cb, void *ud,
-	       struct toml_err *err)
+int toml_parse(const char *text, size_t len, toml_cb cb, void *ud, struct toml_err *err)
 {
 	static char scratch[TOML_SCRATCH];
 	struct p p;
@@ -542,8 +549,7 @@ struct one {
 	int got;
 };
 
-static int one_cb(void *ud, const char *path, const struct tval *v,
-		  struct toml_err *err)
+static int one_cb(void *ud, const char *path, const struct tval *v, struct toml_err *err)
 {
 	struct one *o = ud;
 
@@ -554,8 +560,8 @@ static int one_cb(void *ud, const char *path, const struct tval *v,
 	return 0;
 }
 
-int toml_parse_value(const char *text, struct tval *out, char *scratch,
-		     size_t cap, struct toml_err *err)
+int toml_parse_value(const char *text, struct tval *out, char *scratch, size_t cap,
+		     struct toml_err *err)
 {
 	struct p p;
 	struct one o;

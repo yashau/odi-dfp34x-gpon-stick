@@ -54,8 +54,8 @@ static int cmdline_has(const struct hw *h, const char *word)
 		return 0;
 	c[n] = 0;
 	for (p = c; (p = strstr(p, word)); p++)
-		if ((p == c || p[-1] == ' ') && (p[strlen(word)] == ' ' || p[strlen(word)] == '\n' ||
-						 !p[strlen(word)]))
+		if ((p == c || p[-1] == ' ') &&
+		    (p[strlen(word)] == ' ' || p[strlen(word)] == '\n' || !p[strlen(word)]))
 			return 1;
 	return 0;
 }
@@ -204,8 +204,10 @@ static int copy_if_changed(const struct hw *h, FILE *o, const char *src, int dst
 
 static int hexval(char c)
 {
-	return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 :
-	       c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+	return c >= '0' && c <= '9'   ? c - '0'
+	       : c >= 'a' && c <= 'f' ? c - 'a' + 10
+	       : c >= 'A' && c <= 'F' ? c - 'A' + 10
+				      : -1;
 }
 
 /* "00:11:22:aa:bb:cc" */
@@ -244,12 +246,14 @@ static int step_guard(const struct hw *h, FILE *o)
 	}
 	if (guard_arm(h, bank, (unsigned)cfg_int(d, K("system.trial_timeout")),
 		      (int)cfg_int(d, K("system.trial_omci")), (int)cfg_int(d, K("ssh.port")))) {
-		fprintf(o, "odi init:   trial boot of bank %d, but the guard did not start: %s\n", bank,
-			strerror(errno));
+		fprintf(o, "odi init:   trial boot of bank %d, but the guard did not start: %s\n",
+			bank, strerror(errno));
 		return 1;
 	}
-	fprintf(o, "odi init:   trial boot of bank %d: rebooting to the committed bank unless "
-		   "healthy in time\n", bank);
+	fprintf(o,
+		"odi init:   trial boot of bank %d: rebooting to the committed bank unless "
+		"healthy in time\n",
+		bank);
 	return 0;
 }
 
@@ -336,8 +340,9 @@ static int init_steps(const struct hw *h, FILE *o)
 	STEP(o, "SSH");
 	fails += apply_sshkeys(c, o) != 0;
 	if (!exists(P_HOSTKEY)) {
-		char *argv[] = { exec_arg(ODI_DROPBEARKEY), exec_arg("-t"), exec_arg("ed25519"),
-				 exec_arg("-f"), exec_arg(odi_path(P_HOSTKEY)), NULL };
+		char *argv[] = { exec_arg(ODI_DROPBEARKEY),     exec_arg("-t"),
+				 exec_arg("ed25519"),           exec_arg("-f"),
+				 exec_arg(odi_path(P_HOSTKEY)), NULL };
 
 		if ((r = h->run(h->ctx, argv)) != 0) {
 			fprintf(o, "odi init:   dropbearkey failed (%d)\n", r);
@@ -368,8 +373,15 @@ int odi_init(const struct hw *h, FILE *o)
 int odi_sshd(const struct hw *h)
 {
 	char port[8];
-	char *argv[] = { exec_arg(ODI_DROPBEAR), exec_arg("-F"), exec_arg("-E"), exec_arg("-s"),
-			 exec_arg("-p"), port, exec_arg("-r"), exec_arg(odi_path(P_HOSTKEY)), NULL };
+	char *argv[] = { exec_arg(ODI_DROPBEAR),
+			 exec_arg("-F"),
+			 exec_arg("-E"),
+			 exec_arg("-s"),
+			 exec_arg("-p"),
+			 port,
+			 exec_arg("-r"),
+			 exec_arg(odi_path(P_HOSTKEY)),
+			 NULL };
 	int k;
 
 	(void)h;

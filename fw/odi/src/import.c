@@ -7,19 +7,39 @@
 #include <string.h>
 
 const char *const xml_names[X_NVALS] = {
-	[X_GPON_SN] = "GPON_SN", [X_PLOAM] = "GPON_PLOAM_PASSWD", [X_LOID] = "LOID",
-	[X_LOID_PW] = "LOID_PASSWD", [X_LOID_OLD] = "LOID_OLD",
-	[X_LOID_PW_OLD] = "LOID_PASSWD_OLD", [X_VENDOR_ID] = "PON_VENDOR_ID",
-	[X_HW_SERIAL] = "HW_SERIAL_NO", [X_ONU_MODEL] = "GPON_ONU_MODEL",
-	[X_HWVER] = "HW_HWVER", [X_PRODUCT_CODE] = "OMCI_VENDOR_PRODUCT_CODE",
-	[X_MAC] = "ELAN_MAC_ADDR", [X_MAC_KEY] = "MAC_KEY", [X_OLT_MODE] = "OMCI_OLT_MODE",
-	[X_SW_VER1] = "OMCI_SW_VER1", [X_SW_VER2] = "OMCI_SW_VER2", [X_OMCC_VER] = "OMCC_VER",
-	[X_TM_OPT] = "OMCI_TM_OPT", [X_BDP] = "OMCI_CUSTOM_BDP", [X_RDP] = "OMCI_CUSTOM_RDP",
-	[X_MCAST] = "OMCI_CUSTOM_MCAST", [X_ME] = "OMCI_CUSTOM_ME", [X_VEIP] = "OMCI_VEIP_SLOT_ID",
-	[X_LOGFILE] = "OMCI_LOGFILE", [X_LOGMASK] = "OMCI_LOGFILE_MASK", [X_DBGLVL] = "OMCI_DBGLVL",
-	[X_VLAN_TYPE] = "VLAN_CFG_TYPE", [X_VLAN_MODE] = "VLAN_MANU_MODE",
-	[X_VLAN_VID] = "VLAN_MANU_TAG_VID", [X_VLAN_PRI] = "VLAN_MANU_TAG_PRI",
-	[X_SDS_MODE] = "LAN_SDS_MODE", [X_LAN_IP] = "LAN_IP_ADDR", [X_LAN_MASK] = "LAN_SUBNET",
+	[X_GPON_SN] = "GPON_SN",
+	[X_PLOAM] = "GPON_PLOAM_PASSWD",
+	[X_LOID] = "LOID",
+	[X_LOID_PW] = "LOID_PASSWD",
+	[X_LOID_OLD] = "LOID_OLD",
+	[X_LOID_PW_OLD] = "LOID_PASSWD_OLD",
+	[X_VENDOR_ID] = "PON_VENDOR_ID",
+	[X_HW_SERIAL] = "HW_SERIAL_NO",
+	[X_ONU_MODEL] = "GPON_ONU_MODEL",
+	[X_HWVER] = "HW_HWVER",
+	[X_PRODUCT_CODE] = "OMCI_VENDOR_PRODUCT_CODE",
+	[X_MAC] = "ELAN_MAC_ADDR",
+	[X_MAC_KEY] = "MAC_KEY",
+	[X_OLT_MODE] = "OMCI_OLT_MODE",
+	[X_SW_VER1] = "OMCI_SW_VER1",
+	[X_SW_VER2] = "OMCI_SW_VER2",
+	[X_OMCC_VER] = "OMCC_VER",
+	[X_TM_OPT] = "OMCI_TM_OPT",
+	[X_BDP] = "OMCI_CUSTOM_BDP",
+	[X_RDP] = "OMCI_CUSTOM_RDP",
+	[X_MCAST] = "OMCI_CUSTOM_MCAST",
+	[X_ME] = "OMCI_CUSTOM_ME",
+	[X_VEIP] = "OMCI_VEIP_SLOT_ID",
+	[X_LOGFILE] = "OMCI_LOGFILE",
+	[X_LOGMASK] = "OMCI_LOGFILE_MASK",
+	[X_DBGLVL] = "OMCI_DBGLVL",
+	[X_VLAN_TYPE] = "VLAN_CFG_TYPE",
+	[X_VLAN_MODE] = "VLAN_MANU_MODE",
+	[X_VLAN_VID] = "VLAN_MANU_TAG_VID",
+	[X_VLAN_PRI] = "VLAN_MANU_TAG_PRI",
+	[X_SDS_MODE] = "LAN_SDS_MODE",
+	[X_LAN_IP] = "LAN_IP_ADDR",
+	[X_LAN_MASK] = "LAN_SUBNET",
 };
 
 /* attr="value" after the tag name: copies the raw (escaped) value. */
@@ -50,9 +70,12 @@ static const char *attr(const char *s, const char *name, char *out, size_t cap)
 /* In-place XML entity decoding (&amp; &lt; &gt; &quot; &apos; &#n;). */
 static int unescape(char *s)
 {
-	static const struct { const char *e; char c; } ents[] = {
-		{ "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' },
-		{ "&apos;", '\'' },
+	static const struct {
+		const char *e;
+		char c;
+	} ents[] = {
+		{ "&amp;", '&' },  { "&lt;", '<' },    { "&gt;", '>' },
+		{ "&quot;", '"' }, { "&apos;", '\'' },
 	};
 	char *r = s, *w = s;
 	unsigned k;
@@ -277,19 +300,25 @@ static int prefix_of(unsigned long mask)
 int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 {
 	static const char *const strs[] = {
-		"identity.gpon_sn", "identity.ploam_password", "identity.vendor_id",
-		"identity.hw_serial", "identity.onu_model", "identity.hw_version",
+		"identity.gpon_sn",   "identity.ploam_password", "identity.vendor_id",
+		"identity.hw_serial", "identity.onu_model",      "identity.hw_version",
 	};
-	static const int strx[] = { X_GPON_SN, X_PLOAM, X_VENDOR_ID, X_HW_SERIAL, X_ONU_MODEL,
-				    X_HWVER };
-	static const struct { const char *key; int x; } ints[] = {
-		{ "identity.vendor_product_code", X_PRODUCT_CODE }, { "omci.tm_option", X_TM_OPT },
-		{ "omci.custom.bdp", X_BDP }, { "omci.custom.rdp", X_RDP },
-		{ "omci.custom.mcast", X_MCAST }, { "omci.custom.me", X_ME },
+	static const int strx[] = { X_GPON_SN,   X_PLOAM,     X_VENDOR_ID,
+				    X_HW_SERIAL, X_ONU_MODEL, X_HWVER };
+	static const struct {
+		const char *key;
+		int x;
+	} ints[] = {
+		{ "identity.vendor_product_code", X_PRODUCT_CODE },
+		{ "omci.tm_option", X_TM_OPT },
+		{ "omci.custom.bdp", X_BDP },
+		{ "omci.custom.rdp", X_RDP },
+		{ "omci.custom.mcast", X_MCAST },
+		{ "omci.custom.me", X_ME },
 		{ "omci.veip_slot", X_VEIP },
 	};
-	static const char *const logname[] = { "off", "raw", "parsed", "both", NULL, NULL, NULL,
-					       "time", "console" };
+	static const char *const logname[] = { "off", "raw", "parsed", "both",   NULL,
+					       NULL,  NULL,  "time",   "console" };
 	static const char *const dbgname[] = { "err", "err", "warn", "info", "dbg" };
 	struct ictx ix = { c, warnf, 0 };
 	char mac[18];
@@ -341,7 +370,8 @@ int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 			if (v && x->found[X_SW_VER1] && x->found[X_SW_VER2]) {
 				struct tval t;
 				char lst[40], e[160];
-				size_t a = strlen(x->v[X_SW_VER1]) + 1, b = strlen(x->v[X_SW_VER2]) + 1;
+				size_t a = strlen(x->v[X_SW_VER1]) + 1,
+				       b = strlen(x->v[X_SW_VER2]) + 1;
 
 				if (a + b <= sizeof(lst)) {
 					memcpy(lst, x->v[X_SW_VER1], a);
@@ -398,7 +428,8 @@ int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 		if (en_sds_mode[k])
 			set_s(&ix, "host.sds_mode", en_sds_mode[k], X_SDS_MODE);
 		else
-			warn(&ix, "%s: unknown LAN_SDS_MODE %lld; kept the default", "host.sds_mode", v);
+			warn(&ix, "%s: unknown LAN_SDS_MODE %lld; kept the default",
+			     "host.sds_mode", v);
 	}
 
 	if (x->found[X_LAN_IP] && x->found[X_LAN_MASK]) {

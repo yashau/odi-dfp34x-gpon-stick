@@ -35,7 +35,7 @@ void agent_stop(const struct hw *h, FILE *o);
  * or NULL. One datagram to /dev/log; the single place that writes
  * events to syslog. */
 void event_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
-	__attribute__((format(printf, 4, 5)));
+    __attribute__((format(printf, 4, 5)));
 
 /* Value checks for the registry. */
 int chk_community(const char *s, char *m, size_t cap);

@@ -52,8 +52,9 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		return -EINVAL;
 	switch (k) {
 	case RT_PON_STATUS:
-		rt_put32(b, fake.pon ? (uint32_t)fake.pon : getenv("FAKE_PON") ?
-			 (uint32_t)str_num(getenv("FAKE_PON"), 0, 255) : 5);
+		rt_put32(b, fake.pon             ? (uint32_t)fake.pon
+			    : getenv("FAKE_PON") ? (uint32_t)str_num(getenv("FAKE_PON"), 0, 255)
+						 : 5);
 		break;
 	case RT_ALARM: rt_put32(b + 4, rt_be32(b) == 5 ? 1 : 0); break; /* SD raised */
 	case RT_SERIAL: memcpy(b, "ABCD\x12\x34\x56\x78", 8); break;
@@ -65,16 +66,32 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_TRCV:
 		switch (rt_be32(b + 0x24)) {
 		case RT_TRCV_VENDOR: memcpy(b + 0x28, "VENDOR NAME     ", 16); break;
-		case RT_TRCV_TEMP: b[0x28] = 0x2d; b[0x29] = 0x80; break;   /* 45.5 C */
-		case RT_TRCV_VOLT: b[0x28] = 0x80; b[0x29] = 0xe8; break;   /* 3.3 V */
-		case RT_TRCV_BIAS: b[0x28] = 0x1b; b[0x29] = 0x58; break;   /* 14 mA */
-		case RT_TRCV_TXPWR: b[0x28] = 0x4e; b[0x29] = 0x20; break;  /* 2 mW: 3.01 dBm */
-		case RT_TRCV_RXPWR: b[0x28] = 0x00; b[0x29] = 0x64; break;  /* 10 uW: -20 dBm */
+		case RT_TRCV_TEMP:
+			b[0x28] = 0x2d;
+			b[0x29] = 0x80;
+			break;   /* 45.5 C */
+		case RT_TRCV_VOLT:
+			b[0x28] = 0x80;
+			b[0x29] = 0xe8;
+			break;   /* 3.3 V */
+		case RT_TRCV_BIAS:
+			b[0x28] = 0x1b;
+			b[0x29] = 0x58;
+			break;   /* 14 mA */
+		case RT_TRCV_TXPWR:
+			b[0x28] = 0x4e;
+			b[0x29] = 0x20;
+			break;  /* 2 mW: 3.01 dBm */
+		case RT_TRCV_RXPWR:
+			b[0x28] = 0x00;
+			b[0x29] = 0x64;
+			break;  /* 10 uW: -20 dBm */
 		default: break;
 		}
 		break;
 	case RT_STAT_GET: {
-		uint64_t v = ((uint64_t)rt_be32(b) << 32) + 1000 * (uint64_t)rt_be32(b) + rt_be32(b + 0x20);
+		uint64_t v = ((uint64_t)rt_be32(b) << 32) + 1000 * (uint64_t)rt_be32(b) +
+			     rt_be32(b + 0x20);
 
 		rt_put32(b + 0x10, (uint32_t)(v >> 32));
 		rt_put32(b + 0x14, (uint32_t)v);
@@ -221,7 +238,8 @@ static int fk_mgmt_set(void *ctx, const struct mgmt *m, char *err, unsigned cap)
 }
 
 /* The fk_* signatures are struct hw's. */
-static int fk_omci_restart(void *ctx, char *const argv[], char *err, /* NOLINT(readability-non-const-parameter) */
+static int fk_omci_restart(void *ctx, char *const argv[],
+			   char *err, /* NOLINT(readability-non-const-parameter) */
 			   unsigned cap)
 {
 	char line[512];
