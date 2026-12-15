@@ -40,7 +40,9 @@ static struct ld ld;
 static long long restored_at = -1;
 static int last_cfg_state = -1;
 static const struct hw *hw;
-static char fw_version[40], descr[96];
+/* descr: 44 fixed characters, fw_version and ODI_VERSION (git describe, any
+ * length a tag gives it); sysDescr allows 255. */
+static char fw_version[40], descr[192];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
 
