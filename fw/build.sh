@@ -8,6 +8,8 @@
 #                         real image)
 #   fw/build.sh image     only make sure the builder image exists
 #   fw/build.sh tag       print the builder image's tag (a hash of fw/build/)
+#   fw/build.sh vars      print the build's version, commit and timestamp
+#                         (ODI_VERSION, ODI_COMMIT, SOURCE_DATE_EPOCH)
 #
 # Needs Docker. The first image build compiles the cross toolchain (15-25
 # minutes); the image is tagged with a hash of everything in fw/build/, so it
@@ -33,21 +35,29 @@ ensure_image() {
 	fi
 }
 
+# Reproducible: the version, the commit and every embedded timestamp
+# (BusyBox's banner, the image and its manifest) come from the commit, not the
+# clock. Values already in the environment are kept.
+ODI_VERSION=${ODI_VERSION:-$(git -C "$FW" describe --always --dirty 2>/dev/null || echo dev)}
+ODI_COMMIT=${ODI_COMMIT:-$(git -C "$FW" rev-parse HEAD 2>/dev/null || echo 0000000000000000000000000000000000000000)}
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$FW" log -1 --format=%ct 2>/dev/null || echo 0)}
+
 case ${1:-all} in
 tag) image_tag; exit 0 ;;
 image) ensure_image; exit 0 ;;
+vars)
+	echo "ODI_VERSION=$ODI_VERSION"
+	echo "ODI_COMMIT=$ODI_COMMIT"
+	echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
+	exit 0 ;;
 all) ;;
-*) echo "usage: $0 [all|image|tag]" >&2; exit 2 ;;
+*) echo "usage: $0 [all|image|tag|vars]" >&2; exit 2 ;;
 esac
 
 ensure_image
 mkdir -p "$FW/out" "$FW/dl"
-# Reproducible: the version and every embedded timestamp (BusyBox's banner,
-# test-image's images) come from the commit, not the clock.
-ODI_VERSION=$(git -C "$FW" describe --always --dirty 2>/dev/null || echo dev)
-SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$FW" log -1 --format=%ct 2>/dev/null || echo 0)}
-docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp -e ODI_VERSION="$ODI_VERSION" \
-	-e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp \
+	-e ODI_VERSION="$ODI_VERSION" -e ODI_COMMIT="$ODI_COMMIT" -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
 	-v "$FW:/repo/fw:ro" -v "$FW/out:/out" -v "$FW/dl:/dl" \
 	"$IMAGE" sh -euc '
 		S=/repo/fw/scripts
