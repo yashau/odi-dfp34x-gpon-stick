@@ -1,0 +1,23 @@
+#!/bin/sh
+# Boot (docs/custom-firmware.md, "odi init and odi daemon"). The base system
+# here, which doesn't depend on the config; everything else is odi init's.
+# inittab then respawns odi daemon, odi sshd and the console shell.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t ramfs ramfs /var
+mount -t tmpfs mdev /dev
+echo /bin/mdev > /proc/sys/kernel/hotplug
+mdev -s
+if grep -q devpts /proc/filesystems; then
+	mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+fi
+mkdir -p /var/tmp /var/log /var/run /var/lock /var/mnt
+ifconfig lo 127.0.0.1 up
+syslogd -C64
+klogd
+
+# Exit status 1 means a step failed (logged above it); boot carries on so
+# that SSH comes up.
+/bin/odi init
