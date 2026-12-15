@@ -185,8 +185,10 @@ int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw
 	m.ifname = "br0";
 	m.vlan = (int)cfg_int(to, K("management.vlan"));
 	m.old_vlan = (int)cfg_int(from, K("management.vlan"));
-	if (parse_cidr(cfg_str(to, K("management.address")), &m.addr, &m.prefix))
-		return fprintf(out, "  management.address is invalid\n"), -1;
+	if (parse_cidr(cfg_str(to, K("management.address")), &m.addr, &m.prefix)) {
+		fprintf(out, "  management.address is invalid\n");
+		return -1;
+	}
 	if (*cfg_str(to, K("management.gateway")))
 		parse_ipv4(cfg_str(to, K("management.gateway")), &m.gateway);
 	if (hw->mgmt_set(hw->ctx, &m, err, sizeof(err))) {
@@ -219,8 +221,10 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 		const char *s = cfg_list_item(c, k, i);
 		size_t n = strlen(s);
 
-		if (o + n + 1 > sizeof(buf))
-			return fprintf(out, "  authorized_keys too large\n"), -1;
+		if (o + n + 1 > sizeof(buf)) {
+			fprintf(out, "  authorized_keys too large\n");
+			return -1;
+		}
 		memcpy(buf + o, s, n);
 		o += n;
 		buf[o++] = '\n';

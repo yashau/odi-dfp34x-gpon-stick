@@ -2,22 +2,31 @@
 #include "fw.h"
 
 #include <ctype.h>
+#include <stdarg.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "md5.h"
 #include "show.h"
+#include "util.h"
 
 #define BLK_MAX 0x10000 /* largest erase block handled (SPI NOR: 4K or 64K) */
 
 static uint8_t blk[BLK_MAX], blk2[BLK_MAX];
 
-static int fail(FILE *o, const char *fmt, const char *a)
+static int fail(FILE *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+static int fail(FILE *o, const char *fmt, ...)
 {
+	va_list ap;
+
 	fputs("odi: ", o);
-	fprintf(o, fmt, a);
+	va_start(ap, fmt);
+	vfprintf(o, fmt, ap);
+	va_end(ap);
 	fputc('\n', o);
 	return 1;
 }
@@ -36,10 +45,11 @@ int fw_banks(const struct hw_ro *h, struct banks *b, char *err, size_t cap)
 	}
 	mtd[n] = 0;
 	for (line = mtd; line; line = (p = strchr(line, '\n')) ? p + 1 : NULL) {
+		unsigned long size;
+		const char *nm;
 		int idx;
-		char *nm;
 
-		if (sscanf(line, "mtd%d:", &idx) != 1 || !(nm = strchr(line, '"')))
+		if (mtd_line(line, &idx, &size, &nm))
 			continue;
 		for (k = 0; k < 4; k++)
 			if (!strncmp(nm, names[k], strlen(names[k])))
@@ -55,7 +65,7 @@ int fw_banks(const struct hw_ro *h, struct banks *b, char *err, size_t cap)
 	}
 	cmd[n] = 0;
 	if ((p = strstr(cmd, "root=31:")))
-		root = atoi(p + 8);
+		root = (int)str_num(p + 8, -1, INT_MAX);
 	if (root == b->rmtd[0])
 		b->running = 0;
 	else if (root == b->rmtd[1])
@@ -144,7 +154,7 @@ static const struct envblob *env_now(const struct hw_ro *h)
 static int nv_set(const struct hw *h, const char *name, int bank, FILE *o)
 {
 	char v[4];
-	char *argv[] = { (char *)ODI_NV_REAL, (char *)"setenv", (char *)name, v, NULL };
+	char *argv[] = { exec_arg(ODI_NV_REAL), exec_arg("setenv"), exec_arg(name), v, NULL };
 	int rc;
 
 	snprintf(v, sizeof(v), "%d", bank);
@@ -286,7 +296,7 @@ int fw_commit(const struct hw *h, FILE *o)
 		return fail(o, "%s", err);
 	if (!(env = env_now(&ro)) || !(c = env_get(env, "sw_commit")))
 		return fail(o, "%s", "the U-Boot environment has no sw_commit");
-	if (atoi(c) == b.running) {
+	if (str_num(c, -1, 1) == b.running) {
 		fprintf(o, "bank %d is already committed\n", b.running);
 		return 0;
 	}

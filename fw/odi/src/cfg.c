@@ -8,7 +8,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "util.h"
+
 typedef char reg_fits[(REG_MAX >= 48) ? 1 : -1];
+
+static int ferr(char *err, size_t cap, const char *fmt, ...)
+	__attribute__((format(printf, 3, 4)));
 
 static int ferr(char *err, size_t cap, const char *fmt, ...)
 {
@@ -25,17 +30,6 @@ void cfg_init(struct cfg *c)
 	c->nunk = 0;
 	c->used = 0;
 	memset(c->v, 0, sizeof(c->v));
-}
-
-void cfg_copy(struct cfg *dst, const struct cfg *src)
-{
-	if (dst == src)
-		return;
-	memcpy(dst->v, src->v, sizeof(dst->v));
-	dst->nunk = src->nunk;
-	memcpy(dst->unk, src->unk, sizeof(dst->unk[0]) * (size_t)src->nunk);
-	dst->used = src->used;
-	memcpy(dst->pool, src->pool, src->used);
 }
 
 /* Rewrite the pool with only live values. */
@@ -194,7 +188,7 @@ int cfg_set_tval(struct cfg *c, int k, const struct tval *v, char *err, size_t c
 			return ferr(err, cap, "%s: \"%s\" is not one of: %s", kd->path, v->s, list);
 		}
 		/* an enum is stored as its string too */
-		/* fall through */
+		FALLTHROUGH;
 	case VT_STR:
 		if (v->type != TV_STR)
 			goto badtype;
@@ -378,7 +372,7 @@ static int load_cb(void *ud, const char *path, const struct tval *v, struct toml
 			snprintf(e->msg, sizeof(e->msg), "%s conflicts with %s", path, reg_keys[j].path);
 			return -1;
 		}
-	if (c->nunk >= CFG_MAX_UNK) {
+	if (c->nunk < 0 || c->nunk >= CFG_MAX_UNK) {
 		snprintf(e->msg, sizeof(e->msg), "too many unknown keys");
 		return -1;
 	}
@@ -471,8 +465,9 @@ static size_t put_val(char *buf, size_t cap, size_t pos, const struct cfg *c,
 		}
 		return toml_put_raw(buf, cap, pos, "]", 1);
 	}
+	default:
+		return (size_t)-1;
 	}
-	return (size_t)-1;
 }
 
 /* Entries to write: registry keys that are set, then unknown keys. */

@@ -141,7 +141,7 @@ int xml_line(struct xmlscan *st, const char *line, struct xmlvals *out, char *er
 		snprintf(err, cap, "line %d: %s is too long", st->lineno, name);
 		return -1;
 	}
-	strcpy(out->v[k], val);
+	memcpy(out->v[k], val, strlen(val) + 1);
 	out->found[k] = 1;
 	return 0;
 }
@@ -173,7 +173,7 @@ int xml_read_file(const char *path, struct xmlvals *out, char *err, size_t cap)
 
 int mac_from_hex12(const char *hex, char *out, size_t cap)
 {
-	int k;
+	size_t k;
 
 	if (strlen(hex) != 12 || cap < 18)
 		return -1;
@@ -374,7 +374,7 @@ int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 		set_s(&ix, "omci.debug", v <= 4 ? dbgname[v] : "off", X_DBGLVL);
 
 	/* runomci.sh get_omci_iot_vlan_cfg(). */
-	if ((v = num(x, X_VLAN_TYPE)) == 1) {
+	if (num(x, X_VLAN_TYPE) == 1) {
 		long long m = num(x, X_VLAN_MODE);
 
 		if (m == 0) {

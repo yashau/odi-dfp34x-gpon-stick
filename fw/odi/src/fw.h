@@ -37,8 +37,8 @@ struct banks {
 /* 0, or -1 with err set. */
 int fw_banks(const struct hw_ro *h, struct banks *b, char *err, size_t cap);
 
-int fw_install(const struct hw *h, int in_fd, const char *md5, FILE *out);
-int fw_commit(const struct hw *h, FILE *out);
-int fw_status(const struct hw_ro *h, FILE *out);
+int fw_install(const struct hw *h, int in_fd, const char *md5, FILE *o);
+int fw_commit(const struct hw *h, FILE *o);
+int fw_status(const struct hw_ro *h, FILE *o);
 
 #endif

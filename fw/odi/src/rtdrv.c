@@ -117,7 +117,7 @@ void rt_dec_serial(const uint8_t *buf, char out[13])
 	int k;
 
 	for (k = 0; k < 4; k++)
-		out[k] = buf[k] >= 0x20 && buf[k] < 0x7f ? (char)buf[k] : '?';
+		out[k] = (char)(buf[k] >= 0x20 && buf[k] < 0x7f ? buf[k] : '?'); /* ASCII */
 	snprintf(out + 4, 9, "%02X%02X%02X%02X", buf[4], buf[5], buf[6], buf[7]);
 }
 
@@ -322,8 +322,9 @@ int rt_trcv_value(int type, const uint8_t *raw, double *v)
 		}
 		*v = 10.0 * log10(w / 10000.0); /* dBm */
 		return 0;
+	default:
+		return -1;
 	}
-	return -1;
 }
 
 int rt_do_get(const struct rtio *io, enum rt_call c, uint8_t *buf)

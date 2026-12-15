@@ -35,7 +35,6 @@ struct cfg {
 };
 
 void cfg_init(struct cfg *c);
-void cfg_copy(struct cfg *dst, const struct cfg *src);
 
 /* Parse TOML text. name is used in messages ("odi.toml:12: ...").
  * Unknown keys are kept and, if warn is non-NULL, reported there.

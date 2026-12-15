@@ -2,6 +2,7 @@
  * RTDRV call not yet verified on a stick are tagged [unverified]. */
 #include "show.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -36,7 +37,7 @@ int env_load(const struct hw_ro *h, struct envpair *ep)
 {
 	static char mtd[2048];
 	static const char *const names[2] = { "\"env\"", "\"env2\"" };
-	char *line;
+	const char *line;
 	int k;
 
 	ep->found[0] = ep->found[1] = 0;
@@ -47,9 +48,9 @@ int env_load(const struct hw_ro *h, struct envpair *ep)
 	for (line = mtd; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
 		unsigned long size;
 		int idx;
-		char *nm;
+		const char *nm;
 
-		if (sscanf(line, "mtd%d: %lx", &idx, &size) != 2 || !(nm = strchr(line, '"')))
+		if (mtd_line(line, &idx, &size, &nm))
 			continue;
 		for (k = 0; k < 2; k++) {
 			size_t nl = strlen(names[k]);
@@ -119,7 +120,7 @@ static void pon_lines(const struct hw_ro *h, FILE *out)
 
 static void optic_value(const struct hw_ro *h, int type, const char *label, FILE *out)
 {
-	static const char *const unit[] = { "", "", "C", "V", "mA", "dBm", "dBm" };
+	static const char *const unit[RT_TRCV_NTYPES] = { "", "", "C", "V", "mA", "dBm", "dBm" };
 	uint8_t raw[24];
 	double v;
 	int rc;
@@ -133,14 +134,17 @@ static void optic_value(const struct hw_ro *h, int type, const char *label, FILE
 		int k;
 
 		for (k = 0; k < 24; k++)
-			s[k] = raw[k] >= 0x20 && raw[k] < 0x7f ? (char)raw[k] : 0;
+			s[k] = (char)(raw[k] >= 0x20 && raw[k] < 0x7f ? raw[k] : 0); /* ASCII */
 		s[24] = 0;
 		for (k = (int)strlen(s); k > 0 && s[k - 1] == ' '; k--)
 			s[k - 1] = 0;
 		fprintf(out, "%-12s%s%s\n", label, s, UNV(RT_TRCV));
 		return;
 	}
-	rt_trcv_value(type, raw, &v);
+	if (type >= RT_TRCV_NTYPES || rt_trcv_value(type, raw, &v)) {
+		fprintf(out, "%-12s(no scaling for type %d)\n", label, type);
+		return;
+	}
 	fprintf(out, "%-12s%.2f %s  (raw %02x%02x)%s\n", label, v, unit[type], raw[0], raw[1],
 		UNV(RT_TRCV));
 }
@@ -182,7 +186,7 @@ static void confirm_line(FILE *out)
 		if (!strncmp(buf, "state=", 6) && strncmp(buf + 6, "idle", 4))
 			armed = buf[6] == 'a' ? 1 : 2;
 		if (!strncmp(buf, "deadline=", 9))
-			deadline = atoll(buf + 9);
+			deadline = str_num(buf + 9, LLONG_MIN, LLONG_MAX);
 	}
 	fclose(f);
 	if (!armed)

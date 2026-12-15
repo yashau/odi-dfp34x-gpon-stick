@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -60,8 +61,10 @@ int lock_try_run(void)
 	if (fd < 0)
 		return -1;
 	if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
-		close(fd);
-		return errno == EWOULDBLOCK ? 1 : -1;
+		int busy = errno == EWOULDBLOCK;
+
+		close(fd); /* may change errno */
+		return busy ? 1 : -1;
 	}
 	lock_fd = fd;
 	return 0;
@@ -76,7 +79,7 @@ int daemon_pid(void)
 	if (!f)
 		return 0;
 	if (fgets(b, sizeof(b), f))
-		pid = atoi(b);
+		pid = (int)str_num(b, 0, INT_MAX);
 	fclose(f);
 	return pid > 0 && kill(pid, 0) == 0 ? pid : 0;
 }
@@ -147,17 +150,17 @@ void state_load(struct cstate *s)
 			s->st = !strncmp(line + 6, "armed", 5) ? CS_ARMED :
 				!strncmp(line + 6, "trial", 5) ? CS_TRIAL : CS_IDLE;
 		else if (!strncmp(line, "reboot=", 7))
-			s->reboot = atoi(line + 7);
+			s->reboot = (int)str_num(line + 7, 0, 1);
 		else if (!strncmp(line, "deadline=", 9))
-			s->deadline = atoll(line + 9);
+			s->deadline = str_num(line + 9, LLONG_MIN, LLONG_MAX);
 		else if (!strncmp(line, "timeout=", 8))
 			s->timeout = (unsigned)strtoul(line + 8, NULL, 10);
 		else if (!strncmp(line, "id=", 3))
 			s->id = (unsigned)strtoul(line + 3, NULL, 10);
 		else if (!strncmp(line, "mac=", 4))
-			s->mac = atoi(line + 4);
+			s->mac = (int)str_num(line + 4, 0, 1);
 		else if (!strncmp(line, "misses=", 7))
-			s->misses = atoi(line + 7);
+			s->misses = (int)str_num(line + 7, 0, INT_MAX);
 	}
 	fclose(f);
 }
@@ -187,7 +190,7 @@ int state_save(const struct cstate *s)
 }
 
 /* Carry out confirm-machine actions (s already stepped). */
-int run_actions(struct cstate *s, unsigned act, FILE *o)
+int run_actions(const struct cstate *s, unsigned act, FILE *o)
 {
 	int bad = 0;
 
@@ -269,13 +272,11 @@ int do_tick(FILE *o)
  * the confirm is resolved (`odi daemon` will take this over). */
 void spawn_timer(unsigned id)
 {
-	pid_t c;
-
 	if (getenv("ODI_NO_TIMER") || daemon_pid())
 		return; /* odi daemon runs the same check every 5 s */
 	fflush(NULL);
-	if ((c = fork()) != 0)
-		return;
+	if (fork() != 0)
+		return; /* the parent, or no child */
 	unlock_run(); /* the parent's lock must not outlive the parent */
 	setsid();
 	{
