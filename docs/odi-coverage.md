@@ -239,9 +239,9 @@ logic or stick verification first). Each batch is independent.
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 121 | 86 | 220 | 1259 | 1686 |
-| 2c3 | 118 | 76 | 212 | 970 | 1376 |
-| either (rows) | 131 | 99 | 220 | 1284 | 1734 |
+| 2iy3 | 123 | 86 | 220 | 1259 | 1688 |
+| 2c3 | 120 | 76 | 212 | 970 | 1378 |
+| either (rows) | 133 | 99 | 220 | 1284 | 1736 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -265,7 +265,7 @@ logic or stick verification first). Each batch is independent.
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
 | daemon | 1 | 2 | 0 | 6 |
-| odi | 4 | 0 | 0 | 0 |
+| odi | 6 | 0 | 0 | 0 |
 | serdes | 12 | 5 | 0 | 0 |
 | rtdrv | 17 | 34 | 194 | 945 |
 
@@ -412,6 +412,8 @@ logic or stick verification first). Each batch is independent.
 | `ssh.authorized_keys` | odi dropbear authorized_keys |
 | `management.gateway` | odi default route for management |
 | `switch.enforce_storm_control` | odi storm-control re-assert loop (examples rc.local) |
+| `system.trial_timeout` | odi trial guard: health deadline of a new bank |
+| `system.trial_omci` | odi trial guard: omci_app required for a healthy trial |
 | `switch.max_frame` | rtdrv rtk_switch_maxPktLenByPort_get, rtdrv rtk_switch_maxPktLenByPort_set |
 
 ### Class c: read-only state (odi show, metrics)
