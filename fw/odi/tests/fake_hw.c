@@ -4,9 +4,12 @@
 #include "fake_hw.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "../src/ubootenv.h"
 
@@ -43,7 +46,10 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_ALARM: rt_put32(b + 4, rt_be32(b) == 5 ? 1 : 0); break; /* SD raised */
 	case RT_SERIAL: memcpy(b, "ABCD\x12\x34\x56\x78", 8); break;
 	case RT_PON_MODE: rt_put32(b + 0x40, 1); break;
-	case RT_LINK: rt_put32(b + 0x44, 1); rt_put32(b + 0x48, 1); break;
+	case RT_LINK: /* FAKE_NOSYNC: signal without sync (CDR reset case) */
+		rt_put32(b + 0x44, 1);
+		rt_put32(b + 0x48, getenv("FAKE_NOSYNC") || fake.nosync ? 0 : 1);
+		break;
 	case RT_TRCV:
 		switch (rt_be32(b + 0x24)) {
 		case RT_TRCV_VENDOR: memcpy(b + 0x28, "VENDOR NAME     ", 16); break;
@@ -64,7 +70,9 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_PVID_GET: rt_put32(b + 0x44, 1); break;
 	case RT_METER_GET: rt_put32(b + 4, 1000); break;
 	case RT_METER_MODE_GET: rt_put32(b + 0x34, 1); break;
-	case RT_STORM_PORT_GET: rt_put32(b + 0xc, 1); break;
+	case RT_STORM_PORT_GET: /* every port/type enabled, unless the test says */
+		rt_put32(b + 0xc, getenv("FAKE_STORM_OFF") || fake.storm_off ? 0 : 1);
+		break;
 	case RT_STORM_IDX_GET: rt_put32(b + 0x1c, 7); break;
 	case RT_STORM_EN_GET: memcpy(b + 0x20, "\1\1\0\1\0\0\1", 7); break;
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
@@ -97,12 +105,39 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 
 static unsigned char envblob[1024];
 
+/* ODI_FAKE_ROOT/<path>, if that file exists. */
+static long root_file(const char *path, char *buf, unsigned long cap)
+{
+	const char *root = getenv("ODI_FAKE_ROOT");
+	char p[512];
+	long n = 0;
+	int fd;
+
+	if (!root)
+		return -ENOENT;
+	snprintf(p, sizeof(p), "%s%s", root, path);
+	if ((fd = open(p, O_RDONLY)) < 0)
+		return -errno;
+	while ((unsigned long)n < cap) {
+		ssize_t r = read(fd, buf + n, cap - (unsigned long)n);
+
+		if (r <= 0)
+			break;
+		n += r;
+	}
+	close(fd);
+	return n;
+}
+
 static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long cap)
 {
 	const char *s = NULL;
 	size_t n;
+	long r;
 
 	(void)ctx;
+	if ((r = root_file(path, buf, cap)) >= 0)
+		return r;
 	if (!strcmp(path, "/proc/lan_sds/lan_sds_cfg"))
 		s = "1\n";
 	else if (!strcmp(path, "/proc/mtd"))
@@ -110,11 +145,15 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 		    "mtd0: 00040000 00001000 \"boot\"\n"
 		    "mtd1: 00000400 00001000 \"env\"\n";
 	if (!strcmp(path, "/dev/mtd1")) {
+		/* FAKE_TRYACTIVE: sw_tryactive (stock: 2, no trial armed) */
 		static const char vars[] = "bootdelay=1\0sw_active=0\0sw_commit=0\0sw_version0=V1\0";
+		const char *ta = getenv("FAKE_TRYACTIVE");
 		uint32_t c;
 
 		memset(envblob, 0, sizeof(envblob));
 		memcpy(envblob + 4, vars, sizeof(vars));
+		if (ta)
+			snprintf((char *)envblob + 4 + sizeof(vars) - 1, 32, "sw_tryactive=%s", ta);
 		c = crc32_ieee(envblob + 4, sizeof(envblob) - 4);
 		envblob[0] = (unsigned char)c;
 		envblob[1] = (unsigned char)(c >> 8);
@@ -191,6 +230,92 @@ static int fk_reboot(void *ctx)
 	return 0;
 }
 
+static int fk_mount(void *ctx, const char *src, const char *dir, const char *type)
+{
+	char a[256];
+
+	(void)ctx;
+	snprintf(a, sizeof(a), "%s %s", src, type);
+	logf_("mount %s on %s", a, dir);
+	return getenv("FAKE_MOUNT_FAIL") ? -EINVAL : 0;
+}
+
+static int fk_insmod(void *ctx, const char *path)
+{
+	(void)ctx;
+	logf_("insmod %s%s", path, "");
+	return 0;
+}
+
+static int fk_run(void *ctx, char *const argv[])
+{
+	char line[512];
+	size_t o = 0;
+	int i;
+
+	(void)ctx;
+	line[0] = 0;
+	for (i = 0; argv[i] && o < sizeof(line) - 1; i++)
+		o += (size_t)snprintf(line + o, sizeof(line) - o, "%s%s", i ? " " : "", argv[i]);
+	logf_("run %s%s", line, "");
+	return getenv("FAKE_RUN_RC") ? atoi(getenv("FAKE_RUN_RC")) : 0;
+}
+
+static int fk_bridge(void *ctx, const char *br, const char *port, const unsigned char *mac,
+		     char *err, unsigned cap)
+{
+	char a[64], m[24] = "kernel";
+
+	(void)ctx;
+	(void)err;
+	(void)cap;
+	if (mac)
+		snprintf(m, sizeof(m), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2],
+			 mac[3], mac[4], mac[5]);
+	snprintf(a, sizeof(a), "%s %s", br, port);
+	logf_("bridge %s mac %s", a, m);
+	return 0;
+}
+
+static int fk_mtd_open(void *ctx, int num, int rw)
+{
+	const char *root = getenv("ODI_FAKE_ROOT");
+	char p[512];
+	int fd;
+
+	(void)ctx;
+	snprintf(p, sizeof(p), "%s/dev/mtd%d", root ? root : "", num);
+	fd = open(p, rw ? O_RDWR : O_RDONLY);
+	return fd < 0 ? -errno : fd;
+}
+
+static int fk_mtd_info(void *ctx, int fd, unsigned long *size, unsigned long *erase)
+{
+	struct stat st;
+
+	(void)ctx;
+	if (fstat(fd, &st) < 0)
+		return -errno;
+	*size = (unsigned long)st.st_size;
+	*erase = 0x1000;
+	return 0;
+}
+
+static int fk_mtd_erase(void *ctx, int fd, unsigned long off, unsigned long len)
+{
+	static char ff[0x1000];
+	unsigned long o;
+
+	(void)ctx;
+	memset(ff, 0xff, sizeof(ff));
+	if (off % sizeof(ff) || len % sizeof(ff))
+		return -EINVAL;
+	for (o = 0; o < len; o += sizeof(ff))
+		if (pwrite(fd, ff, sizeof(ff), (off_t)(off + o)) != (ssize_t)sizeof(ff))
+			return -EIO;
+	return 0;
+}
+
 struct hw *fake_hw(void)
 {
 	static struct hw h;
@@ -203,6 +328,13 @@ struct hw *fake_hw(void)
 	h.omci_restart = fk_omci_restart;
 	h.find_pid = fk_find_pid;
 	h.reboot = fk_reboot;
+	h.mount = fk_mount;
+	h.insmod = fk_insmod;
+	h.run = fk_run;
+	h.bridge = fk_bridge;
+	h.mtd_open = fk_mtd_open;
+	h.mtd_info = fk_mtd_info;
+	h.mtd_erase = fk_mtd_erase;
 	return &h;
 }
 
