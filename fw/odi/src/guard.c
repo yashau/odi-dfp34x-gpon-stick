@@ -57,8 +57,10 @@ int guard_load(struct gstate *g)
 		} else if (!strcmp(line, "bank")) {
 			g->bank = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "armed")) {
-			/* bounded so that armed + timeout cannot overflow */
-			g->armed = str_num(v, 0, LLONG_MAX - UINT_MAX);
+			/* may be negative (a young monotonic clock, or a test
+			 * faking elapsed time); bounded to +-2^62 so that
+			 * armed + timeout and now - armed cannot overflow */
+			g->armed = str_num(v, LLONG_MIN / 2, LLONG_MAX / 2);
 		} else if (!strcmp(line, "timeout")) {
 			g->timeout = (unsigned)str_num(v, 0, UINT_MAX);
 		} else if (!strcmp(line, "omci")) {
