@@ -17,6 +17,12 @@ Guidance for AI agents working on this repo or on an ODI DFP-34X stick.
   (`.gitattributes` enforces it). Check scripts with `sh -n`.
 - `stick/rc.local` stays generic; network-specific loops go in
   `examples/<network>-rc.local`.
+- `fw/odi` C code must pass `fw/lint.sh` (strict warnings, clang-tidy,
+  scan-build, cppcheck, GCC analyzer, sanitizers, Valgrind, fuzzing) and be
+  clang-formatted (`make -C fw/odi format`). Fix a finding at its cause. A
+  targeted cast, `NOLINT` or suppression needs a comment saying why it is
+  safe. A new parser of outside input gets a fuzz harness in `fw/odi/fuzz/`.
+  See `fw/README.md`.
 
 ## Talking to the stick
 
