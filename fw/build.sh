@@ -3,7 +3,9 @@
 #
 #   fw/build.sh           builder image if missing, then BusyBox, dropbear and
 #                         odi (after its host tests) into fw/out/, audit every
-#                         MIPS binary, qemu smoke test
+#                         MIPS binary, qemu smoke test, image assembler test
+#                         on a synthetic rootfs (fw/build-image.sh builds the
+#                         real image)
 #   fw/build.sh image     only make sure the builder image exists
 #   fw/build.sh tag       print the builder image's tag (a hash of fw/build/)
 #
@@ -40,8 +42,12 @@ esac
 
 ensure_image
 mkdir -p "$FW/out" "$FW/dl"
+# Reproducible: the version and every embedded timestamp (BusyBox's banner,
+# test-image's images) come from the commit, not the clock.
 ODI_VERSION=$(git -C "$FW" describe --always --dirty 2>/dev/null || echo dev)
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$FW" log -1 --format=%ct 2>/dev/null || echo 0)}
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp -e ODI_VERSION="$ODI_VERSION" \
+	-e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
 	-v "$FW:/repo/fw:ro" -v "$FW/out:/out" -v "$FW/dl:/dl" \
 	"$IMAGE" sh -euc '
 		S=/repo/fw/scripts
@@ -52,5 +58,6 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp -e ODI_VERSION="$ODI_VER
 		sh /repo/fw/build/audit.sh /out/*
 		sh $S/test-audit.sh
 		sh $S/smoke.sh
+		sh $S/test-image.sh
 	'
 ls -l "$FW/out"

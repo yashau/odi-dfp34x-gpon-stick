@@ -22,7 +22,9 @@ This:
    (`make -C fw/odi test`, under ASan and UBSan) and builds `fw/out/odi`;
 3. audits every binary in `fw/out/` (`fw/build/audit.sh`);
 4. checks the toolchain and audit themselves (`fw/scripts/test-audit.sh`);
-5. runs the binaries under qemu-user (`fw/scripts/smoke.sh`).
+5. runs the binaries under qemu-user (`fw/scripts/smoke.sh`);
+6. tests the image assembler on a synthetic stock rootfs
+   (`fw/scripts/test-image.sh`).
 
 `fw/build.sh image` only makes the image; `fw/build.sh tag` prints its tag.
 Downloads are cached in `fw/dl/`. CI (`.github/workflows/ci.yml`) runs the same
@@ -79,6 +81,37 @@ CI runs each group as its own job: static, sanitize, fuzz and coverage. The
 format check runs in the lint job, with mise. The
 lint image is cached the same way as the builder image. The coverage HTML and
 the fuzz logs are uploaded as artifacts.
+
+## Image
+
+```sh
+fw/build-image.sh <stock-rootfs-dump.bin> <authorized_keys> <rootfs.bin>
+```
+
+builds `fw/out/` and then the rootfs (docs/custom-firmware.md): it takes
+exactly the files listed in `fw/image/keep` (the vendor OMCI stack, its
+libraries and modules) from your own stock rootfs dump (the `r0` or `r1`
+partition, from `tools/stick-nc.py dump`), adds BusyBox, dropbear, odi (also
+installed as the `nv` and `flash` shims; the stock `nv` becomes `nv.real`) and
+`fw/image/root/` (inittab, `rcS`, `/etc` files), bakes `<authorized_keys>` in as
+`/etc/odi/authorized_keys`, and packs it as squashfs (LZMA, 128 KiB blocks).
+It fails if the image doesn't fit the 2512 KiB rootfs partition with 64 KiB
+to spare (`MIN_FREE`), and prints a size breakdown and the padded MD5 for
+`tools/flash-inactive-bank.sh`.
+
+Builds are reproducible: the binaries, and the image for a given dump and
+keys file, are byte-identical for the same commit. Embedded timestamps
+(BusyBox's banner, the squashfs) are `SOURCE_DATE_EPOCH`, which `fw/build.sh`
+and `fw/build-image.sh` set to the last commit's time unless it is set already;
+odi's version is `git describe --always --dirty`.
+
+`fw/scripts/check-image.sh` then checks the image: no web UI, telnetd, diag,
+configd, mib tools and the like; our three binaries pass the audit; every
+other ELF is from the keep list and finds its interpreter and NEEDED
+libraries. The tree is written to `<rootfs.bin>.tree`.
+
+**The image contains the vendor's binaries: never commit or publish it, nor the
+dump, nor anything taken out of it.**
 
 ## The CPU
 
