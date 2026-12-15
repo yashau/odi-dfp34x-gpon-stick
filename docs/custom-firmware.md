@@ -1123,10 +1123,12 @@ Settled by the coordinator (technical):
 
 ## Building
 
-Not part of this design: the build reuses [tools/dropbear/](../tools/dropbear/)
-(toolchain, musl patch) for `odi`, assembles the keep set from a dumped stock
-rootfs (no vendor files are committed), and packs it with
-`-comp lzma -b 131072 -all-root -no-xattrs`. Built images stay with whoever
+[fw/README.md](../fw/README.md) describes the build: `fw/build.sh` builds
+BusyBox, dropbear and `odi` with the RLX toolchain, and `fw/build-image.sh`
+assembles the keep set from the owner's dumped stock rootfs (no vendor files
+are committed) and packs it with `-comp lzma -b 131072 -all-root -no-xattrs`,
+reproducibly. [first-flash.md](first-flash.md) takes an image from a backup
+to a committed bank on a stick. Built images stay with whoever
 built them: they are never published or committed ([Decisions](#decisions)).
 `make -C fw/odi test` builds `odi` against a fake backend and runs the unit
 and CLI tests under ASan and UBSan on the host; `tests/boot.sh` runs `odi
