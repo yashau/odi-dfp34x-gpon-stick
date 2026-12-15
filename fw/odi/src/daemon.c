@@ -17,6 +17,9 @@
  *   every 10 s  storm control re-asserted if OMCI changed the port
  *               enables (switch.enforce_storm_control)
  *   every 60 s  fake-hwclock: the clock saved once a day (clock.h)
+ *   every pass  the status snapshot, events (syslog, SNMP traps) and the
+ *               host link drop, outside the lock (snmp_agent.c); SNMP
+ *               requests are answered as they come (poll)
  *
  * The applied config is re-read only when applied.toml changes. The
  * hardware is touched only under the run-directory lock (skipped for a
@@ -38,7 +41,9 @@
 #include "clock.h"
 #include "ctl.h"
 #include "dns.h"
+#include "events.h"
 #include "logd.h"
+#include "snmp_agent.h"
 #include "sntp.h"
 #include "util.h"
 
@@ -68,14 +73,15 @@ static void on_sync(void)
 	logs.tq = LT_SYNCED;
 }
 
-static void reload(struct dstate *d, FILE *o)
+/* Returns 1 when applied.toml was (re)read. */
+static int reload(struct dstate *d, FILE *o)
 {
 	struct stat st;
 	long long m = stat(odi_path(P_APPLIED), &st) == 0 ? (long long)st.st_mtime * 1000000000LL +
 								 st.st_mtim.tv_nsec : -1;
 
 	if (d->have_cfg && m == d->applied_mtime)
-		return;
+		return 0;
 	if (load_applied(&ca) < 0) {
 		fprintf(o, "odi daemon: applied config unreadable; using defaults\n");
 		cfg_init(&ca);
@@ -87,6 +93,7 @@ static void reload(struct dstate *d, FILE *o)
 	if (dns_write_resolv(&dns))
 		fprintf(o, "odi daemon: %s: %s\n", odi_path(P_RESOLV), strerror(errno));
 	sntp_config(&ntp, &ca);
+	return 1;
 }
 
 static void pass_pon_state(const struct hw *h, struct dstate *d)
@@ -134,9 +141,12 @@ static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate 
 
 	if (!*cfg_str(&ca, K("identity.gpon_sn")) || (s->st == CS_TRIAL && s->mac)) {
 		d->omci_gone = 0;
+		ev_stat.omci_pid = -1; /* not supervised: not reported */
 		return;
 	}
-	if (h->find_pid(h->ctx, "omci_app") > 0) {
+	ev_stat.omci_pid = h->find_pid(h->ctx, "omci_app");
+	ev_stat.omci_checks++; /* events.c: a new check to look at */
+	if (ev_stat.omci_pid > 0) {
 		d->omci_gone = 0;
 		return;
 	}
@@ -144,6 +154,7 @@ static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate 
 		return;
 	fprintf(o, "odi daemon: omci_app is not running; starting it\n");
 	apply_omci(&ca, h, o);
+	ev_stat.omci_restarts++;
 	d->last_restart = now;
 	d->omci_gone = 0;
 }
@@ -166,9 +177,11 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 {
 	long long now = mono_ms();
 	struct cstate s;
+	int locked = 0, reloaded = 0;
 
 	if (lock_try_run() == 0) {
-		reload(d, o);
+		locked = 1;
+		reloaded = reload(d, o);
 		state_load(&s);
 		if (n % 2 == 0) {
 			pass_link(h, d, o);
@@ -185,6 +198,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 			pass_storm(h, o);
 		unlock_run();
 	}
+	agent_pass(h, n, locked ? &s : NULL, reloaded, o);
 	dns_tick(&dns, now);
 	sntp_tick(&ntp, h, &dns, now);
 	if (n % 60 == 0 && clock_save(h, 1) > 0)
@@ -201,6 +215,10 @@ static void input(const struct hw *h, struct pollfd *pf, int n)
 			continue;
 		if (logd_input(&logs, pf[k].fd))
 			continue;
+		if (pf[k].fd == agent_fd()) {
+			agent_input();
+			continue;
+		}
 		if (pf[k].fd == ntp.fd) {
 			if (sntp_input(&ntp, h, mono_ms()) && clock_save(h, 1) > 0)
 				odi_log(LS_INFO, "clock", NULL, "clock saved to %s", odi_path(P_CLOCK));
@@ -224,7 +242,7 @@ static long long tick_ms(int passes)
 int odi_daemon(const struct hw *h, int passes, FILE *echo)
 {
 	struct dstate d;
-	struct pollfd pf[3 + DNS_MAX_NAMES + 1];
+	struct pollfd pf[3 + DNS_MAX_NAMES + 2];
 	struct tstate t;
 	long long tick = tick_ms(passes), next;
 	char pid[16];
@@ -254,6 +272,7 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 	ntp.synced = t.st == TS_SYNCED; /* a restarted daemon: slew from now on */
 	logd_start(&logs, h, &ca, o);
 	fprintf(o, "odi daemon: started\n");
+	agent_start(h, o);
 	next = mono_ms();
 	for (n = 1; !stop && (!passes || n <= passes);) {
 		long long now = mono_ms();
@@ -262,6 +281,11 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 		np += dns_pollfds(&dns, pf + np, DNS_MAX_NAMES);
 		if (ntp.fd >= 0) {
 			pf[np].fd = ntp.fd;
+			pf[np].events = POLLIN;
+			pf[np++].revents = 0;
+		}
+		if (agent_fd() >= 0) {
+			pf[np].fd = agent_fd();
 			pf[np].events = POLLIN;
 			pf[np++].revents = 0;
 		}
@@ -275,6 +299,7 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 		}
 		logd_forward(&logs, &dns, mono_ms());
 	}
+	agent_stop(h, o);
 	unlink(odi_path(P_DAEMONPID));
 	fprintf(o, "odi daemon: stopped\n");
 	fclose(o);

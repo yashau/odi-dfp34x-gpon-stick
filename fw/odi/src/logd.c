@@ -30,8 +30,14 @@ static void stamp(struct logd *l, struct lrec *r, long long kts_ms)
 	}
 }
 
+static FILE *echo_to;
+
 static void sink(struct lrec *r)
 {
+	if (echo_to) { /* --foreground, --passes: what goes in, on stderr */
+		fprintf(echo_to, "%s%s%s\n", r->msg, r->sd[0] ? " " : "", r->sd);
+		fflush(echo_to);
+	}
 	if (!cur || !cur->ring.map)
 		return;
 	stamp(cur, r, -1);
@@ -76,13 +82,13 @@ int logd_start(struct logd *l, const struct hw *h, const struct cfg *c, FILE *er
 	tstate_load(&t);
 	l->tq = t.st == TS_SYNCED ? LT_SYNCED : t.st == TS_RESTORED ? LT_RESTORED : 0;
 	l->ring_kb = (unsigned)cfg_int(c, K("log.ring_kb"));
+	cur = l;
+	odi_log_sink = sink; /* also without a ring: the echo, and no loop through /dev/log */
 	if (ring_open(&l->ring, odi_path(P_LOGRING), l->ring_kb * 1024, &l->fresh) < 0) {
 		fprintf(err, "odi daemon: %s: %s; no log ring\n", odi_path(P_LOGRING), strerror(errno));
 		l->ring.map = NULL;
 		return -1;
 	}
-	cur = l;
-	odi_log_sink = sink;
 	l->devlog = open_devlog(sys_path(SP_DEVLOG), err);
 	p = sys_path(SP_PROCKMSG);
 	if ((l->kmsg = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0 && errno != ENOENT)
@@ -340,7 +346,6 @@ void logd_stop(struct logd *l)
 
 /* ---- the daemon's stdout ---- */
 
-static FILE *echo_to;
 static char sbuf[LOG_MSG_MAX + 1];
 static size_t sn;
 
@@ -356,11 +361,6 @@ static ssize_t swrite(void *c, const char *b, size_t n)
 				continue;
 		}
 		sbuf[sn] = 0;
-		if (echo_to) {
-			fputs(sbuf, echo_to);
-			fputc('\n', echo_to);
-			fflush(echo_to);
-		}
 		odi_log(LS_INFO, NULL, NULL, "%s", sbuf);
 		sn = 0;
 	}

@@ -45,12 +45,13 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	if (k == RT_NCALLS || rt_calls[k].len != len)
 		return -EINVAL;
 	switch (k) {
-	case RT_PON_STATUS: { /* O5, or ODI_FAKE_ROOT/fake/pon_state */
+	case RT_PON_STATUS: { /* fake.pon, ODI_FAKE_ROOT/fake/pon_state, $FAKE_PON, or O5 */
 		char st[8];
-		long n = root_file("/fake/pon_state", st, sizeof(st) - 1);
+		long n = fake.pon ? 0 : root_file("/fake/pon_state", st, sizeof(st) - 1);
 
 		st[n > 0 ? n : 0] = 0;
-		rt_put32(b, n > 0 ? (uint32_t)atoi(st) : 5);
+		rt_put32(b, fake.pon ? (uint32_t)fake.pon : n > 0 ? (uint32_t)atoi(st) :
+			 getenv("FAKE_PON") ? (uint32_t)atoi(getenv("FAKE_PON")) : 5);
 		break;
 	}
 	case RT_ALARM: rt_put32(b + 4, rt_be32(b) == 5 ? 1 : 0); break; /* SD raised */
@@ -87,6 +88,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_STORM_EN_GET: memcpy(b + 0x20, "\1\1\0\1\0\0\1", 7); break;
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
 	case RT_DEVINFO: rt_put32(b + 0xb4, fake.meters ? fake.meters : 8); break;
+	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
 	}
 	return 0;
 }
@@ -107,6 +109,8 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 		memcpy(fake.sets[fake.nsets].buf, buf, len);
 		fake.nsets++;
 	}
+	if (k == RT_PORT_ADMIN_SET && rt_be32((const uint8_t *)buf) == RT_PORT_LAN)
+		fake.port_down = !rt_be32((const uint8_t *)buf + 0x18);
 	snprintf(a, sizeof(a), "%d", opt);
 	snprintf(h, sizeof(h), "%u", len);
 	logf_("set %s len %s", a, h);

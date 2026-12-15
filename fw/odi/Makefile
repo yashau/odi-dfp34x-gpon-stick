@@ -14,11 +14,16 @@ LDFLAGS ?=
 WARN = -std=c99 -D_GNU_SOURCE -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
        -Wmissing-prototypes -Wformat=2 -Wno-format-nonliteral
 SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1
+# Test builds (the fake backend) never touch the host's /dev/log,
+# /proc/kmsg or /dev/kmsg: sys_path() defaults to files in the run
+# directory there (ODI_DEVLOG and friends point elsewhere).
+FAKE = -DODI_FAKE_HW
 
 LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/ctl.c \
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
       src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c src/clock.c src/log.c \
-      src/logd.c src/dns.c src/sntp.c
+      src/logd.c src/dns.c src/sntp.c src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c \
+      src/events.c
 HDR = $(wildcard src/*.h)
 
 all: odi
@@ -28,12 +33,13 @@ odi: $(LIB) src/main.c src/hw_linux.c $(HDR)
 
 # odi with the fake backend, for the CLI tests.
 odi-host: $(LIB) src/main.c src/hw_linux.c tests/fake_hw.c $(HDR) tests/fake_hw.h
-	$(HOSTCC) $(SAN) $(WARN) -DODI_FAKE_HW -o $@ $(LIB) src/main.c src/hw_linux.c tests/fake_hw.c -lm
+	$(HOSTCC) $(SAN) $(WARN) $(FAKE) -o $@ $(LIB) src/main.c src/hw_linux.c tests/fake_hw.c -lm
 
 UNIT = tests/unit.c tests/unit_net.c tests/fake_hw.c
 
-unit: $(LIB) $(UNIT) $(HDR) tests/fake_hw.h tests/check.h
-	$(HOSTCC) $(SAN) $(WARN) -Wno-missing-prototypes -DODI_FAKE_HW -o $@ $(LIB) $(UNIT) -lm
+# unit.c includes unit_snmp.c
+unit: $(LIB) $(UNIT) tests/unit_snmp.c $(HDR) tests/fake_hw.h tests/check.h
+	$(HOSTCC) $(SAN) $(WARN) -Wno-missing-prototypes $(FAKE) -o $@ $(LIB) $(UNIT) -lm
 
 test: unit odi-host odi
 	./unit
