@@ -80,6 +80,17 @@ for no in /bin/boa /bin/diag /bin/configd /home/httpd /lib/libmib.so; do
 	if [ -f "$tree" ] && awk '{ print $2 }' "$tree" | grep -qx "$no"; then fail "lacks $no"; else pass "lacks $no"; fi
 done
 
+# Reproducible: a second assembly, later and under another umask, gives the
+# same bytes.
+sleep 2
+if (umask 077 && sh "$A" "$D/dump.bin" "$D/keys" "$D/again.bin") > "$D/again.log" 2>&1 &&
+	[ "$(sha256sum < "$D/rootfs.bin")" = "$(sha256sum < "$D/again.bin")" ]; then
+	pass "reproducible ($(sha256sum < "$D/rootfs.bin" | cut -c1-16))"
+else
+	cat "$D/again.log" >&2
+	fail "reproducible: $(sha256sum "$D/rootfs.bin" "$D/again.bin" | cut -c1-16 | tr '\n' ' ')"
+fi
+
 # The checks must catch a keep list that ships something dropped, and one
 # that drops a library a vendor binary needs.
 for bad in bin/diag lib/libmib.so bin/telnetd home/httpd/web/index.html; do

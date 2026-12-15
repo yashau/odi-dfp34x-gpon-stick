@@ -530,6 +530,8 @@ both	odi	dropbear port	a	ssh.port	-	-	-	-	-	-	new firmware
 both	odi	dropbear authorized_keys	a	ssh.authorized_keys	-	-	-	-	-	-	new firmware
 both	odi	default route for management	a	management.gateway	-	-	-	-	-	-	new firmware
 both	odi	storm-control re-assert loop (examples rc.local)	a	switch.enforce_storm_control	-	-	-	-	-	-	Calix case
+both	odi	trial guard: health deadline of a new bank	a	system.trial_timeout	-	-	-	-	-	-	new firmware (trial guard)
+both	odi	trial guard: omci_app required for a healthy trial	a	system.trial_omci	-	-	-	-	-	-	new firmware (trial guard)
 2iy3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (also writes register 0x021808 = 0x70e0, which odi does not: backend gap); status page 1000Mbps
 2c3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (+ the same register write); no speed shown by the 2C3 boa
 2iy3	serdes	LAN_SDS_MODE 2	b	host.sds_mode:mode2	enum value	adds mode2 (LAN_SDS_MODE 2)	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	no evidence in the 2IY3 rootfs; unconfirmed, for the stick tester

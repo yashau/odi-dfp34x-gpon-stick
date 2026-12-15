@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "apply.h"
+#include "guard.h"
 #include "ctl.h"
 #include "import.h"
 #include "omci.h"
@@ -212,7 +213,37 @@ static int parse_mac(const char *s, unsigned char m[6])
 	return 0;
 }
 
-int odi_init(const struct hw *h, FILE *o)
+/* 0. A trial boot of a new bank: the guard goes up before anything else
+ * can hang or fail, with the defaults until the config is loaded. */
+static int step_guard(const struct hw *h, FILE *o)
+{
+	struct hw_ro ro = hw_readonly(h);
+	const struct cfg *d = cfg_defaults();
+	char e[128];
+	int bank, t;
+
+	unlink(odi_path(P_GUARD));
+	unlink(odi_path(P_INITDONE));
+	t = guard_trial(&ro, &bank, e, sizeof(e));
+	if (t == 0)
+		return 0;
+	STEP(o, "trial guard");
+	if (t < 0) {
+		fprintf(o, "odi init:   cannot tell whether this is a trial boot: %s\n", e);
+		return 1;
+	}
+	if (guard_arm(h, bank, (unsigned)cfg_int(d, K("system.trial_timeout")),
+		      (int)cfg_int(d, K("system.trial_omci")), (int)cfg_int(d, K("ssh.port")))) {
+		fprintf(o, "odi init:   trial boot of bank %d, but the guard did not start: %s\n", bank,
+			strerror(errno));
+		return 1;
+	}
+	fprintf(o, "odi init:   trial boot of bank %d: rebooting to the committed bank unless "
+		   "healthy in time\n", bank);
+	return 0;
+}
+
+static int init_steps(const struct hw *h, FILE *o)
 {
 	struct cfg *c = &ca;
 	struct omci_argv av;
@@ -223,12 +254,15 @@ int odi_init(const struct hw *h, FILE *o)
 	setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts", 0);
 	if (ensure_dir(odi_path(P_RUNDIR)))
 		return bad(o, odi_path(P_RUNDIR), errno);
+	fails += step_guard(h, o);
 
 	cfg_ok = step_config_fs(h, o) == 0;
 	fails += !cfg_ok;
 	if ((r = step_config(h, o, cfg_ok, c)) < 0)
 		return -1;
 	fails += r;
+	guard_configure((unsigned)cfg_int(c, K("system.trial_timeout")),
+			(int)cfg_int(c, K("system.trial_omci")), (int)cfg_int(c, K("ssh.port")));
 
 	STEP(o, "host SerDes");
 	snprintf(num, sizeof(num), "%d", sds_mode_value(cfg_str(c, K("host.sds_mode"))));
@@ -301,12 +335,24 @@ int odi_init(const struct hw *h, FILE *o)
 		}
 	}
 
+	/* Last, after the guard: until this flag is set, a hang is the
+	 * hardware watchdog's (U-Boot arms it for a trial boot). */
 	if (cfg_int(c, K("system.watchdog"))) {
 		STEP(o, "watchdog");
 		fails += wproc(h, o, "/proc/watchdog/watchdog_flag", "1");
 	}
 	fprintf(o, "odi init: done, %d failure%s\n", fails, fails == 1 ? "" : "s");
 	return fails;
+}
+
+int odi_init(const struct hw *h, FILE *o)
+{
+	int rc = init_steps(h, o);
+
+	/* The guard reboots a trial boot at once for anything but 0. */
+	fflush(o);
+	guard_init_done(rc < 0 ? 255 : rc);
+	return rc;
 }
 
 int odi_sshd(const struct hw *h)
