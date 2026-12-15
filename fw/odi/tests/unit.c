@@ -1508,12 +1508,15 @@ static void test_guard_state(void)
 	g.timeout = 180;
 	g.port = 22;
 	g.armed = -1000;
-	CHECK(guard_save(&g) == 0 && guard_load(&b) == 0);
+	CHECK(guard_save(&g) == 0);
+	CHECK(guard_load(&b) == 0);
 	CHECK(b.st == G_ARMED && b.bank == 1 && b.timeout == 180 && b.port == 22 && b.armed == -1000);
 	g.armed = LLONG_MAX;
-	CHECK(guard_save(&g) == 0 && guard_load(&b) == 0 && b.armed == LLONG_MAX / 2);
+	CHECK(guard_save(&g) == 0);
+	CHECK(guard_load(&b) == 0 && b.armed == LLONG_MAX / 2);
 	g.armed = LLONG_MIN;
-	CHECK(guard_save(&g) == 0 && guard_load(&b) == 0 && b.armed == LLONG_MIN / 2);
+	CHECK(guard_save(&g) == 0);
+	CHECK(guard_load(&b) == 0 && b.armed == LLONG_MIN / 2);
 	unlink(odi_path(P_GUARD));
 	rmdir(dir);
 }
