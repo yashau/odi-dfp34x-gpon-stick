@@ -40,6 +40,8 @@ int env_load(const struct hw_ro *h, struct envpair *ep)
 	const char *line;
 	int k;
 
+	/* cppcheck-suppress ctunullpointerOutOfMemory ; callers pass a static or an mmap() checked
+	 * against MAP_FAILED, which cppcheck models as a malloc that may return NULL */
 	ep->found[0] = ep->found[1] = 0;
 	ep->e[0].hdr = ep->e[1].hdr = 0;
 	ep->pick = -1;

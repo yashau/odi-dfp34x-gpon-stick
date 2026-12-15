@@ -1493,7 +1493,8 @@ static void test_storm_drift(void)
 	CHECK(storm_drift(&c1, &h->rt.ro) == 8);
 }
 
-#include "unit_snmp.c"
+/* The SNMP tests share CHECK and the counters: one translation unit. */
+#include "unit_snmp.c" /* NOLINT(bugprone-suspicious-include) */
 
 int main(void)
 {

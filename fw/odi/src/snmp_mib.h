@@ -35,7 +35,7 @@ struct mib_ctx {
 /* Answer one request datagram into out. Returns the response length,
  * or 0 to send nothing (malformed, wrong version or community, not a
  * request). */
-size_t snmp_answer(const uint8_t *req, size_t len, uint8_t *out, size_t cap,
+size_t snmp_answer(const uint8_t *in, size_t len, uint8_t *out, size_t cap,
 		   const struct mib_ctx *c);
 
 /* Encode an SNMPv2-Trap for event ev (sysUpTime.0, snmpTrapOID.0, then
@@ -43,8 +43,11 @@ size_t snmp_answer(const uint8_t *req, size_t len, uint8_t *out, size_t cap,
 size_t snmp_trap(uint8_t *out, size_t cap, const struct mib_ctx *c, const struct ev *ev,
 		 int32_t reqid);
 
-/* For tests: the number of table entries and the OID of entry i. */
+#ifdef ODI_FAKE_HW
+/* For tests (not in the stick's binary): the number of table entries and
+ * the OID of entry i. */
 int mib_size(void);
 void mib_oid(int i, struct snmp_oid *o);
+#endif
 
 #endif

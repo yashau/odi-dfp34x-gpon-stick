@@ -56,7 +56,7 @@ extern struct odi_stat ev_stat;
 /* Notifications: the last arc under odiNotifications.0 (ODI-MIB). */
 enum {
 	TRAP_COLDSTART = 0, /* SNMPv2-MIB coldStart, not ours */
-	TRAP_GPON_DOWN = 1, TRAP_GPON_UP, TRAP_ALARM_RAISED, TRAP_ALARM_CLEARED,
+	TRAP_GPON_DOWN, TRAP_GPON_UP, TRAP_ALARM_RAISED, TRAP_ALARM_CLEARED,
 	TRAP_OMCI_DOWN, TRAP_OMCI_UP, TRAP_CONFIG_ROLLBACK, TRAP_RX_LOW, TRAP_RX_NORMAL,
 	TRAP_LINK_DROPPED, TRAP_LINK_RESTORED, TRAP_N
 };
@@ -67,7 +67,8 @@ struct ev {
 	uint32_t repeat;  /* 0 first report, n the n-th repeat */
 };
 
-/* Conditions with a raised/cleared state. */
+/* Conditions with a raised/cleared state. EC_ALARM.. is a range of 7. */
+/* NOLINTNEXTLINE(cert-int09-c) */
 enum { EC_GPON, EC_ALARM, EC_OMCI = EC_ALARM + 7, EC_RXLOW, EC_LINK, EC_N };
 
 struct ev_det {

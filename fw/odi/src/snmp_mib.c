@@ -5,7 +5,8 @@
 
 #include "confirm.h"
 
-/* Object ids; the table maps them to OIDs. */
+/* Object ids; the table maps them to OIDs. G_ALARM.. is a range of 7. */
+/* NOLINTNEXTLINE(cert-int09-c) */
 enum {
 	SYS_DESCR = 1, SYS_OBJECTID, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION,
 	G_STATE, G_DURATION, G_LASTCHANGE, G_ALARM, /* 7 alarms: G_ALARM + type - 1 */
@@ -61,6 +62,7 @@ static void ent_oid(const struct ent *e, struct snmp_oid *o)
 	o->a[o->n++] = 0;
 }
 
+#ifdef ODI_FAKE_HW
 int mib_size(void)
 {
 	return NTAB;
@@ -70,6 +72,7 @@ void mib_oid(int i, struct snmp_oid *o)
 {
 	ent_oid(&tab[i], o);
 }
+#endif
 
 static void v_int(struct snmp_val *v, int64_t i)
 {
@@ -109,7 +112,7 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 	if (id >= G_ALARM && id < G_ALARM + 7) {
 		if (s->alarm_rc)
 			return -1;
-		v_bool(v, s->alarms >> (id - G_ALARM + 1) & 1);
+		v_bool(v, (s->alarms >> (id - G_ALARM + 1) & 1) != 0);
 		return 0;
 	}
 	switch (id) {
@@ -141,7 +144,7 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 	case G_SYNC:
 		if (s->link_rc)
 			return -1;
-		v_bool(v, id == G_SD ? s->sd : s->sync);
+		v_bool(v, (id == G_SD ? s->sd : s->sync) != 0);
 		break;
 	case G_INOCT:
 	case G_OUTOCT:

@@ -109,6 +109,6 @@ struct snmp_hdr {
 void snmp_enc_head(struct snmp_enc *e, struct snmp_hdr *h, const void *comm, size_t commlen,
 		   uint8_t pdu, int32_t reqid, int32_t e1, int32_t e2);
 /* Closes what snmp_enc_head opened; the message length, or 0 on error. */
-size_t snmp_enc_tail(struct snmp_enc *e, struct snmp_hdr *h);
+size_t snmp_enc_tail(struct snmp_enc *e, const struct snmp_hdr *h);
 
 #endif
