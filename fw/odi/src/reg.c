@@ -1,0 +1,341 @@
+/* The key registry (docs/custom-firmware.md, "Config model" and "Knob
+ * catalogue"): the v1 knobs, plus the read-only identity keys. */
+#include "reg.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char *const en_olt_mode[] = { "generic", "huawei", "zte", "custom", NULL };
+const char *const en_omci_log[] = { "off", "raw", "parsed", "both", NULL };
+const char *const en_omci_debug[] = { "off", "err", "warn", "info", "dbg", NULL };
+const char *const en_vlan_mode[] = { "auto", "transparent", "pvid", NULL };
+/* LAN_SDS_MODE 1, 3 and 7 are known; 4-6 are the 2.5G modes, not yet
+ * told apart (README "SFP host interface"), so they keep their numbers. */
+const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force",
+				    "mode4", "mode5", "mode6", NULL };
+static const int sds_values[] = { 1, 3, 7, 4, 5, 6 };
+const char *const en_storm_unit[] = { "pps", "kbps", NULL };
+
+static int msg(char *m, size_t cap, const char *s)
+{
+	snprintf(m, cap, "%s", s);
+	return -1;
+}
+
+int chk_printable(const char *s, char *m, size_t cap)
+{
+	for (; *s; s++)
+		if ((unsigned char)*s < 0x20 || (unsigned char)*s >= 0x7f)
+			return msg(m, cap, "only printable ASCII is allowed");
+	return 0;
+}
+
+static int chk_token(const char *s, char *m, size_t cap)
+{
+	for (; *s; s++)
+		if ((unsigned char)*s <= 0x20 || (unsigned char)*s >= 0x7f)
+			return msg(m, cap, "only printable ASCII without spaces is allowed");
+	return 0;
+}
+
+static int ishex(int c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+/* GPON serial: 4-character vendor ID + 8 hex digits, or empty (unset). */
+int chk_gpon_sn(const char *s, char *m, size_t cap)
+{
+	int k;
+
+	if (!*s)
+		return 0;
+	if (strlen(s) != 12)
+		return msg(m, cap, "must be 4 vendor letters and 8 hex digits, e.g. ABCD1234abcd");
+	for (k = 0; k < 4; k++)
+		if (s[k] < 'A' || s[k] > 'Z')
+			return msg(m, cap, "the vendor part must be 4 capital letters");
+	for (; k < 12; k++)
+		if (!ishex((unsigned char)s[k]))
+			return msg(m, cap, "the serial part must be 8 hex digits");
+	return 0;
+}
+
+int chk_vendor_id(const char *s, char *m, size_t cap)
+{
+	int k;
+
+	if (!*s)
+		return 0;
+	if (strlen(s) != 4)
+		return msg(m, cap, "must be 4 capital letters (or empty: from gpon_sn)");
+	for (k = 0; k < 4; k++)
+		if (s[k] < 'A' || s[k] > 'Z')
+			return msg(m, cap, "must be 4 capital letters (or empty: from gpon_sn)");
+	return 0;
+}
+
+int chk_mac(const char *s, char *m, size_t cap)
+{
+	int k;
+
+	if (!strcmp(s, "auto"))
+		return 0;
+	if (strlen(s) != 17)
+		return msg(m, cap, "must be \"auto\" or aa:bb:cc:dd:ee:ff");
+	for (k = 0; k < 17; k++) {
+		if (k % 3 == 2 ? s[k] != ':' : !ishex((unsigned char)s[k]))
+			return msg(m, cap, "must be \"auto\" or aa:bb:cc:dd:ee:ff");
+	}
+	if (strtol(s, NULL, 16) & 1)
+		return msg(m, cap, "multicast MAC address");
+	return 0;
+}
+
+int chk_mac_key(const char *s, char *m, size_t cap)
+{
+	if (!strcmp(s, "auto"))
+		return 0;
+	for (; *s; s++)
+		if (!ishex((unsigned char)*s))
+			return msg(m, cap, "must be \"auto\" or hex digits");
+	return 0;
+}
+
+int parse_ipv4(const char *s, unsigned long *out)
+{
+	unsigned long a = 0;
+	int part, n;
+
+	for (part = 0; part < 4; part++) {
+		unsigned v = 0;
+
+		for (n = 0; *s >= '0' && *s <= '9'; s++, n++) {
+			if (n == 1 && v == 0)
+				return -1; /* leading zero */
+			v = v * 10 + (unsigned)(*s - '0');
+			if (v > 255)
+				return -1;
+		}
+		if (!n)
+			return -1;
+		a = (a << 8) | v;
+		if (part < 3 && *s++ != '.')
+			return -1;
+	}
+	if (*s)
+		return -1;
+	*out = a;
+	return 0;
+}
+
+int parse_cidr(const char *s, unsigned long *addr, int *prefix)
+{
+	char ip[16];
+	const char *sl = strchr(s, '/');
+	size_t n;
+	int p = 0, nd = 0;
+
+	if (!sl || (n = (size_t)(sl - s)) >= sizeof(ip))
+		return -1;
+	memcpy(ip, s, n);
+	ip[n] = 0;
+	if (parse_ipv4(ip, addr))
+		return -1;
+	for (sl++; *sl >= '0' && *sl <= '9' && nd < 3; sl++, nd++)
+		p = p * 10 + (*sl - '0');
+	if (!nd || *sl || p < 1 || p > 32)
+		return -1;
+	*prefix = p;
+	return 0;
+}
+
+int chk_cidr(const char *s, char *m, size_t cap)
+{
+	unsigned long a, mask;
+	int p;
+
+	if (parse_cidr(s, &a, &p))
+		return msg(m, cap, "must be an IPv4 address with prefix, e.g. 192.168.1.1/24");
+	mask = p == 32 ? 0xffffffffUL : (0xffffffffUL << (32 - p)) & 0xffffffffUL;
+	if (p <= 30 && ((a & ~mask & 0xffffffffUL) == 0 ||
+			(a & ~mask & 0xffffffffUL) == (~mask & 0xffffffffUL)))
+		return msg(m, cap, "is the network or broadcast address of its prefix");
+	if ((a >> 24) == 0 || (a >> 24) == 127 || (a >> 24) >= 224)
+		return msg(m, cap, "not a usable unicast address");
+	return 0;
+}
+
+int chk_ipv4_or_empty(const char *s, char *m, size_t cap)
+{
+	unsigned long a;
+
+	if (!*s || !parse_ipv4(s, &a))
+		return 0;
+	return msg(m, cap, "must be an IPv4 address or empty");
+}
+
+/* One authorized_keys line: "<type> <base64> [comment]", no options. */
+int chk_ssh_key(const char *s, char *m, size_t cap)
+{
+	static const char *const types[] = {
+		"ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-nistp256 ",
+		"ecdsa-sha2-nistp384 ", "ecdsa-sha2-nistp521 ", NULL
+	};
+	const char *b;
+	int k, n = 0;
+
+	if (chk_printable(s, m, cap))
+		return -1;
+	for (k = 0; types[k]; k++)
+		if (!strncmp(s, types[k], strlen(types[k])))
+			break;
+	if (!types[k])
+		return msg(m, cap, "must start with ssh-ed25519, ssh-rsa or ecdsa-sha2-nistp*");
+	for (b = s + strlen(types[k]); *b && *b != ' '; b++, n++)
+		if (!((*b >= 'A' && *b <= 'Z') || (*b >= 'a' && *b <= 'z') ||
+		      (*b >= '0' && *b <= '9') || *b == '+' || *b == '/' || *b == '='))
+			return msg(m, cap, "the key body is not base64");
+	if (n < 16)
+		return msg(m, cap, "the key body is missing or too short");
+	return 0;
+}
+
+int chk_port_name(const char *s, char *m, size_t cap)
+{
+	if (!strcmp(s, "lan") || !strcmp(s, "pon"))
+		return 0;
+	return msg(m, cap, "ports are \"lan\" and \"pon\"");
+}
+
+int enum_index(const char *const *names, const char *s)
+{
+	int k;
+
+	for (k = 0; names[k]; k++)
+		if (!strcmp(names[k], s))
+			return k;
+	return -1;
+}
+
+int sds_mode_value(const char *name)
+{
+	int k = enum_index(en_sds_mode, name);
+
+	return k < 0 ? -1 : sds_values[k];
+}
+
+const char *reg_class_name(int c)
+{
+	return c == AC_LIVE ? "live" : c == AC_OMCI ? "omci-restart" :
+	       c == AC_REBOOT ? "reboot" : "?";
+}
+
+#define S(p, cls, bk, fl, len, chk, def, help) \
+	{ p, VT_STR, cls, bk, fl, 0, 0, len, NULL, chk, def, help }
+#define I(p, cls, bk, fl, lo, hi, def, help) \
+	{ p, VT_INT, cls, bk, fl, lo, hi, 0, NULL, NULL, def, help }
+#define B(p, cls, bk, fl, def, help) \
+	{ p, VT_BOOL, cls, bk, fl, 0, 1, 0, NULL, NULL, def, help }
+#define E(p, cls, bk, fl, en, def, help) \
+	{ p, VT_ENUM, cls, bk, fl, 0, 0, 0, en, NULL, def, help }
+#define L(p, cls, bk, fl, lo, hi, len, chk, def, help) \
+	{ p, VT_LIST, cls, bk, fl, lo, hi, len, NULL, chk, def, help }
+
+const struct key reg_keys[] = {
+	S("identity.gpon_sn", AC_OMCI, BK_OMCI, 0, 12, chk_gpon_sn, "\"\"",
+	  "GPON serial (GPON_SN), omci_app -s"),
+	S("identity.ploam_password", AC_OMCI, BK_OMCI, KF_SECRET, 36, chk_token, "\"\"",
+	  "PLOAM password (GPON_PLOAM_PASSWD), omci_app -p"),
+	S("identity.loid", AC_OMCI, BK_OMCI, 0, 24, chk_token, "\"\"",
+	  "LOID, omci_app -l"),
+	S("identity.loid_password", AC_OMCI, BK_OMCI, KF_SECRET, 12, chk_token, "\"\"",
+	  "LOID password, omci_app -w"),
+	S("identity.vendor_id", AC_OMCI, BK_OMCI, 0, 4, chk_vendor_id, "\"\"",
+	  "PON_VENDOR_ID; empty = the first 4 characters of gpon_sn"),
+	S("identity.hw_serial", AC_OMCI, BK_OMCI, 0, 32, chk_printable, "\"\"",
+	  "HW_SERIAL_NO"),
+	S("identity.onu_model", AC_OMCI, BK_OMCI, 0, 20, chk_printable, "\"\"",
+	  "GPON_ONU_MODEL"),
+	S("identity.hw_version", AC_OMCI, BK_OMCI, 0, 14, chk_printable, "\"\"",
+	  "HW_HWVER"),
+	I("identity.vendor_product_code", AC_OMCI, BK_OMCI, 0, 0, 65535, "0",
+	  "OMCI_VENDOR_PRODUCT_CODE"),
+	S("identity.mac", AC_REBOOT, BK_BOOT, KF_CONFIRM, 17, chk_mac, "\"auto\"",
+	  "ELAN_MAC_ADDR; \"auto\" = the stick's own. Change with mac_key, under --confirm"),
+	S("identity.mac_key", AC_REBOOT, BK_BOOT, KF_CONFIRM | KF_SECRET, 64,
+	  chk_mac_key, "\"auto\"", "MAC_KEY matching identity.mac; omci_app stops if it does not"),
+
+	E("omci.olt_mode", AC_OMCI, BK_OMCI, 0, en_olt_mode, "\"generic\"",
+	  "OMCI_OLT_MODE: software version and OMCC tables"),
+	L("omci.sw_version", AC_OMCI, BK_OMCI, 0, 2, 2, 14, chk_printable, "[\"\", \"\"]",
+	  "OMCI_SW_VER1/2; empty = from olt_mode"),
+	I("omci.omcc_version", AC_OMCI, BK_OMCI, 0, 0, 255, "0",
+	  "OMCC_VER; 0 = from olt_mode"),
+	I("omci.tm_option", AC_OMCI, BK_OMCI, 0, 0, 2, "2", "OMCI_TM_OPT"),
+	I("omci.veip_slot", AC_OMCI, BK_OMCI, 0, 0, 255, "0",
+	  "omci_app -slot_veip; 0 = omitted"),
+	B("omci.mac_filter_mc", AC_OMCI, BK_OMCI, 0, "false", "omci_app -pon_mac_filter_mc"),
+	E("omci.log", AC_OMCI, BK_OMCI, 0, en_omci_log, "\"off\"", "omci_app -f"),
+	S("omci.log_mask", AC_OMCI, BK_OMCI, 0, 10, chk_token, "\"\"",
+	  "omci_app -f mask; empty = omitted"),
+	E("omci.debug", AC_OMCI, BK_OMCI, 0, en_omci_debug, "\"off\"", "omci_app -d"),
+	I("omci.custom.bdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "136", "omci_app -cb"),
+	I("omci.custom.rdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cr"),
+	I("omci.custom.mcast", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cmc"),
+	I("omci.custom.me", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "36928", "omci_app -cme"),
+
+	E("vlan.mode", AC_OMCI, BK_OMCI, 0, en_vlan_mode, "\"auto\"",
+	  "auto: follow OMCI; transparent; pvid: tag untagged LAN frames with vid"),
+	I("vlan.vid", AC_OMCI, BK_OMCI, 0, 0, 4094, "0", "PVID for vlan.mode = pvid"),
+	I("vlan.priority", AC_OMCI, BK_OMCI, 0, 0, 7, "0", "802.1p priority for vlan.mode = pvid"),
+
+	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode, "\"1000base-x\"",
+	  "LAN_SDS_MODE: the SFP edge interface"),
+
+	S("management.address", AC_LIVE, BK_MGMT, KF_CONFIRM, 18, chk_cidr, "\"192.168.1.1/24\"",
+	  "management address on br0"),
+	I("management.vlan", AC_LIVE, BK_MGMT, KF_CONFIRM, 0, 4094, "0",
+	  "management VLAN; 0 = untagged on br0"),
+	S("management.gateway", AC_LIVE, BK_MGMT, 0, 15, chk_ipv4_or_empty, "\"\"",
+	  "default gateway (optional)"),
+
+	I("ssh.port", AC_REBOOT, BK_BOOT, KF_CONFIRM, 1, 65535, "22", "dropbear port"),
+	L("ssh.authorized_keys", AC_LIVE, BK_SSHKEYS, KF_CONFIRM, 0, 16, 1024, chk_ssh_key, "[]",
+	  "keys allowed to log in, besides the ones built into the image"),
+
+	I("switch.storm_control.broadcast", AC_LIVE, BK_STORM, 0, 0, 1048575, "1000",
+	  "broadcast storm limit; 0 = off"),
+	I("switch.storm_control.unknown_unicast", AC_LIVE, BK_STORM, 0, 0, 1048575, "1000",
+	  "unknown-unicast storm limit; 0 = off"),
+	I("switch.storm_control.unknown_multicast", AC_LIVE, BK_STORM, 0, 0, 1048575, "1000",
+	  "unknown-multicast storm limit; 0 = off"),
+	I("switch.storm_control.multicast", AC_LIVE, BK_STORM, 0, 0, 1048575, "0",
+	  "multicast storm limit; 0 = off"),
+	E("switch.storm_control.unit", AC_LIVE, BK_STORM, 0, en_storm_unit, "\"pps\"",
+	  "storm limit unit"),
+	L("switch.storm_control.ports", AC_LIVE, BK_STORM, 0, 0, 2, 3, chk_port_name,
+	  "[\"lan\", \"pon\"]", "ingress ports storm control applies to"),
+	B("switch.enforce_storm_control", AC_LIVE, BK_DAEMON, 0, "false",
+	  "re-assert storm control when OMCI changes it"),
+	I("switch.max_frame", AC_LIVE, BK_MAXFRAME, 0, 1518, 16383, "1536",
+	  "max frame length on the LAN and PON ports"),
+
+	B("pon.cdr_reset", AC_LIVE, BK_DAEMON, 0, "true",
+	  "reset the PON SerDes CDR while there is signal without sync"),
+
+	B("system.watchdog", AC_REBOOT, BK_BOOT, 0, "true", "hardware watchdog"),
+};
+
+const int reg_nkeys = (int)(sizeof(reg_keys) / sizeof(reg_keys[0]));
+
+int reg_find(const char *path)
+{
+	int k;
+
+	for (k = 0; k < reg_nkeys; k++)
+		if (!strcmp(reg_keys[k].path, path))
+			return k;
+	return -1;
+}

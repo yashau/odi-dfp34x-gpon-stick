@@ -1,0 +1,37 @@
+/* Apply planning (what changed, which backends run, what it risks) and
+ * the backends that carry it out through struct hw. */
+#ifndef ODI_APPLY_H
+#define ODI_APPLY_H
+
+#include <stdio.h>
+
+#include "cfg.h"
+#include "hw.h"
+
+struct plan {
+	int n;
+	int keys[REG_MAX];   /* changed keys, registry order */
+	int unknown;         /* unknown keys differ */
+	unsigned backends;   /* 1u << BK_* */
+	int omci;            /* omci_app restarts */
+	int reboot;          /* a reboot-class key changed */
+	int confirm;         /* needs --confirm */
+	int mac;             /* identity.mac or mac_key changed */
+};
+
+void plan_build(const struct cfg *from, const struct cfg *to, struct plan *p);
+
+/* Run the backends for the plan: live calls now, omci_app restart.
+ * Reboot-class keys only take effect from the startup config, which the
+ * caller writes. Returns 0, or the number of backends that failed. */
+int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to,
+	      const struct hw *hw, FILE *out);
+
+/* Individual backends (exported for tests). 0 or -1. */
+int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
+int apply_sshkeys(const struct cfg *c, FILE *out);
+int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
+
+#endif

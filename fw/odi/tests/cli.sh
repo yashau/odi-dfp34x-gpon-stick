@@ -1,0 +1,234 @@
+#!/bin/sh
+# CLI tests: odi built with the fake backend (odi-host), on temp dirs.
+# usage: sh tests/cli.sh ./odi-host
+set -u
+
+ODI=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+T=$(mktemp -d "${TMPDIR:-.}/odi-cli.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_LOG="$T/log" ODI_NO_TIMER=1
+export ODI_BAKED_KEYS="$T/baked_keys"
+mkdir -p "$T/cfg"
+fails=0 n=0
+
+ok() { n=$((n + 1)); }
+bad() { n=$((n + 1)); fails=$((fails + 1)); echo "FAIL: $*" >&2; }
+# run <expected rc> <args...>: output in $T/out
+run() {
+	want=$1; shift
+	"$ODI" "$@" >"$T/out" 2>&1 </dev/null
+	rc=$?
+	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
+}
+has() { if grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
+lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
+exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
+absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
+
+# -- set / diff / apply with an omci_app restart
+run 0 set identity.gpon_sn ABCD12345678
+has 'pending; omci-restart' "$T/out"
+run 1 set identity.gpon_sn bad
+run 1 set no.such.key 1
+has 'unknown key' "$T/out"
+run 0 config diff
+has 'identity.gpon_sn *"" -> "ABCD12345678"' "$T/out"
+run 1 config apply
+has 'add --yes' "$T/out"
+run 0 config apply --yes
+has 'omci_app restarted' "$T/out"
+has 'omci_restart /bin/omci_app -s ABCD12345678 ' "$T/log"
+absent "$T/run/pending.toml"
+has 'gpon_sn = "ABCD12345678"' "$T/run/applied.toml"
+run 0 config apply
+has 'nothing to apply' "$T/out"
+
+# -- save writes the startup config once
+absent "$T/cfg/odi.toml"
+run 0 config save
+has 'saved to' "$T/out"
+has 'gpon_sn = "ABCD12345678"' "$T/cfg/odi.toml"
+run 0 config save
+has 'already up to date' "$T/out"
+
+# -- live keys: storm control and max frame, no confirm needed
+: >"$T/log"
+run 0 set switch.storm_control.broadcast 500
+run 0 set switch.max_frame 2000
+run 0 config apply
+has 'storm control set (2 meters)' "$T/out"
+has 'max frame 2000' "$T/out"
+has 'set 12729 len 64' "$T/log"
+has 'set 12127 len 656' "$T/log"
+lacks 'omci_restart' "$T/log"
+
+# -- management needs --confirm; confirm keeps it
+run 0 set management.address 10.0.2.1/24
+run 1 config apply
+has 'apply them with --confirm' "$T/out"
+has 'management.address' "$T/out"
+run 1 config apply --confirm 5
+has 'between 30s and 24h' "$T/out"
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'mgmt 10.0.2.1/24 vlan 0 old 0' "$T/log"
+has 'state=armed' "$T/run/confirm"
+absent "$T/cfg/odi.confirm"
+run 0 show status
+has 'confirm     armed' "$T/out"
+run 0 set management.vlan 5
+run 1 config apply --confirm 5m
+has 'waiting for confirmation' "$T/out"
+run 1 config save
+has 'confirm it first' "$T/out"
+run 0 config confirm
+absent "$T/run/confirm"
+absent "$T/run/rollback.toml"
+run 1 config confirm
+run 0 unset management.vlan
+
+# -- rollback restores the previous applied config through the backends
+run 0 set management.address 10.0.3.1/24
+run 0 set switch.storm_control.broadcast 700
+run 0 config apply --confirm 2m
+: >"$T/log"
+run 0 config rollback
+has 'rolling back 2 keys' "$T/out"
+has 'mgmt 10.0.2.1/24' "$T/log"
+has 'set 12729 len 64' "$T/log"
+has 'address = "10.0.2.1/24"' "$T/run/applied.toml"
+has 'broadcast = 500' "$T/run/applied.toml"
+absent "$T/run/confirm"
+run 1 config rollback
+
+# -- a failing backend under --confirm rolls back at once
+FAKE_MGMT_FAIL=1 "$ODI" set management.address 10.0.4.1/24 >/dev/null
+FAKE_MGMT_FAIL=1 run 1 config apply --confirm 5m
+has 'rolling back' "$T/out"
+has 'address = "10.0.2.1/24"' "$T/run/applied.toml"
+absent "$T/run/confirm"
+run 0 unset management.address
+run 0 config apply --confirm 1m
+run 0 config confirm
+
+# -- MAC: both keys together, only under --confirm
+cp "$T/cfg/odi.toml" "$T/startup.before"
+run 0 set identity.mac 02:11:22:33:44:55
+run 1 config apply --yes --confirm 5m
+has 'change together' "$T/out"
+run 0 set identity.mac_key 0123456789abcdef
+run 1 config apply --yes
+has 'apply them with --confirm' "$T/out"
+has 'identity.mac$' "$T/out"
+has 'identity.mac_key' "$T/out"
+run 0 config apply --yes --confirm 5m
+has 'startup config written; reboot' "$T/out"
+has 'mac = "02:11:22:33:44:55"' "$T/cfg/odi.toml"
+has 'mac=1' "$T/cfg/odi.confirm"
+has 'identity.mac' "$T/run/reboot-required"
+exists "$T/cfg/odi.toml.prev"
+run 0 show status
+has 'reboot      needed for: identity.mac identity.mac_key' "$T/out"
+
+# reboot: RAM is gone, the flash marker turns into a trial
+rm -rf "$T/run"
+run 0 config boot
+has 'trial boot' "$T/out"
+has 'state=trial' "$T/cfg/odi.confirm"
+# omci_app up: no action; then it stops (mac_check fail): rollback on the 3rd check
+FAKE_OMCI=1 run 0 config tick
+FAKE_OMCI=0 run 0 config tick
+FAKE_OMCI=0 run 0 config tick
+lacks 'rolling back' "$T/out"
+: >"$T/log"
+FAKE_OMCI=0 run 0 config tick
+has 'mac_check fail' "$T/out"
+has 'startup config restored' "$T/out"
+has '^reboot' "$T/log"
+if cmp -s "$T/cfg/odi.toml" "$T/startup.before"; then ok; else bad "startup not restored"; fi
+absent "$T/cfg/odi.confirm"
+absent "$T/cfg/odi.toml.prev"
+
+# MAC change confirmed in the trial boot stays
+rm -rf "$T/run"
+run 0 set identity.mac 02:11:22:33:44:55
+run 0 set identity.mac_key 0123456789abcdef
+run 0 config apply --yes --confirm 5m
+rm -rf "$T/run"
+run 0 config boot
+run 0 config confirm
+absent "$T/cfg/odi.confirm"
+has 'mac = "02:11:22:33:44:55"' "$T/cfg/odi.toml"
+# a trial nobody confirmed, power-cycled: old startup at the next boot
+run 0 set host.sds_mode sgmii-mac
+run 0 config apply --confirm 5m
+cp "$T/cfg/odi.toml.prev" "$T/prev"
+rm -rf "$T/run"; run 0 config boot
+rm -rf "$T/run"; run 0 config boot
+has 'startup config restored' "$T/out"
+if cmp -s "$T/cfg/odi.toml" "$T/prev"; then ok; else bad "startup not restored after 2nd boot"; fi
+
+# -- unknown keys survive
+printf '\n[future]\nknob = "x"\n' >>"$T/cfg/odi.toml"
+rm -rf "$T/run"
+run 0 set pon.cdr_reset false
+run 0 config apply
+run 0 config save
+has '^knob = "x"' "$T/cfg/odi.toml"
+run 0 config show
+has '# future.knob = "x"' "$T/out"
+printf 'bad = 1.5\n' >"$T/run/pending.toml"
+run 1 config diff
+has 'pending.toml:1: floats are not supported' "$T/out"
+rm "$T/run/pending.toml"
+
+# -- secrets are masked unless asked for
+run 0 set identity.ploam_password s3cret
+run 0 config show
+has 'ploam_password = (set, hidden)' "$T/out"
+run 0 config show --reveal
+has 'ploam_password = "s3cret"' "$T/out"
+run 0 config apply --yes
+run 0 show omci
+has ' -p \*\*\* ' "$T/out"
+lacks 's3cret' "$T/out"
+
+# -- ssh keys: baked ones first, then the config's
+echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBakedBakedBakedBaked baked' >"$T/baked_keys"
+run 0 set ssh.authorized_keys 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIConfigConfigConfig cfg'
+run 0 config apply --confirm 1m
+run 0 config confirm
+has 'baked$' "$T/run/authorized_keys"
+has 'cfg$' "$T/run/authorized_keys"
+
+# -- show and probe are read-only
+: >"$T/log"
+run 0 show
+run 0 show pon
+run 0 show optics
+has 'rx power    -20.00 dBm' "$T/out"
+run 0 show identity
+run 0 show counters lan
+run 0 probe
+has 'value state=5' "$T/out"
+has 'pvid=1' "$T/out"
+has 'shared meters=8' "$T/out"
+has 'single layout (crc), crc little-endian' "$T/out"
+run 0 probe -v
+lacks '^set' "$T/log"
+run 0 show counters pon --clear
+has 'set 11821 len 376' "$T/log"
+run 2 show nonsense
+run 0 config keys
+has 'identity.mac' "$T/out"
+
+# -- nv: bank writes refused
+ln -s "$ODI" "$T/nv"
+"$T/nv" setenv sw_commit 1 >"$T/out" 2>&1
+if [ $? = 1 ]; then ok; else bad "nv setenv sw_commit not refused"; fi
+has 'managed by odi' "$T/out"
+"$T/nv" setenv sw_tryactive 1 >/dev/null 2>&1
+if [ $? = 1 ]; then ok; else bad "nv setenv sw_tryactive not refused"; fi
+
+echo "cli: $n checks, $fails failed"
+[ "$fails" = 0 ]
