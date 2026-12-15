@@ -9,7 +9,7 @@ T=$(mktemp -d "${TMPDIR:-.}/odi-boot.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 R=$T/root
 export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_LOG="$T/log" ODI_NO_TIMER=1
-export ODI_BAKED_KEYS="$T/baked_keys" ODI_FAKE_ROOT="$R"
+export ODI_BAKED_KEYS="$T/baked_keys" ODI_FAKE_ROOT="$R" ODI_DEVLOG="$T/devlog"
 fails=0 n=0
 
 ok() { n=$((n + 1)); }
@@ -312,6 +312,33 @@ has 'mac_check fail' "$T/out"
 sed '/mac_check fail/q' "$T/out" >"$T/before"
 lacks 'omci_app is not running' "$T/before"
 has '^reboot' "$T/log"
+# events: coldStart and the fake's raised SD alarm, in the daemon's log
+reboot
+run 0 init
+: >"$T/log"
+run 0 daemon --passes 3
+has 'odi daemon started \[coldStart\]' "$T/out"
+has 'GPON alarm SD raised \[alarmRaised alarm="SD"\]' "$T/out"
+if [ "$(grep -c 'alarmRaised' "$T/out")" = 1 ]; then ok; else bad "alarm reported more than once"; fi
+lacks 'SNMP agent' "$T/out"
+# the agent: needs a community; opens its socket when enabled
+run 0 set snmp.enable true
+run 1 config apply
+has 'snmp.enable needs snmp.community' "$T/out"
+run 0 set snmp.community c0mm
+run 0 set snmp.port 39161
+run 0 config apply
+run 0 daemon --passes 2
+has 'SNMP agent on udp port 39161' "$T/out"
+# link drop on, but O5 never seen since start: the host link stays up
+run 0 set pon.link_drop.enable true
+run 0 config apply
+: >"$T/log"
+FAKE_PON=1 run 0 daemon --passes 5
+lacks 'set 11439' "$T/log"
+lacks 'host link' "$T/out"
+lacks 'gponDown' "$T/out"
+
 # one daemon at a time
 reboot
 mkdir -p "$T/run"

@@ -38,7 +38,8 @@ struct odi_stat {
 	int temp_dc;               /* 0.1 degC, the module's word as is */
 	int volt_mv, bias_ua;
 	int tx_cdbm, rx_cdbm;      /* 0.01 dBm */
-	int omci_pid;              /* -1 not checked this pass, 0 not running */
+	int omci_pid;              /* at the last check: -1 unknown, 0 not running */
+	unsigned omci_checks;      /* counts the daemon's omci_app checks */
 	unsigned omci_restarts;
 	int cfg_state;             /* CS_* */
 	int cfg_event;             /* CFGEV_* */
@@ -78,7 +79,7 @@ struct ev_det {
 		long long sent;
 	} c[EC_N];
 	int omci_pid;
-	unsigned rollbacks;
+	unsigned omci_checks, rollbacks;
 };
 
 struct ev_cfg {

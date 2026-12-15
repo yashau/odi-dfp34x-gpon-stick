@@ -95,9 +95,12 @@ static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate 
 
 	if (!*cfg_str(&ca, K("identity.gpon_sn")) || (s->st == CS_TRIAL && s->mac)) {
 		d->omci_gone = 0;
+		ev_stat.omci_pid = -1; /* not supervised: not reported */
 		return;
 	}
-	if ((ev_stat.omci_pid = h->find_pid(h->ctx, "omci_app")) > 0) {
+	ev_stat.omci_pid = h->find_pid(h->ctx, "omci_app");
+	ev_stat.omci_checks++; /* events.c: a new check to look at */
+	if (ev_stat.omci_pid > 0) {
 		d->omci_gone = 0;
 		return;
 	}
