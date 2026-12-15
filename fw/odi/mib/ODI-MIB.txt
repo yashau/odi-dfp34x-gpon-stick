@@ -1,0 +1,504 @@
+ODI-MIB DEFINITIONS ::= BEGIN
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE,
+    Integer32, Unsigned32, Gauge32, Counter32, Counter64, TimeTicks,
+    enterprises
+        FROM SNMPv2-SMI
+    DisplayString, TruthValue
+        FROM SNMPv2-TC
+    MODULE-COMPLIANCE, OBJECT-GROUP, NOTIFICATION-GROUP
+        FROM SNMPv2-CONF;
+
+odiMIB MODULE-IDENTITY
+    LAST-UPDATED "202612150000Z"
+    ORGANIZATION "odi-dfp34x-gpon-stick"
+    CONTACT-INFO
+        "https://github.com/yashau/odi-dfp34x-gpon-stick"
+    DESCRIPTION
+        "Status of a DFP-34X-2IY3 GPON ONU stick running the odi
+        firmware: the GPON state and alarms, the optics (DOM), and odi
+        itself, with notifications for every failure.
+
+        The enterprise number 32473 is IANA's Private Enterprise Number
+        reserved for documentation (RFC 5612). It is a placeholder, not
+        a registration: change it here and in ODI_PEN
+        (fw/odi/src/snmp_mib.h) together.
+
+        Values read through the Realtek RTDRV interface are unverified
+        until checked on a stick (docs/custom-firmware.md, Testing on a
+        stick)."
+    REVISION "202612150000Z"
+    DESCRIPTION
+        "First version."
+    ::= { enterprises 32473 }
+
+odiObjects       OBJECT IDENTIFIER ::= { odiMIB 1 }
+odiNotifications OBJECT IDENTIFIER ::= { odiMIB 2 }
+odiConformance   OBJECT IDENTIFIER ::= { odiMIB 3 }
+
+odiGpon   OBJECT IDENTIFIER ::= { odiObjects 1 }
+odiOptics OBJECT IDENTIFIER ::= { odiObjects 2 }
+odiSystem OBJECT IDENTIFIER ::= { odiObjects 3 }
+odiEvent  OBJECT IDENTIFIER ::= { odiObjects 4 }
+
+-- GPON
+
+odiGponState OBJECT-TYPE
+    SYNTAX      INTEGER {
+                    unknown(0), o1Initial(1), o2Standby(2),
+                    o3SerialNumber(3), o4Ranging(4), o5Operation(5),
+                    o6Popup(6), o7EmergencyStop(7)
+                }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The ONU activation state (ITU-T G.984.3). Only o5Operation
+        carries traffic. rtk_gpon_ponStatus_get."
+    ::= { odiGpon 1 }
+
+odiGponStateDuration OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Seconds since odiGponState last changed (or since the agent
+        started, if it has not changed)."
+    ::= { odiGpon 2 }
+
+odiGponLastChange OBJECT-TYPE
+    SYNTAX      TimeTicks
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "sysUpTime when odiGponState last changed."
+    ::= { odiGpon 3 }
+
+odiGponAlarmLos OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Loss of signal. rtk_gpon_alarmStatus_get type 1."
+    ::= { odiGpon 4 }
+
+odiGponAlarmLof OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Loss of frame. Alarm type 2."
+    ::= { odiGpon 5 }
+
+odiGponAlarmLom OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Loss of PLOAM message synchronisation. Alarm type 3."
+    ::= { odiGpon 6 }
+
+odiGponAlarmSf OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Signal fail (BER above the SF threshold). Alarm type 4."
+    ::= { odiGpon 7 }
+
+odiGponAlarmSd OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Signal degrade (BER above the SD threshold). Alarm type 5."
+    ::= { odiGpon 8 }
+
+odiGponAlarmTxTooLong OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Transmitter on too long (a rogue-ONU symptom). Alarm type 6."
+    ::= { odiGpon 9 }
+
+odiGponAlarmTxMismatch OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Transmitter mismatch. Alarm type 7."
+    ::= { odiGpon 10 }
+
+odiGponOltMode OBJECT-TYPE
+    SYNTAX      INTEGER { generic(0), huawei(1), zte(2), custom(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "omci.olt_mode in the applied configuration."
+    ::= { odiGpon 11 }
+
+odiGponSerial OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..12))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "identity.gpon_sn in the applied configuration; empty while it
+        is unset."
+    ::= { odiGpon 12 }
+
+odiGponSignalDetect OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The PON receiver detects light. rtk_ponmac_linkState_get."
+    ::= { odiGpon 13 }
+
+odiGponSync OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The PON receiver is synchronised. rtk_ponmac_linkState_get."
+    ::= { odiGpon 14 }
+
+odiGponInOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    UNITS       "octets"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Octets received on the switch's PON port (downstream).
+        rtk_stat_port_get port 2, ifInOctets."
+    ::= { odiGpon 15 }
+
+odiGponOutOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    UNITS       "octets"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Octets sent on the switch's PON port (upstream).
+        rtk_stat_port_get port 2, ifOutOctets."
+    ::= { odiGpon 16 }
+
+-- Optics (DOM), rtk_ponmac_transceiver_get, the SFF-8472 words as the
+-- transceiver reports them, read every 5 seconds.
+
+odiOpticsTemperature OBJECT-TYPE
+    SYNTAX      Integer32
+    UNITS       "0.1 degrees Celsius"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Transceiver temperature: the module's own SFF-8472 word. The
+        vendor's diag replaces it with a made-up value built with
+        rand(); this is the real word, so it can differ from diag."
+    ::= { odiOptics 1 }
+
+odiOpticsVoltage OBJECT-TYPE
+    SYNTAX      Integer32
+    UNITS       "millivolts"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Transceiver supply voltage."
+    ::= { odiOptics 2 }
+
+odiOpticsBias OBJECT-TYPE
+    SYNTAX      Integer32
+    UNITS       "microamperes"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Laser bias current."
+    ::= { odiOptics 3 }
+
+odiOpticsTxPower OBJECT-TYPE
+    SYNTAX      Integer32
+    UNITS       "0.01 dBm"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Transmitted optical power; -4000 when the word is 0."
+    ::= { odiOptics 4 }
+
+odiOpticsRxPower OBJECT-TYPE
+    SYNTAX      Integer32
+    UNITS       "0.01 dBm"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Received optical power; -4000 when the word is 0."
+    ::= { odiOptics 5 }
+
+-- odi
+
+odiVersion OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The odi build."
+    ::= { odiSystem 1 }
+
+odiFirmwareVersion OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The image version (/etc/version)."
+    ::= { odiSystem 2 }
+
+odiRunningBank OBJECT-TYPE
+    SYNTAX      Integer32 (-1..1)
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The firmware bank running now, from the kernel command line;
+        -1 if unknown."
+    ::= { odiSystem 3 }
+
+odiCommittedBank OBJECT-TYPE
+    SYNTAX      Integer32 (-1..1)
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "sw_commit in the U-Boot environment, read at start and every 5
+        minutes; -1 if unknown."
+    ::= { odiSystem 4 }
+
+odiFirmwareTrial OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The running bank is not the committed one: a trial boot of new
+        firmware, which a power cycle undoes."
+    ::= { odiSystem 5 }
+
+odiDaemonUptime OBJECT-TYPE
+    SYNTAX      TimeTicks
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Time since odi daemon (which is the agent) started; the same as
+        sysUpTime."
+    ::= { odiSystem 6 }
+
+odiOmciAppRunning OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "omci_app was running at the daemon's last check (every 5
+        seconds, while identity.gpon_sn is set)."
+    ::= { odiSystem 7 }
+
+odiOmciAppRestarts OBJECT-TYPE
+    SYNTAX      Counter32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "How often odi daemon restarted omci_app since it started."
+    ::= { odiSystem 8 }
+
+odiConfigState OBJECT-TYPE
+    SYNTAX      INTEGER { idle(0), armed(1), trial(2) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The config apply --confirm state: armed waits for odi config
+        confirm, trial is the boot after a reboot-class apply."
+    ::= { odiSystem 9 }
+
+odiConfigLastEvent OBJECT-TYPE
+    SYNTAX      INTEGER { none(0), applied(1), confirmed(2), rolledBack(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The last change to the running configuration the daemon saw."
+    ::= { odiSystem 10 }
+
+odiConfigLastEventTime OBJECT-TYPE
+    SYNTAX      TimeTicks
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "sysUpTime of odiConfigLastEvent; 0 if none."
+    ::= { odiSystem 11 }
+
+odiHostLinkDropped OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "odi has taken the SFP host link down because GPON is down
+        (pon.link_drop)."
+    ::= { odiSystem 12 }
+
+-- Objects sent in notifications only
+
+odiEventAlarm OBJECT-TYPE
+    SYNTAX      INTEGER {
+                    los(1), lof(2), lom(3), sf(4), sd(5), txTooLong(6),
+                    txMismatch(7)
+                }
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION
+        "The alarm an odiAlarmRaised or odiAlarmCleared is about."
+    ::= { odiEvent 1 }
+
+odiEventRepeat OBJECT-TYPE
+    SYNTAX      Unsigned32
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION
+        "0 for the first report of a condition; n for its n-th repeat
+        while it is still active (snmp.trap_repeat)."
+    ::= { odiEvent 2 }
+
+-- Notifications
+
+odiTraps OBJECT IDENTIFIER ::= { odiNotifications 0 }
+
+odiGponDown NOTIFICATION-TYPE
+    OBJECTS     { odiGponState, odiGponLastChange, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "The ONU left O5 (or has not reached it 180 s after the agent
+        started). Repeated while it lasts."
+    ::= { odiTraps 1 }
+
+odiGponUp NOTIFICATION-TYPE
+    OBJECTS     { odiGponState, odiGponLastChange, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "The ONU is back in O5."
+    ::= { odiTraps 2 }
+
+odiAlarmRaised NOTIFICATION-TYPE
+    OBJECTS     { odiEventAlarm, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "A GPON alarm was raised. Repeated while it lasts."
+    ::= { odiTraps 3 }
+
+odiAlarmCleared NOTIFICATION-TYPE
+    OBJECTS     { odiEventAlarm, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "A GPON alarm cleared."
+    ::= { odiTraps 4 }
+
+odiOmciAppDown NOTIFICATION-TYPE
+    OBJECTS     { odiOmciAppRestarts, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "omci_app, the OMCI stack, is not running. Repeated while it
+        lasts."
+    ::= { odiTraps 5 }
+
+odiOmciAppUp NOTIFICATION-TYPE
+    OBJECTS     { odiOmciAppRestarts, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "omci_app runs again, or was restarted between two checks."
+    ::= { odiTraps 6 }
+
+odiConfigRollback NOTIFICATION-TYPE
+    OBJECTS     { odiConfigState, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "A config apply --confirm was rolled back."
+    ::= { odiTraps 7 }
+
+odiRxPowerLow NOTIFICATION-TYPE
+    OBJECTS     { odiOpticsRxPower, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "Received optical power fell below snmp.rx_power_low. Repeated
+        while it lasts."
+    ::= { odiTraps 8 }
+
+odiRxPowerNormal NOTIFICATION-TYPE
+    OBJECTS     { odiOpticsRxPower, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "Received optical power is 1 dB or more above snmp.rx_power_low
+        again."
+    ::= { odiTraps 9 }
+
+odiHostLinkDown NOTIFICATION-TYPE
+    OBJECTS     { odiGponState, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "odi is taking the SFP host link down (pon.link_drop). Sent
+        just before, while the link can still carry it."
+    ::= { odiTraps 10 }
+
+odiHostLinkRestored NOTIFICATION-TYPE
+    OBJECTS     { odiGponState, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "odi brought the SFP host link back up; sent a few seconds after,
+        once the host can receive it."
+    ::= { odiTraps 11 }
+
+-- Conformance
+
+odiCompliances OBJECT IDENTIFIER ::= { odiConformance 1 }
+odiGroups      OBJECT IDENTIFIER ::= { odiConformance 2 }
+
+odiCompliance MODULE-COMPLIANCE
+    STATUS      current
+    DESCRIPTION
+        "What odi implements."
+    MODULE
+        MANDATORY-GROUPS { odiStatusGroup, odiEventGroup,
+                           odiNotificationGroup }
+    ::= { odiCompliances 1 }
+
+odiStatusGroup OBJECT-GROUP
+    OBJECTS {
+        odiGponState, odiGponStateDuration, odiGponLastChange,
+        odiGponAlarmLos, odiGponAlarmLof, odiGponAlarmLom,
+        odiGponAlarmSf, odiGponAlarmSd, odiGponAlarmTxTooLong,
+        odiGponAlarmTxMismatch, odiGponOltMode, odiGponSerial,
+        odiGponSignalDetect, odiGponSync, odiGponInOctets,
+        odiGponOutOctets,
+        odiOpticsTemperature, odiOpticsVoltage, odiOpticsBias,
+        odiOpticsTxPower, odiOpticsRxPower,
+        odiVersion, odiFirmwareVersion, odiRunningBank,
+        odiCommittedBank, odiFirmwareTrial, odiDaemonUptime,
+        odiOmciAppRunning, odiOmciAppRestarts, odiConfigState,
+        odiConfigLastEvent, odiConfigLastEventTime, odiHostLinkDropped
+    }
+    STATUS      current
+    DESCRIPTION
+        "The readable objects."
+    ::= { odiGroups 1 }
+
+odiEventGroup OBJECT-GROUP
+    OBJECTS     { odiEventAlarm, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "Objects sent in notifications only."
+    ::= { odiGroups 2 }
+
+odiNotificationGroup NOTIFICATION-GROUP
+    NOTIFICATIONS {
+        odiGponDown, odiGponUp, odiAlarmRaised, odiAlarmCleared,
+        odiOmciAppDown, odiOmciAppUp, odiConfigRollback,
+        odiRxPowerLow, odiRxPowerNormal, odiHostLinkDown,
+        odiHostLinkRestored
+    }
+    STATUS      current
+    DESCRIPTION
+        "The notifications."
+    ::= { odiGroups 3 }
+
+END

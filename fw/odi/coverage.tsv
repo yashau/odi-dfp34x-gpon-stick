@@ -327,7 +327,7 @@ both	mib-cs	RTK_DEVINFO_SWVER	d	-	-	-	-	-	-	-	TR-069: out of scope
 2c3	mib-cs	RTK_IGMP_DROPV1	b	multicast.drop_igmpv1	bool		false	igmpd (RTK_IGMP_DROPV1)	live	multicast	-
 2c3	mib-cs	RTK_IGMP_TAGDECISION	b	multicast.tag_decision	int	0..255	0	igmpd (RTK_IGMP_TAGDECISION); meaning to verify	live	multicast	-
 2c3	mib-cs	RTK_IGMP_VIDTYPE	b	multicast.vid_type	int	0..255	0	igmpd (RTK_IGMP_VIDTYPE); meaning to verify	live	multicast	-
-both	mib-cs	SNMP_SYS_NAME	d	-	-	-	-	-	-	-	no SNMP agent in the image (owner decision whether SNMP is wanted)
+both	mib-cs	SNMP_SYS_NAME	a	snmp.sys_name	-	-	-	-	-	-	SNMP agent in odi daemon
 2c3	mib-cs	SNOOPING_ENABLED	b	multicast.igmp_snooping	bool		stock-derived (verify on a stick)	2iy3: /proc/rg/igmpSnooping; 2c3: igmpd (SNOOPING_ENABLED)	live	multicast	-
 both	mib-cs	SPC_ENABLED	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
 both	mib-cs	SPC_IPTYPE	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
@@ -538,6 +538,10 @@ both	odi	remote syslog format	a	log.format	-	-	-	-	-	-	new firmware (logging and
 both	odi	syslog HOSTNAME field	a	log.hostname	-	-	-	-	-	-	new firmware (logging and time)
 both	odi	SNTP sync interval	a	ntp.interval	-	-	-	-	-	-	new firmware (logging and time)
 both	odi	SNTP step threshold	a	ntp.step_ms	-	-	-	-	-	-	new firmware (logging and time)
+both	odi	SNMP agent (v2c, read-only)	a	snmp.enable,snmp.community,snmp.listen,snmp.port,snmp.allowed_sources	-	-	-	-	-	-	new firmware (SNMP)
+both	odi	SNMP system group	a	snmp.sys_name,snmp.sys_location,snmp.sys_contact	-	-	-	-	-	-	new firmware (SNMP)
+both	odi	event traps (GPON, alarms, OMCI app, config, RX power)	a	snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low	-	-	-	-	-	-	new firmware (SNMP); events also go to the log (odi_log)
+both	odi	host link drop while the PON is down	a	pon.link_drop.enable,pon.link_drop.grace,pon.link_drop.hold_down	-	-	-	-	-	-	new firmware: router WAN failover
 2iy3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (also writes register 0x021808 = 0x70e0, which odi does not: backend gap); status page 1000Mbps
 2c3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (+ the same register write); no speed shown by the 2C3 boa
 2iy3	serdes	LAN_SDS_MODE 2	b	host.sds_mode:mode2	enum value	adds mode2 (LAN_SDS_MODE 2)	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	no evidence in the 2IY3 rootfs; unconfirmed, for the stick tester
@@ -694,7 +698,7 @@ both	rtdrv	rtk_gpio_state_get	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): d
 both	rtdrv	rtk_gpio_state_set	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config
 both	rtdrv	rtk_gpon_activate	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_aesKeySwitch_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
-both	rtdrv	rtk_gpon_alarmStatus_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
+both	rtdrv	rtk_gpon_alarmStatus_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon, SNMP ODI-MIB odiGpon)
 both	rtdrv	rtk_gpon_autoBoh_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_autoBoh_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_autoDisTx_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
@@ -741,7 +745,7 @@ both	rtdrv	rtk_gpon_parameter_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show 
 both	rtdrv	rtk_gpon_parameter_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_password_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_password_set	a	identity.ploam_password	-	-	-	-	-	-	applied by omci_app
-both	rtdrv	rtk_gpon_ponStatus_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
+both	rtdrv	rtk_gpon_ponStatus_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon, SNMP ODI-MIB odiGpon)
 both	rtdrv	rtk_gpon_powerLevel_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_powerLevel_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_ppsCnt_readClear	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
@@ -749,7 +753,7 @@ both	rtdrv	rtk_gpon_rdi_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_rdi_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_rogueOnt_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_rogueSdCnt_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
-both	rtdrv	rtk_gpon_serialNumber_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
+both	rtdrv	rtk_gpon_serialNumber_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon, SNMP ODI-MIB odiGpon)
 both	rtdrv	rtk_gpon_serialNumber_set	a	identity.gpon_sn	-	-	-	-	-	-	applied by omci_app
 both	rtdrv	rtk_gpon_tcontCounter_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_tcontCounter_show	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
@@ -1103,7 +1107,7 @@ both	rtdrv	rtk_ponmac_egrScheduleIdRate_set	d	-	-	-	-	-	-	-	T-CONT/queue/schedul
 both	rtdrv	rtk_ponmac_flow2Queue_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
 both	rtdrv	rtk_ponmac_flow2Queue_set	d	-	-	-	-	-	-	-	T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows
 both	rtdrv	rtk_ponmac_init	d	-	-	-	-	-	-	-	T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows
-both	rtdrv	rtk_ponmac_linkState_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
+both	rtdrv	rtk_ponmac_linkState_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics, SNMP ODI-MIB odiGpon/odiOptics)
 both	rtdrv	rtk_ponmac_losState_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
 both	rtdrv	rtk_ponmac_mode_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
 both	rtdrv	rtk_ponmac_mode_set	d	-	-	-	-	-	-	-	fixed GPON
@@ -1116,11 +1120,11 @@ both	rtdrv	rtk_ponmac_schedulingType_set	d	-	-	-	-	-	-	-	T-CONT/queue/scheduler:
 both	rtdrv	rtk_ponmac_serdesCdr_reset	a	pon.cdr_reset	-	-	-	-	-	-	-
 both	rtdrv	rtk_ponmac_sidValid_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
 both	rtdrv	rtk_ponmac_sidValid_set	d	-	-	-	-	-	-	-	T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows
-both	rtdrv	rtk_ponmac_transceiver_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
+both	rtdrv	rtk_ponmac_transceiver_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics, SNMP ODI-MIB odiGpon/odiOptics)
 both	rtdrv	rtk_ponmac_txDisGpioId_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
 both	rtdrv	rtk_ponmac_txPowerGpioId_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
-both	rtdrv	rtk_port_adminEnable_get	d	-	-	-	-	-	-	-	disabling the only LAN port locks management out; no use
-both	rtdrv	rtk_port_adminEnable_set	d	-	-	-	-	-	-	-	disabling the only LAN port locks management out; no use
+both	rtdrv	rtk_port_adminEnable_get	a	pon.link_drop.enable	-	-	-	-	-	-	host link drop while the PON is down (off by default; restored when O5 returns); offsets from the 2IY3 librtk, unverified on a stick
+both	rtdrv	rtk_port_adminEnable_set	a	pon.link_drop.enable	-	-	-	-	-	-	host link drop while the PON is down (off by default; restored when O5 returns); offsets from the 2IY3 librtk, unverified on a stick
 both	rtdrv	rtk_port_cpuPortId_get	c	-	-	-	-	-	-	-	link state (odi show status)
 both	rtdrv	rtk_port_eeeEnable_get	d	-	-	-	-	-	-	-	no copper PHY: port 0 is a SerDes to the host, port 2 the PON MAC
 both	rtdrv	rtk_port_eeeEnable_set	d	-	-	-	-	-	-	-	no copper PHY: port 0 is a SerDes to the host, port 2 the PON MAC
@@ -1509,7 +1513,7 @@ both	rtdrv	rtk_stat_mibLatchTimer_set	d	-	-	-	-	-	-	-	counter engine tuning; sto
 both	rtdrv	rtk_stat_mibSyncMode_get	c	-	-	-	-	-	-	-	counter engine settings
 both	rtdrv	rtk_stat_mibSyncMode_set	d	-	-	-	-	-	-	-	counter engine tuning; stock defaults
 both	rtdrv	rtk_stat_pktInfo_get	c	-	-	-	-	-	-	-	counters (odi show counters)
-both	rtdrv	rtk_stat_port_get	c	-	-	-	-	-	-	-	counters (odi show counters)
+both	rtdrv	rtk_stat_port_get	c	-	-	-	-	-	-	-	counters (odi show counters; PON octets in SNMP ODI-MIB)
 both	rtdrv	rtk_stat_port_getAll	c	-	-	-	-	-	-	-	counters (odi show counters)
 both	rtdrv	rtk_stat_port_reset	c	-	-	-	-	-	-	-	counters (odi show counters)
 both	rtdrv	rtk_stat_rstCntValue_get	c	-	-	-	-	-	-	-	counter engine settings

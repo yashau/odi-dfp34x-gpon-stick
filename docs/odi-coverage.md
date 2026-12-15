@@ -224,8 +224,9 @@ logic or stick verification first). Each batch is independent.
    (power users already edit the file); or leave the image file fixed.
 4. **IPv6 management.** The design turns IPv6 off. Recommended: keep it off;
    or add `management.address6`.
-5. **SNMP.** No agent in the image; class c state is meant for `odi show`.
-   Recommended: no SNMP; or add a minimal agent later.
+5. **SNMP.** Decided: a minimal read-only v2c agent with traps in
+   `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events));
+   class c state is read by `odi show` and SNMP.
 6. **`/proc/rg` rate limits** (2IY3) overlap storm control. Recommended:
    leave them out unless a user needs them; or expose `rg.rate_limit`.
 7. **SerDes `auto`.** Recommended: offer it but keep the default a fixed
