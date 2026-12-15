@@ -36,7 +36,9 @@ tools/stick-ssh.sh             SSH wrapper with the legacy algorithms the stick 
 tools/build-rootfs.sh          rebuild a dumped rootfs with rc40 added (uses Docker)
 tools/flash-inactive-bank.sh   run on the stick: write rootfs + kernel to the inactive bank
 tools/build-ssh-firmware.sh    2IY3: rebuild a dumped rootfs with key-only dropbear (uses Docker)
-tools/dropbear/                2IY3: MIPS-I musl toolchain, musl patch, dropbear options, rootfs assembly
+tools/dropbear/build-rootfs.sh 2IY3: rootfs assembly for build-ssh-firmware.sh
+tools/check-shell.sh           sh -n and shellcheck on every shell script
+fw/                            2IY3 custom firmware: toolchain, BusyBox, dropbear builds (fw/README.md)
 tools/stick-telnet-bridge.py   2IY3: hold the single telnet session and run commands through it
 tools/stick-nc.py              2IY3: partition dumps and uploads with netcat over the telnet bridge
 stick/rc41                     2IY3: starts dropbear at boot (/etc/init.d/rc41)
