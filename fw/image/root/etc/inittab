@@ -1,0 +1,7 @@
+::sysinit:/etc/init.d/rcS
+::respawn:/bin/odi daemon
+::respawn:/bin/odi sshd
+ttyS0::respawn:-/bin/sh
+::restart:/bin/init
+::shutdown:/bin/sync
+::shutdown:/bin/umount -a -r

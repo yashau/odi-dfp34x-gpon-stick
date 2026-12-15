@@ -1,0 +1,107 @@
+#!/bin/sh
+# Assemble the custom firmware's rootfs (docs/custom-firmware.md): the keep
+# set from the owner's stock rootfs dump, our BusyBox, dropbear and odi from
+# $OUT, and fw/image/root. Runs in the builder container (fw/build-image.sh).
+#
+#   assemble-rootfs.sh <stock-rootfs-dump> <authorized_keys> <rootfs.bin>
+#
+# KEEP overrides the keep list (fw/image/keep); MIN_FREE is the least free
+# space accepted in the partition (default 64 KiB). Prints a size breakdown
+# and the padded MD5 for tools/flash-inactive-bank.sh, then checks the image
+# with check-image.sh.
+set -eu
+# shellcheck source=env.sh
+. "${FW:-/repo/fw}/scripts/env.sh"
+
+[ $# -eq 3 ] || { echo "usage: $0 <stock-rootfs-dump> <authorized_keys> <rootfs.bin>" >&2; exit 2; }
+DUMP=$1; KEYS=$2; IMG=$3
+KEEP=${KEEP:-$FW/image/keep}
+PART=$((0x274000))            # r0/r1 partition size (2512 KiB)
+MIN_FREE=${MIN_FREE:-65536}
+SQ="-comp lzma -b 131072 -all-root -no-xattrs -noappend -quiet -no-progress"
+R=$WORK/rootfs
+fail() { echo "assemble: $*" >&2; exit 1; }
+
+for b in busybox dropbearmulti odi; do
+	[ -f "$OUT/$b" ] || fail "$OUT/$b missing: run fw/build.sh first"
+done
+grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-) ' "$KEYS" ||
+	fail "$KEYS has no public key (ssh-ed25519, ssh-rsa, ...)"
+
+# 1. The keep set, and nothing else, from the dump.
+mkdir -p "$WORK"
+rm -rf "$R" "$WORK/keep.list"
+grep -vE '^[[:space:]]*(#|$)' "$KEEP" > "$WORK/keep.list"
+unsquashfs -n -d "$R" -ef "$WORK/keep.list" "$DUMP" > "$WORK/unsquashfs.log" 2>&1 ||
+	{ cat "$WORK/unsquashfs.log" >&2; fail "unsquashfs $DUMP failed"; }
+missing=0
+while read -r p; do
+	# shellcheck disable=SC2086 # $p may be a wildcard, expanded on purpose
+	set -- "$R"/$p
+	[ -e "$1" ] || [ -L "$1" ] || { echo "assemble: not in the dump: $p" >&2; missing=1; }
+done < "$WORK/keep.list"
+[ $missing -eq 0 ] || fail "the dump lacks part of the keep set (wrong dump?)"
+mv "$R/bin/nv" "$R/bin/nv.real"
+
+# 2. Our programs and their links.
+install -m 755 "$OUT/busybox" "$OUT/dropbearmulti" "$OUT/odi" "$R/bin/"
+for a in $(qemu-mips "$OUT/busybox" --list); do
+	[ -e "$R/bin/$a" ] || ln -s busybox "$R/bin/$a"
+done
+ln -s dropbearmulti "$R/bin/dropbear"
+ln -s dropbearmulti "$R/bin/dropbearkey"
+ln -s odi "$R/bin/nv"               # nv shim; the vendor nv is /bin/nv.real
+ln -s odi "$R/bin/flash"            # flash shim (omci_app runs "flash get ...")
+
+# 3. fw/image/root: inittab, rcS, /etc files, the fwu_starter refusal
+# (docs/custom-firmware.md, "odi init and odi daemon": the paths it needs).
+cp -R "$FW/image/root/." "$R/"
+chmod 755 "$R/etc/init.d/rcS" "$R/etc/scripts/fwu_starter.sh"
+ln -s /bin/odi "$R/etc/scripts/flash"   # flash shim
+mkdir -p "$R/etc/odi"
+tr -d '\r' < "$KEYS" > "$R/etc/odi/authorized_keys"
+chmod 644 "$R/etc/odi/authorized_keys"
+chmod 644 "$R/etc/passwd"           # root:*: no password login anywhere
+mkdir -m 700 "$R/.ssh"
+ln -s /var/run/odi/authorized_keys "$R/.ssh/authorized_keys"
+
+# 4. Mount points and the stock layout's links.
+mkdir -p "$R/dev" "$R/proc" "$R/sys" "$R/var" "$R/usr"
+ln -s bin "$R/sbin"
+ln -s ../bin "$R/usr/bin"
+ln -s ../bin "$R/usr/sbin"
+ln -s /var/tmp "$R/tmp"
+ln -s /var/mnt "$R/mnt"
+# Stock directories carry modes like 0777 (lib/omci); the image is read-only anyway.
+find "$R" -type d ! -path "$R/.ssh" -exec chmod 755 {} +
+
+# 5. Pack. /dev/console and /dev/null exist before rcS mounts /dev.
+# shellcheck disable=SC2086 # $SQ is a list of options
+mksquashfs "$R" "$IMG" $SQ -p "dev/console c 600 0 0 5 1" -p "dev/null c 666 0 0 1 3"
+size=$(wc -c < "$IMG")
+
+# Size of each part on its own, packed the same way.
+part_size() { # <name> <path>...
+	name=$1; shift
+	rm -rf "$WORK/part" && mkdir -p "$WORK/part"
+	for p in "$@"; do (cd "$R" && cp -a --parents "$p" "$WORK/part/"); done
+	# shellcheck disable=SC2086
+	mksquashfs "$WORK/part" "$WORK/part.sq" $SQ
+	printf '  %-34s %8d\n' "$name" "$(wc -c < "$WORK/part.sq")"
+}
+echo "rootfs: $size bytes, partition $PART, $((PART - size)) free"
+echo "size of each part packed alone (LZMA, 128 KiB blocks):"
+part_size "vendor keep set (lib, OMCI, etc)" lib bin/omci_app bin/omcicli bin/nv.real \
+	etc/omci_mib.cfg etc/omci_custom_opt.conf etc/version etc/buildtime
+part_size "busybox" bin/busybox
+part_size "dropbearmulti" bin/dropbearmulti
+part_size "odi" bin/odi
+part_size "fw/image/root + keys" etc/inittab etc/init.d etc/profile etc/scripts etc/odi
+rm -rf "$WORK/part" "$WORK/part.sq"
+
+[ "$size" -le "$PART" ] || fail "image too large: $size > $PART"
+[ $((PART - size)) -ge "$MIN_FREE" ] || fail "only $((PART - size)) bytes free, want $MIN_FREE"
+python3 -c "import hashlib,sys; b=open(sys.argv[1],'rb').read(); b+=b'\xff'*(int(sys.argv[2])-len(b)); print('expected padded md5:', hashlib.md5(b).hexdigest())" \
+	"$IMG" "$PART"
+
+sh "$FW/scripts/check-image.sh" "$IMG"
