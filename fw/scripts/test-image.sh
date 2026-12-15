@@ -68,7 +68,7 @@ fi
 tree=$D/rootfs.bin.tree
 for want in "/bin/nv.real" "/bin/nv -> odi" "/etc/scripts/flash -> /bin/odi" \
 	"/.ssh/authorized_keys -> /var/run/odi/authorized_keys" "/etc/odi/authorized_keys" \
-	"/etc/passwd -> /var/passwd" "/dev/console" "/sbin -> bin" "/bin/sh -> busybox" \
+	"/etc/passwd" "/bin/flash -> odi" "/dev/console" "/sbin -> bin" "/bin/sh -> busybox" \
 	"/bin/dropbear -> dropbearmulti" "/etc/init.d/rcS" "/lib/omci/me_a.so"; do
 	if [ -f "$tree" ] && awk '{ $1 = ""; print substr($0, 2) }' "$tree" | grep -qxF "$want"; then
 		pass "has $want"
