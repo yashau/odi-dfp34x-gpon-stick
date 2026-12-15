@@ -19,6 +19,11 @@ const char *odi_path(int which)
 		[P_PENDING] = "pending.toml", [P_ROLLBACK] = "rollback.toml",
 		[P_STATE] = "confirm", [P_LOCK] = "lock",
 		[P_AUTHKEYS] = "authorized_keys", [P_REBOOTREQ] = "reboot-required",
+		[P_XML_HS] = "lastgood_hs.xml", [P_XML_CS] = "lastgood.xml",
+		[P_STARTUP_RST] = "odi.toml.rst2dfl", [P_HOSTKEY] = "dropbear_ed25519_host_key",
+		[P_OMCI_MIB] = "omci_mib.cfg", [P_OMCI_OPT] = "omci_custom_opt.conf",
+		[P_DAEMONPID] = "daemon.pid", [P_FLASHSET] = "flash-set",
+		[P_CFGFAIL] = "config-unmounted",
 	};
 	const char *dir;
 
@@ -29,7 +34,9 @@ const char *odi_path(int which)
 		snprintf(p[which], sizeof(p[which]), "%s", dir ? dir : "/etc/odi/authorized_keys");
 		return p[which];
 	}
-	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV || which == P_MARKER) {
+	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV || which == P_MARKER ||
+	    which == P_XML_HS || which == P_XML_CS || which == P_STARTUP_RST || which == P_HOSTKEY ||
+	    which == P_OMCI_MIB || which == P_OMCI_OPT) {
 		dir = getenv("ODI_CONFIG_DIR");
 		if (!dir)
 			dir = "/var/config";

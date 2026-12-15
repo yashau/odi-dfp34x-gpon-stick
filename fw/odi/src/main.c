@@ -12,9 +12,13 @@
 #include <unistd.h>
 
 #include "apply.h"
+#include "boot.h"
 #include "cfg.h"
 #include "confirm.h"
+#include "flash.h"
+#include "fw.h"
 #include "hw.h"
+#include "import.h"
 #include "omci.h"
 #include "show.h"
 #include "util.h"
@@ -22,24 +26,8 @@
 #ifndef ODI_VERSION
 #define ODI_VERSION "dev"
 #endif
-#ifndef ODI_NV_REAL
-#define ODI_NV_REAL "/bin/nv.real"
-#endif
 
-static struct cfg ca, cb;
-static char wbuf[CFG_FILE_MAX + 1];
-
-static int err1(const char *fmt, ...)
-{
-	va_list ap;
-
-	fputs("odi: ", stderr);
-	va_start(ap, fmt);
-	vfprintf(stderr, fmt, ap);
-	va_end(ap);
-	fputc('\n', stderr);
-	return 1;
-}
+#include "ctl.h"
 
 static int usage(void)
 {
@@ -54,249 +42,13 @@ static int usage(void)
 	      "  odi config show [pending|applied|startup] [--all] [--reveal]\n"
 	      "  odi config keys\n"
 	      "  odi config boot | tick         (for init and the daemon)\n"
-	      "  odi probe [-v]                read-only RTDRV layout check\n", stderr);
+	      "  odi import                    stock lastgood*.xml -> pending config\n"
+	      "  odi system firmware install --md5 <padded md5> [<image>]  (stdin if no file)\n"
+	      "  odi system firmware install --commit\n"
+	      "  odi system firmware status\n"
+	      "  odi probe [-v]                read-only RTDRV layout check\n"
+	      "  odi init | daemon | sshd      (run by the image's init)\n", stderr);
 	return 2;
-}
-
-static int lock_fd = -1;
-
-static int lock_run(void)
-{
-	if (lock_fd >= 0)
-		return 0;
-	if (ensure_dir(odi_path(P_RUNDIR)))
-		return err1("%s: %s", odi_path(P_RUNDIR), strerror(errno));
-	lock_fd = open(odi_path(P_LOCK), O_RDWR | O_CREAT, 0600);
-	if (lock_fd < 0 || flock(lock_fd, LOCK_EX) < 0)
-		return err1("%s: %s", odi_path(P_LOCK), strerror(errno));
-	return 0;
-}
-
-static void unlock_run(void)
-{
-	if (lock_fd >= 0)
-		close(lock_fd);
-	lock_fd = -1;
-}
-
-/* 0 loaded, 1 missing, else an error was printed (returns -1). */
-static int load(struct cfg *c, int which)
-{
-	char e[256];
-	int r = cfg_load_file(c, odi_path(which), NULL, e, sizeof(e));
-
-	if (r < 0) {
-		err1("%s", e);
-		return -1;
-	}
-	return r;
-}
-
-/* What is running: applied.toml, else the startup config, else defaults. */
-static int load_applied(struct cfg *c)
-{
-	int r = load(c, P_APPLIED);
-
-	if (r == 1)
-		r = load(c, P_STARTUP);
-	return r < 0 ? -1 : 0;
-}
-
-static int load_pending(struct cfg *c, int *have)
-{
-	int r = load(c, P_PENDING);
-
-	*have = r == 0;
-	if (r == 1)
-		return load_applied(c);
-	return r;
-}
-
-static int write_cfg(int which, const struct cfg *c)
-{
-	size_t n = cfg_write(c, wbuf, sizeof(wbuf));
-
-	if (n == (size_t)-1)
-		return err1("configuration larger than %d bytes", CFG_FILE_MAX);
-	if (atomic_write(odi_path(which), wbuf, n) < 0)
-		return err1("%s: %s", odi_path(which), strerror(errno));
-	return 0;
-}
-
-/* ---- confirm state ---- */
-
-static void state_load(struct cstate *s)
-{
-	char line[96];
-	FILE *f = fopen(odi_path(P_STATE), "r");
-
-	memset(s, 0, sizeof(*s));
-	if (!f && !(f = fopen(odi_path(P_MARKER), "r")))
-		return;
-	while (fgets(line, sizeof(line), f)) {
-		if (!strncmp(line, "state=", 6))
-			s->st = !strncmp(line + 6, "armed", 5) ? CS_ARMED :
-				!strncmp(line + 6, "trial", 5) ? CS_TRIAL : CS_IDLE;
-		else if (!strncmp(line, "reboot=", 7))
-			s->reboot = atoi(line + 7);
-		else if (!strncmp(line, "deadline=", 9))
-			s->deadline = atoll(line + 9);
-		else if (!strncmp(line, "timeout=", 8))
-			s->timeout = (unsigned)strtoul(line + 8, NULL, 10);
-		else if (!strncmp(line, "id=", 3))
-			s->id = (unsigned)strtoul(line + 3, NULL, 10);
-		else if (!strncmp(line, "mac=", 4))
-			s->mac = atoi(line + 4);
-		else if (!strncmp(line, "misses=", 7))
-			s->misses = atoi(line + 7);
-	}
-	fclose(f);
-}
-
-static int state_save(const struct cstate *s)
-{
-	char t[192];
-	int n, m;
-
-	if (s->st == CS_IDLE) {
-		unlink(odi_path(P_STATE));
-		unlink(odi_path(P_MARKER));
-		return 0;
-	}
-	n = snprintf(t, sizeof(t), "state=%s\nreboot=%d\ndeadline=%lld\ntimeout=%u\nid=%u\nmac=%d\n",
-		     confirm_state_name(s->st), s->reboot, s->deadline, s->timeout, s->id, s->mac);
-	/* Only a confirm that spans a reboot needs to be on flash, and the
-	 * miss counter never goes there. */
-	if (s->reboot && atomic_write(odi_path(P_MARKER), t, (size_t)n) < 0)
-		return err1("%s: %s", odi_path(P_MARKER), strerror(errno));
-	if (!s->reboot)
-		unlink(odi_path(P_MARKER));
-	m = n + snprintf(t + n, sizeof(t) - (size_t)n, "misses=%d\n", s->misses);
-	if (atomic_write(odi_path(P_STATE), t, (size_t)m) < 0)
-		return err1("%s: %s", odi_path(P_STATE), strerror(errno));
-	return 0;
-}
-
-/* Carry out confirm-machine actions (s already stepped). */
-static int run_actions(struct cstate *s, unsigned act, FILE *o)
-{
-	int bad = 0;
-
-	if (act & CA_RESTORE_APPLIED) {
-		struct plan p;
-
-		if (load(&cb, P_ROLLBACK) != 0 || load_applied(&ca)) {
-			fprintf(o, "odi: the rollback point is missing\n");
-			bad++;
-		} else {
-			plan_build(&ca, &cb, &p);
-			fprintf(o, "rolling back %d key%s\n", p.n, p.n == 1 ? "" : "s");
-			bad += apply_run(&p, &ca, &cb, odi_hw(), o);
-			bad += write_cfg(P_APPLIED, &cb) != 0;
-		}
-	}
-	if (act & CA_RESTORE_STARTUP) {
-		if (rename(odi_path(P_STARTUP_PREV), odi_path(P_STARTUP)) < 0) {
-			fprintf(o, "odi: restoring %s: %s\n", odi_path(P_STARTUP), strerror(errno));
-			bad++;
-		} else {
-			fprintf(o, "startup config restored\n");
-		}
-		unlink(odi_path(P_REBOOTREQ));
-	}
-	if (act & CA_DROP_POINT) {
-		unlink(odi_path(P_ROLLBACK));
-		unlink(odi_path(P_STARTUP_PREV));
-	}
-	bad += state_save(s) != 0;
-	if (act & CA_REBOOT) {
-		fprintf(o, "rebooting\n");
-		fflush(o);
-		odi_hw()->reboot(odi_hw()->ctx);
-	}
-	return bad ? 1 : 0;
-}
-
-static int do_rollback(FILE *o)
-{
-	struct cstate s;
-	unsigned act;
-
-	state_load(&s);
-	act = confirm_step(&s, CE_ROLLBACK, mono_now(), 0, 0);
-	if (act & CA_REFUSE) {
-		fprintf(o, "odi: nothing is waiting for confirmation\n");
-		return 1;
-	}
-	return run_actions(&s, act, o);
-}
-
-/* One check of a pending confirm: the MAC check (omci_app gone in a
- * trial boot after a MAC change), then the deadline. */
-static int do_tick(FILE *o)
-{
-	struct cstate s;
-	unsigned act;
-	int misses;
-
-	state_load(&s);
-	if (s.st == CS_IDLE)
-		return 0;
-	misses = s.misses;
-	act = confirm_omci_check(&s, odi_hw()->find_pid(odi_hw()->ctx, "omci_app") > 0);
-	if (act) {
-		fprintf(o, "odi: omci_app stopped after the MAC change (mac_check fail); rolling back\n");
-		return run_actions(&s, act, o);
-	}
-	act = confirm_step(&s, CE_TICK, mono_now(), 0, 0);
-	if (act) {
-		fprintf(o, "odi: not confirmed in time; rolling back\n");
-		return run_actions(&s, act, o);
-	}
-	return s.misses != misses ? state_save(&s) != 0 : 0;
-}
-
-/* The confirm timer: a detached child that runs do_tick every 5 s until
- * the confirm is resolved (`odi daemon` will take this over). */
-static void spawn_timer(unsigned id)
-{
-	pid_t c;
-
-	if (getenv("ODI_NO_TIMER"))
-		return;
-	fflush(NULL);
-	if ((c = fork()) != 0)
-		return;
-	unlock_run(); /* the parent's lock must not outlive the parent */
-	setsid();
-	{
-		int fd = open("/dev/null", O_RDWR);
-
-		if (fd >= 0) {
-			dup2(fd, 0);
-			dup2(fd, 1);
-			if (fd > 1)
-				close(fd);
-		}
-	}
-	signal(SIGHUP, SIG_IGN);
-	for (;;) {
-		struct timespec ts = { 5, 0 };
-		struct cstate s;
-		FILE *k;
-
-		nanosleep(&ts, NULL);
-		if (lock_run())
-			_exit(1);
-		state_load(&s);
-		if (s.st == CS_IDLE || s.id != id)
-			_exit(0);
-		k = fopen("/dev/kmsg", "w");
-		do_tick(k ? k : stderr);
-		if (k)
-			fclose(k);
-		unlock_run();
-	}
 }
 
 /* ---- commands ---- */
@@ -535,27 +287,6 @@ static int cmd_confirm(void)
 /* At boot, before the config is loaded (`odi init config` will call
  * this): a confirm armed before the reboot becomes a trial; a trial that
  * was never confirmed puts the old startup config back. */
-static int cmd_boot(void)
-{
-	struct cstate s;
-	unsigned act;
-	int rc;
-
-	if (lock_run())
-		return 1;
-	state_load(&s);
-	act = confirm_step(&s, CE_BOOT, mono_now(), 0, 0);
-	if (!act)
-		return 0;
-	rc = run_actions(&s, act, stdout);
-	if (act & CA_START_TIMER) {
-		printf("trial boot: run `odi config confirm` within %u s, or the previous config comes back\n",
-		       s.timeout);
-		spawn_timer(s.id);
-	}
-	return rc;
-}
-
 static int cmd_save(void)
 {
 	struct cstate s;
@@ -567,6 +298,8 @@ static int cmd_save(void)
 	state_load(&s);
 	if (s.st != CS_IDLE)
 		return err1("an apply is waiting for confirmation: confirm it first");
+	if (access(odi_path(P_CFGFAIL), F_OK) == 0)
+		return err1("the config partition is not mounted (see the boot log); not saving");
 	if (load_pending(&cb, &have))
 		return 1;
 	if (have)
@@ -686,7 +419,7 @@ static int cmd_config(int argc, char **argv)
 	if (!strcmp(argv[0], "tick") && argc == 1)
 		return lock_run() ? 1 : do_tick(stdout);
 	if (!strcmp(argv[0], "boot") && argc == 1)
-		return cmd_boot();
+		return do_boot(stdout) == 1;
 	return usage();
 }
 
@@ -755,10 +488,102 @@ static int cmd_probe(int argc, char **argv)
 	return probe_run(&ro, argc == 1, stdout);
 }
 
+/* Stock settings -> pending.toml, for review with `odi config diff`.
+ * (`odi init` does the same into odi.toml on a first boot.) */
+static int cmd_import(int argc, char **argv)
+{
+	static struct xmlvals x;
+	char e[256];
+	int have, n, a, b;
+
+	(void)argv;
+	if (argc)
+		return usage();
+	memset(&x, 0, sizeof(x));
+	a = xml_read_file(odi_path(P_XML_HS), &x, e, sizeof(e));
+	if (a < 0)
+		return err1("%s", e);
+	b = xml_read_file(odi_path(P_XML_CS), &x, e, sizeof(e));
+	if (b < 0)
+		return err1("%s", e);
+	if (a && b)
+		return err1("no stock settings (%s, %s)", odi_path(P_XML_HS), odi_path(P_XML_CS));
+	if (lock_run() || load_pending(&ca, &have))
+		return 1;
+	n = import_map(&x, &ca, stdout);
+	if (cfg_validate(&ca, e, sizeof(e)))
+		return err1("imported settings are inconsistent: %s", e);
+	if (write_cfg(P_PENDING, &ca))
+		return 1;
+	printf("%d stock setting%s imported into the pending config; review with odi config diff\n",
+	       n, n == 1 ? "" : "s");
+	return 0;
+}
+
+static int cmd_system(int argc, char **argv)
+{
+	struct hw *hw = odi_hw();
+	struct hw_ro ro = hw_readonly(hw);
+	const char *md5 = NULL, *file = NULL;
+	int i, fd = 0, rc, commit = 0;
+
+	if (argc < 2 || strcmp(argv[0], "firmware"))
+		return usage();
+	if (!strcmp(argv[1], "status") && argc == 2)
+		return fw_status(&ro, stdout);
+	if (strcmp(argv[1], "install"))
+		return usage();
+	for (i = 2; i < argc; i++) {
+		if (!strcmp(argv[i], "--md5") && i + 1 < argc)
+			md5 = argv[++i];
+		else if (!strcmp(argv[i], "--commit"))
+			commit = 1;
+		else if (argv[i][0] != '-' && !file)
+			file = argv[i];
+		else
+			return usage();
+	}
+	if (lock_run())
+		return 1;
+	if (commit)
+		return md5 || file ? usage() : fw_commit(hw, stdout);
+	if (file && (fd = open(file, O_RDONLY)) < 0)
+		return err1("%s: %s", file, strerror(errno));
+	if (!file && isatty(0))
+		return err1("stream the image on stdin, or name the file");
+	rc = fw_install(hw, fd, md5, stdout);
+	if (file)
+		close(fd);
+	return rc;
+}
+
+static int cmd_daemon(int argc, char **argv)
+{
+	FILE *o = stderr, *k = NULL;
+	int passes = 0, fg = 0, i, rc;
+
+	for (i = 0; i < argc; i++) {
+		if (!strcmp(argv[i], "--passes") && i + 1 < argc)
+			passes = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--foreground"))
+			fg = 1;
+		else
+			return usage();
+	}
+	if (!fg && !passes && (k = fopen("/dev/kmsg", "w")))
+		o = k;
+	if (daemon_pid())
+		return err1("odi daemon is already running (pid %d)", daemon_pid());
+	rc = odi_daemon(odi_hw(), passes, o);
+	if (k)
+		fclose(k);
+	return rc;
+}
+
 /* /bin/nv: omci_app runs `nv setenv sw_active|sw_commit|sw_tryactive`
- * when the OLT activates or commits an image. Those are refused (the
- * banks belong to odi upgrade / odi bank); everything else goes to the
- * real nv. */
+ * when the OLT activates or commits an image. Those are refused (only
+ * `odi system firmware install` changes banks, through nv.real itself);
+ * everything else goes to the real nv. */
 static int nv_main(int argc, char **argv)
 {
 	static const char *const guarded[] = { "sw_active", "sw_commit", "sw_tryactive",
@@ -793,6 +618,8 @@ int main(int argc, char **argv)
 	base = base ? base + 1 : argv[0];
 	if (!strcmp(base, "nv"))
 		return nv_main(argc, argv);
+	if (!strcmp(base, "flash"))
+		return flash_main(argc, argv);
 	if (argc < 2)
 		return usage();
 	if (!strcmp(argv[1], "show"))
@@ -805,6 +632,18 @@ int main(int argc, char **argv)
 		rc = cmd_config(argc - 2, argv + 2);
 	else if (!strcmp(argv[1], "probe"))
 		rc = cmd_probe(argc - 2, argv + 2);
+	else if (!strcmp(argv[1], "import"))
+		rc = cmd_import(argc - 2, argv + 2);
+	else if (!strcmp(argv[1], "system"))
+		rc = cmd_system(argc - 2, argv + 2);
+	else if (!strcmp(argv[1], "init") && argc == 2)
+		rc = odi_init(odi_hw(), stdout) != 0;
+	else if (!strcmp(argv[1], "daemon"))
+		rc = cmd_daemon(argc - 2, argv + 2);
+	else if (!strcmp(argv[1], "sshd") && argc == 2)
+		rc = odi_sshd(odi_hw());
+	else if (!strcmp(argv[1], "flash"))
+		rc = flash_main(argc - 1, argv + 1);
 	else if (!strcmp(argv[1], "--version"))
 		rc = printf("odi %s\n", ODI_VERSION) < 0;
 	else
