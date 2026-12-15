@@ -57,6 +57,14 @@ int chk_cidr(const char *s, char *msg, size_t cap);
 int chk_ipv4_or_empty(const char *s, char *msg, size_t cap);
 int chk_ssh_key(const char *s, char *msg, size_t cap);
 int chk_port_name(const char *s, char *msg, size_t cap);
+int chk_hostname(const char *s, char *msg, size_t cap);
+int chk_hostname_or_empty(const char *s, char *msg, size_t cap);
+int chk_host_port(const char *s, char *msg, size_t cap);
+int chk_ipv4_port(const char *s, char *msg, size_t cap);
+
+/* "host[:port]": the host into host (a name or an IPv4 address), and
+ * *port if one is given (else *port is left alone). 0 ok, -1 bad. */
+int parse_host_port(const char *s, char *host, size_t hcap, unsigned *port);
 
 /* Parse "a.b.c.d" into a host-order address; 0 ok. */
 int parse_ipv4(const char *s, unsigned long *out);
@@ -73,6 +81,8 @@ extern const char *const en_omci_debug[];
 extern const char *const en_vlan_mode[];
 extern const char *const en_sds_mode[];
 extern const char *const en_storm_unit[];
+extern const char *const en_log_format[];
+extern const char *const en_log_level[];
 
 /* host.sds_mode name -> LAN_SDS_MODE number. */
 int sds_mode_value(const char *name);

@@ -565,6 +565,9 @@ int cfg_validate(const struct cfg *c, char *err, size_t cap)
 		if ((gw & mask) != (a & mask) || gw == a)
 			return ferr(err, cap, "management.gateway is not on management.address's subnet");
 	}
+	p = (int)cfg_int(c, K("log.ring_kb"));
+	if (p & (p - 1))
+		return ferr(err, cap, "log.ring_kb must be a power of two: 4, 8, 16, 32 or 64");
 	return 0;
 }
 

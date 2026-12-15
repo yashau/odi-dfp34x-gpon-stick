@@ -22,15 +22,10 @@
 #include "../src/toml.h"
 #include "../src/ubootenv.h"
 #include "../src/util.h"
+#include "check.h"
 #include "fake_hw.h"
 
-static int fails, checks;
-
-#define CHECK(cond) do { checks++; if (!(cond)) { fails++; \
-	fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
-#define CHECK_STR(a, b) do { const char *a_ = (a), *b_ = (b); checks++; \
-	if (!a_ || strcmp(a_, b_)) { fails++; fprintf(stderr, "%s:%d: got \"%s\", want \"%s\"\n", \
-	__FILE__, __LINE__, a_ ? a_ : "(null)", b_); } } while (0)
+int fails, checks;
 
 static struct cfg c1, c2;
 
@@ -1447,6 +1442,10 @@ int main(void)
 	test_storm_drift();
 	test_guard();
 	test_lock_cloexec();
+	test_log();
+	test_dns();
+	test_sntp();
+	test_clock();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }

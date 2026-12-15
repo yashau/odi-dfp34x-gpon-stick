@@ -17,11 +17,14 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "util.h"
 
 static int rt_fd = -1;
 
@@ -292,15 +295,29 @@ static int lx_omci_restart(void *ctx, char *const argv[], char *err, unsigned ca
 	}
 	if (c == 0) {
 		if (fork() == 0) {
-			int fd = open("/dev/null", O_RDWR);
+			int fd = open("/dev/null", O_RDWR), out;
 
 			setsid();
+			/* stdout and stderr into the FIFO odi daemon reads, never
+			 * blocking: with the daemon gone, omci_app's writes fail
+			 * (EAGAIN) once the pipe is full, they don't stall it.
+			 * O_RDWR: the open succeeds without a reader. */
+			if (mkfifo(odi_path(P_OMCIOUT), 0600) < 0 && errno != EEXIST)
+				out = -1;
+			else
+				out = open(odi_path(P_OMCIOUT), O_RDWR | O_NONBLOCK);
+			if (out < 0)
+				out = fd;
 			if (fd >= 0) {
 				dup2(fd, 0);
-				dup2(fd, 1);
-				dup2(fd, 2);
 				if (fd > 2)
 					close(fd);
+			}
+			if (out >= 0) {
+				dup2(out, 1);
+				dup2(out, 2);
+				if (out > 2 && out != fd)
+					close(out);
 			}
 			execv(argv[0], argv);
 			_exit(127);
@@ -471,6 +488,38 @@ static int lx_reboot(void *ctx)
 	return reboot(RB_AUTOBOOT) < 0 ? -errno : 0;
 }
 
+static long long lx_clock_now(void *ctx)
+{
+	struct timespec ts;
+
+	(void)ctx;
+	clock_gettime(CLOCK_REALTIME, &ts);
+	return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+static int lx_clock_step(void *ctx, long long delta_us)
+{
+	struct timespec ts;
+	long long us;
+
+	(void)ctx;
+	clock_gettime(CLOCK_REALTIME, &ts);
+	us = (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000 + delta_us;
+	ts.tv_sec = (time_t)(us / 1000000);
+	ts.tv_nsec = (long)(us % 1000000) * 1000;
+	return clock_settime(CLOCK_REALTIME, &ts) < 0 ? -errno : 0;
+}
+
+static int lx_clock_slew(void *ctx, long long delta_us)
+{
+	struct timeval tv;
+
+	(void)ctx;
+	tv.tv_sec = (time_t)(delta_us / 1000000);
+	tv.tv_usec = (suseconds_t)(delta_us % 1000000);
+	return adjtime(&tv, NULL) < 0 ? -errno : 0;
+}
+
 struct hw *hw_linux(void)
 {
 	static struct hw h;
@@ -492,6 +541,9 @@ struct hw *hw_linux(void)
 	h.mtd_open = lx_mtd_open;
 	h.mtd_info = lx_mtd_info;
 	h.mtd_erase = lx_mtd_erase;
+	h.clock_now = lx_clock_now;
+	h.clock_step = lx_clock_step;
+	h.clock_slew = lx_clock_slew;
 	return &h;
 }
 
