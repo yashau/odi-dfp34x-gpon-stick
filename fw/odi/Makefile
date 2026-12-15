@@ -41,6 +41,7 @@ test: unit odi-host odi
 	sh tests/cli.sh ./odi-host
 	sh tests/boot.sh ./odi-host
 	sh tests/guard.sh ./odi-host
+	sh tests/coverage.sh ./odi-host
 
 clean:
 	rm -f odi odi-host unit
