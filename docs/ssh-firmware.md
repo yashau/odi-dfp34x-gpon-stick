@@ -19,9 +19,9 @@ The host key is generated on first boot and kept in the config partition
 The CPU is a Realtek RLX core: MIPS-I, big-endian, soft-float. Two things stop an
 off-the-shelf static MIPS binary from running:
 
-- **No `lwl`/`lwr`/`swl`/`swr`.** GCC merges adjacent byte loads into these
-  unaligned loads (the "expensive optimizations" pass), and the core faults on
-  them. musl and dropbear are built with `-fno-expensive-optimizations`.
+- **No `lwl`/`lwr`/`swl`/`swr`.** GCC uses these for unaligned accesses
+  (packed structs, merged byte loads), and the core faults on them. The
+  toolchain's GCC is patched never to emit them.
 - **No `rdhwr` emulation.** musl reads its thread pointer with `rdhwr $29`,
   which the stick's kernel doesn't emulate, so a binary dies on its first
   thread-pointer access. The build patches musl to keep the thread pointer in a
@@ -29,13 +29,14 @@ off-the-shelf static MIPS binary from running:
   dropbear is.
 
 The build audits the final binary for all five instructions and fails if any
-remain. `objdump` prints `rdhwr $29` as the raw word `7c03e83b`.
+remain. `objdump` prints `rdhwr $29` as the raw word `7c03e83b`. The toolchain
+is shared with the custom firmware; see [fw/README.md](../fw/README.md).
 
 ## Build
 
-Needs Docker. The first run builds a musl-cross-make GCC for
-`mips-linux-muslsf` with `--with-arch=mips1` (15–25 minutes); it is kept in the
-Docker volume `dfp34x-build`.
+Needs Docker. The first run builds the firmware's builder image, with a
+musl-cross-make GCC for `mips-linux-muslsf` and `--with-arch=mips1` (15–25
+minutes); later runs reuse it.
 
 1. Dump the running rootfs from the stick (bank 1, `mtd7`), with the telnet
    bridge running:
@@ -55,8 +56,10 @@ Docker volume `dfp34x-build`.
 
    It prints the image size and the expected padded MD5.
 
-Sources: [tools/dropbear/](../tools/dropbear/) (toolchain, musl patch,
-dropbear options, rootfs assembly).
+Sources: [fw/build/](../fw/build/) (toolchain and its patches, audit),
+[fw/dropbear/localoptions.h](../fw/dropbear/localoptions.h) (dropbear options),
+[tools/dropbear/build-rootfs.sh](../tools/dropbear/build-rootfs.sh) (rootfs
+assembly).
 
 ## Flash
 
