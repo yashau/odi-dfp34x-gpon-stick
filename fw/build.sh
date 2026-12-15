@@ -46,6 +46,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp \
 		rm -rf /out/*
 		sh $S/build-busybox.sh
 		sh $S/build-dropbear.sh
+		mips-linux-muslsf-gcc -O2 -static -o /out/planted /repo/fw/tests/audit/planted.c
 		sh /repo/fw/build/audit.sh /out/*
 		sh $S/test-audit.sh
 		sh $S/smoke.sh
