@@ -1384,7 +1384,7 @@ static void test_lock_cloexec(void)
 		if ((n = readlink(link, target, sizeof(target) - 1)) <= 0)
 			continue;
 		target[n] = 0;
-		if (strstr(target, "/lock") && strstr(target, dir)) {
+		if (strstr(target, "/lock") && strstr(target, strrchr(dir, '/') + 1)) {
 			found = 1;
 			CHECK(fcntl(fd, F_GETFD) & FD_CLOEXEC);
 		}
@@ -1398,7 +1398,7 @@ static void test_lock_cloexec(void)
 		snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
 		if ((n = readlink(link, target, sizeof(target) - 1)) > 0) {
 			target[n] = 0;
-			if (strstr(target, "/lock") && strstr(target, dir))
+			if (strstr(target, "/lock") && strstr(target, strrchr(dir, '/') + 1))
 				CHECK(fcntl(fd, F_GETFD) & FD_CLOEXEC);
 		}
 	}
