@@ -18,7 +18,7 @@ read-only output of a running stick.
 
 | | Stock | New |
 |---|---|---|
-| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | 1,417,216 bytes, 1.16 MB free ([sizes](#image-size)) |
+| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | about 1,445,888 bytes, 1.13 MB free ([sizes](#image-size)) |
 | Resident processes | configd, omci_app, pondetect, sfpapp, systemd, spppd, boa, udhcpd, dnsmasq, inetd, login | omci_app, dropbear, `odi` daemon, init, console shell |
 | Settings | `lastgood.xml` + `lastgood_hs.xml`, read through configd | `/var/config/odi.toml` |
 | Hardware access from tools | `diag` (1.9 MB) + `librtk.so` (1 MB) per call | direct `getsockopt`/`setsockopt` and `/proc` from a static `odi` |
@@ -211,7 +211,7 @@ each first touch decompresses a whole block. On a stick with about 1 MB free,
 in, and everything stalls while it's read back. A burst of `diag` calls is
 enough to delay OMCI past the OLT's timeouts.
 
-`odi` makes the same calls directly: a static MIPS-I binary of 249,560 bytes
+`odi` makes the same calls directly: a static MIPS-I binary of 295,600 bytes
 (stripped), no shared libraries, one syscall per value.
 
 ## What is kept
@@ -228,7 +228,7 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 249,560 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/odi` | 295,600 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | 403,164 | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
@@ -265,15 +265,17 @@ Partition: 2,572,288 bytes. The trial tree left about 1.5 MB free at 256 KiB
 blocks.
 
 The image `fw/build-image.sh` builds from a stock `r1` dump (128 KiB blocks)
-measures **1,417,216 bytes, 1,155,072 free** (45 % of the partition). Each
-part packed on its own:
+measured **1,417,216 bytes, 1,155,072 free** (45 % of the partition) with
+the 220,000-byte `odi`; with today's `odi` (SNMP, logging, NTP, DNS), packed
+28,672 bytes larger, that is about **1,445,888 bytes, 1,126,400 free**
+(44 %). Each part packed on its own:
 
 | Part | Bytes |
 |---|---|
 | Vendor keep set (libraries, OMCI, modules, `/etc` files) | 835,584 |
 | `busybox` (825,788 uncompressed) | 327,680 |
 | `dropbearmulti` (403,164) | 163,840 |
-| `odi` (220,000) | 90,112 |
+| `odi` (295,600) | 118,784 |
 | `fw/image/root` + keys | 4,096 |
 
 The free space is smaller than the trial tree's because the static BusyBox
@@ -286,7 +288,7 @@ life of the mount, so its fixed cost is four blocks: 1 MiB at the stock
 256 KiB, 512 KiB at 128 KiB, and 4 MiB with the 1 MiB blocks that
 [tools/build-rootfs.sh](../tools/build-rootfs.sh) and the SSH firmware
 currently use. Smaller blocks also mean less to decompress per page fault. The
-128 KiB image still leaves 1.16 MB free. Realtek's LZMA squashfs may differ
+128 KiB image still leaves 1.13 MB free. Realtek's LZMA squashfs may differ
 from mainline here; the live SSH-image stick shows 8 MB of unreclaimable slab,
 and comparing it with the stock bank settles it
 ([Verify](#verify-on-a-stick)).
@@ -306,7 +308,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 130 KB anonymous with the SNMP agent, plus the 16 KB log ring; 271 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 130 KB anonymous with the SNMP agent, plus the 16 KB log ring; 296 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
@@ -566,12 +568,12 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
-271 KB (text 263 KB, data 7 KB, `.bss` 458 KB of which the daemon touches
-only the config, log, DNS and file buffers; the 64 KB firmware buffers and
-the 32 KB U-Boot environment copies stay untouched). Logging, NTP and DNS
-added 51 KB to the binary. A host build of the same code (`-Os`, glibc), run
-as `odi daemon --foreground`, has 184 KB anonymous memory, 24 KB more than
-before logging, NTP and DNS, next to its text; the log ring adds its
+296 KB (text 285 KB, data 8 KB, `.bss` 465 KB of which the daemon touches
+only the config, log, DNS, SNMP and file buffers; the 64 KB firmware
+buffers and the 32 KB U-Boot environment copies stay untouched). Logging,
+NTP and DNS added 46 KB to the binary. A host build of the same code
+(`-Os`, glibc), run as `odi daemon --foreground`, has 196 KB anonymous
+memory, 24 KB more than before logging, NTP and DNS, next to its text; the log ring adds its
 `log.ring_kb` (16 KB) of RAM-file pages, counted once for the daemon and any
 `odi log`. Expect about 130 KB of private memory on the stick plus the ring
 and the text pages in use, which are shared with the page cache. `VmRSS` on
