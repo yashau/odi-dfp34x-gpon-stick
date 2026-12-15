@@ -1489,6 +1489,35 @@ static void test_guard(void)
 		  "port, odi daemon not running");
 }
 
+/* The guard's state file round-trips. armed is monotonic seconds and may
+ * be negative (tests/guard.sh moves it back to fake elapsed time, and a
+ * young clock has small values); a corrupt one is clamped to +-2^62, so
+ * armed + timeout and now - armed cannot overflow. */
+static void test_guard_state(void)
+{
+	const char *t = getenv("TMPDIR");
+	struct gstate g, b;
+	char dir[256];
+
+	snprintf(dir, sizeof(dir), "%s/odi-guard-XXXXXX", t ? t : ".");
+	CHECK(mkdtemp(dir) != NULL);
+	setenv("ODI_RUN_DIR", dir, 1); /* P_GUARD is not cached yet */
+	memset(&g, 0, sizeof(g));
+	g.st = G_ARMED;
+	g.bank = 1;
+	g.timeout = 180;
+	g.port = 22;
+	g.armed = -1000;
+	CHECK(guard_save(&g) == 0 && guard_load(&b) == 0);
+	CHECK(b.st == G_ARMED && b.bank == 1 && b.timeout == 180 && b.port == 22 && b.armed == -1000);
+	g.armed = LLONG_MAX;
+	CHECK(guard_save(&g) == 0 && guard_load(&b) == 0 && b.armed == LLONG_MAX / 2);
+	g.armed = LLONG_MIN;
+	CHECK(guard_save(&g) == 0 && guard_load(&b) == 0 && b.armed == LLONG_MIN / 2);
+	unlink(odi_path(P_GUARD));
+	rmdir(dir);
+}
+
 /* The run lock must not leak into programs odi starts: omci_app (started
  * under the lock by `config apply` and `odi init`) would hold it for its
  * lifetime and every later odi command would block. */
@@ -1576,6 +1605,7 @@ int main(void)
 	test_storm_drift();
 	test_guard();
 	test_lock_cloexec();
+	test_guard_state();
 	test_snmp();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
