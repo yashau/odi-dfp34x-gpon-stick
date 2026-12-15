@@ -15,8 +15,9 @@ WARN = -std=c99 -D_GNU_SOURCE -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes
        -Wmissing-prototypes -Wformat=2 -Wno-format-nonliteral
 SAN = -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1
 
-LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c \
-      src/confirm.c src/apply.c src/util.c src/show.c
+LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/ctl.c \
+      src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
+      src/md5.c src/fw.c src/boot.c src/daemon.c
 HDR = $(wildcard src/*.h)
 
 all: odi
@@ -29,11 +30,12 @@ odi-host: $(LIB) src/main.c src/hw_linux.c tests/fake_hw.c $(HDR) tests/fake_hw.
 	$(HOSTCC) $(SAN) $(WARN) -DODI_FAKE_HW -o $@ $(LIB) src/main.c src/hw_linux.c tests/fake_hw.c -lm
 
 unit: $(LIB) tests/unit.c tests/fake_hw.c $(HDR) tests/fake_hw.h
-	$(HOSTCC) $(SAN) $(WARN) -Wno-missing-prototypes -o $@ $(LIB) tests/unit.c tests/fake_hw.c -lm
+	$(HOSTCC) $(SAN) $(WARN) -Wno-missing-prototypes -DODI_FAKE_HW -o $@ $(LIB) tests/unit.c tests/fake_hw.c -lm
 
 test: unit odi-host odi
 	./unit
 	sh tests/cli.sh ./odi-host
+	sh tests/boot.sh ./odi-host
 
 clean:
 	rm -f odi odi-host unit

@@ -12,7 +12,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <mtd/mtd-user.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -307,6 +311,159 @@ static int lx_omci_restart(void *ctx, char *const argv[], char *err, unsigned ca
 	return 0;
 }
 
+static int lx_mount(void *ctx, const char *src, const char *dir, const char *type)
+{
+	(void)ctx;
+	return mount(src, dir, type, 0, NULL) < 0 ? -errno : 0;
+}
+
+/* init_module(2) straight from the file: no insmod fork. The module
+ * buffer lives only for the call. */
+static int lx_insmod(void *ctx, const char *path)
+{
+	struct stat st;
+	char *buf;
+	int fd, rc = 0;
+	ssize_t n = 0;
+
+	(void)ctx;
+	if ((fd = open(path, O_RDONLY)) < 0)
+		return -errno;
+	if (fstat(fd, &st) < 0 || !(buf = malloc((size_t)st.st_size + 1))) {
+		rc = -errno;
+		close(fd);
+		return rc ? rc : -ENOMEM;
+	}
+	while (n < st.st_size) {
+		ssize_t r = read(fd, buf + n, (size_t)(st.st_size - n));
+
+		if (r <= 0) {
+			rc = r < 0 ? -errno : -EIO;
+			break;
+		}
+		n += r;
+	}
+	close(fd);
+	if (!rc && syscall(SYS_init_module, buf, (unsigned long)n, "") < 0)
+		rc = errno == EEXIST ? 0 : -errno;
+	free(buf);
+	return rc;
+}
+
+static int lx_run(void *ctx, char *const argv[])
+{
+	pid_t c;
+	int st;
+
+	(void)ctx;
+	fflush(NULL);
+	if ((c = fork()) < 0)
+		return -errno;
+	if (c == 0) {
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	while (waitpid(c, &st, 0) < 0)
+		if (errno != EINTR)
+			return -errno;
+	return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+}
+
+#ifndef SIOCBRADDBR
+#define SIOCBRADDBR 0x89a0
+#define SIOCBRADDIF 0x89a2
+#endif
+
+static int if_up(int fd, const char *name)
+{
+	struct ifreq ifr;
+
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", name);
+	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0)
+		return -1;
+	ifr.ifr_flags |= IFF_UP;
+	return ioctl(fd, SIOCSIFFLAGS, &ifr);
+}
+
+static int lx_bridge(void *ctx, const char *br, const char *port, const unsigned char *mac,
+		     char *err, unsigned cap)
+{
+	struct ifreq ifr;
+	const char *step = "socket";
+	int fd = socket(AF_INET, SOCK_DGRAM, 0), rc = -1;
+
+	(void)ctx;
+	if (fd < 0)
+		goto out;
+	step = "create the bridge";
+	if (ioctl(fd, SIOCBRADDBR, br) < 0 && errno != EEXIST)
+		goto out;
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", br);
+	step = "find the port";
+	if (!(ifr.ifr_ifindex = (int)if_nametoindex(port)))
+		goto out;
+	step = "add the port";
+	if (ioctl(fd, SIOCBRADDIF, &ifr) < 0 && errno != EBUSY)
+		goto out;
+	if (mac) {
+		memset(&ifr, 0, sizeof(ifr));
+		snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", br);
+		ifr.ifr_hwaddr.sa_family = 1; /* ARPHRD_ETHER */
+		memcpy(ifr.ifr_hwaddr.sa_data, mac, 6);
+		step = "set the MAC";
+		if (ioctl(fd, SIOCSIFHWADDR, &ifr) < 0)
+			goto out;
+	}
+	step = "bring the port up";
+	if (if_up(fd, port) < 0)
+		goto out;
+	step = "bring the bridge up";
+	if (if_up(fd, br) < 0)
+		goto out;
+	rc = 0;
+out:
+	if (rc)
+		snprintf(err, cap, "%s: %s", step, strerror(errno));
+	if (fd >= 0)
+		close(fd);
+	return rc;
+}
+
+static int lx_mtd_open(void *ctx, int num, int rw)
+{
+	char path[24];
+	int fd;
+
+	(void)ctx;
+	snprintf(path, sizeof(path), "/dev/mtd%d", num);
+	fd = open(path, rw ? O_RDWR : O_RDONLY);
+	return fd < 0 ? -errno : fd;
+}
+
+static int lx_mtd_info(void *ctx, int fd, unsigned long *size, unsigned long *erase)
+{
+	struct mtd_info_user mi;
+
+	(void)ctx;
+	if (ioctl(fd, MEMGETINFO, &mi) < 0)
+		return -errno;
+	*size = mi.size;
+	*erase = mi.erasesize;
+	return 0;
+}
+
+static int lx_mtd_erase(void *ctx, int fd, unsigned long off, unsigned long len)
+{
+	struct erase_info_user ei;
+
+	(void)ctx;
+	ei.start = (uint32_t)off;
+	ei.length = (uint32_t)len;
+	return ioctl(fd, MEMERASE, &ei) < 0 ? -errno : 0;
+}
+
 static int lx_reboot(void *ctx)
 {
 	(void)ctx;
@@ -328,6 +485,13 @@ struct hw *hw_linux(void)
 	h.omci_restart = lx_omci_restart;
 	h.find_pid = lx_find_pid;
 	h.reboot = lx_reboot;
+	h.mount = lx_mount;
+	h.insmod = lx_insmod;
+	h.run = lx_run;
+	h.bridge = lx_bridge;
+	h.mtd_open = lx_mtd_open;
+	h.mtd_info = lx_mtd_info;
+	h.mtd_erase = lx_mtd_erase;
 	return &h;
 }
 
