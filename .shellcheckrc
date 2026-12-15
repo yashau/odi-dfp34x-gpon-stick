@@ -1,0 +1,2 @@
+# Resolve sourced files (fw/scripts/env.sh) next to the script that sources them.
+source-path=SCRIPTDIR

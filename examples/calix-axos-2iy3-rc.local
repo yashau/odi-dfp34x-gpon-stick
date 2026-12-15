@@ -16,9 +16,9 @@
 while true; do
 	for type in broadcast multicast unknown-unicast; do
 		/bin/diag storm-control get $type port 0 < /dev/null 2> /dev/null |
-		while read port state meter; do
+		while read -r port state meter; do
 			[ "$port" = 0 ] && [ "$state" = Enable ] || continue
-			if /bin/diag meter get entry $meter < /dev/null 2> /dev/null | /bin/grep -q "meter rate = 0 "; then
+			if /bin/diag meter get entry "$meter" < /dev/null 2> /dev/null | /bin/grep -q "meter rate = 0 "; then
 				/bin/diag storm-control set $type port 0 state disable > /dev/null 2>&1
 			fi
 		done
