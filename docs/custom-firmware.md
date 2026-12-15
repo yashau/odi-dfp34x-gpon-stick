@@ -414,13 +414,17 @@ In order:
 1. **Base system** (rcS). Mount `proc`, `sysfs`, `ramfs` on `/var`, `tmpfs`
    on `/dev`, `mdev -s`, create the `/var` directories, `lo` up, `nas0` up.
    Sysctls for a bridge: `ip_forward=0`, IPv6 disabled on all interfaces.
-2. **Config partition** (`odi init` from here). Mount `/dev/mtdblock<N>`
+2. **Trial guard** (`odi init` from here). If the running bank is not
+   `sw_commit` (a `sw_tryactive` trial of a new bank), fork the trial guard
+   before anything else can hang or fail ([the trial
+   guard](#the-trial-guard)).
+3. **Config partition.** Mount `/dev/mtdblock<N>`
    (`config`, found by name in `/proc/mtd`) as JFFS2 on `/var/config`. If it
    fails, **don't format it** (it holds the stick's identity and `MAC_KEY`):
    boot on the built-in defaults with SSH up, say so on the console, and
    leave `/var/run/odi/config-unmounted`, which makes `config save` refuse
    (decided).
-3. **Config.** If the kernel command line has `rst2dfl=1`, move `odi.toml` to
+4. **Config.** If the kernel command line has `rst2dfl=1`, move `odi.toml` to
    `odi.toml.rst2dfl` (stock `reset_default.sh` deletes `lastgood.xml`; `odi`
    loses nothing for good). With no `odi.toml` and stock XML present, import
    it into `odi.toml` (once). `odi config boot` settles a reboot-class
@@ -431,42 +435,46 @@ In order:
    config and `flash set` values; write the applied config. The `flash` shim
    needs nothing rendered: it reads the applied config when called. The
    passwd file is the image's own (`root` with no password, for the console).
-4. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
+5. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
    Don't start `sfpapp` (see [Verify](#verify-on-a-stick) for `sfp_app`).
-5. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
+6. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers `/etc/version` for a `0` instead (generic OLT mode).
-6. **RG and OMCI driver.** `/proc/rg/layer2LookupMissFlood2CPU=1`,
+7. **RG and OMCI driver.** `/proc/rg/layer2LookupMissFlood2CPU=1`,
    `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`; `insmod
    omcidrv.ko`; `insmod pf_rg.ko`. **Todo**: `rtk_rg_initParam_set` with the
    struct captured from a stock boot (`odi probe`); skipped, and said so on
    the console, until then.
-7. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
+8. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
    stock XML's `ELAN_MAC_ADDR`, else the kernel's), forward delay 0;
    `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; `management.address`
    on `br0`, or on `br0.<vid>` if `management.vlan` is set; `0` into
    `/proc/power_flag`. **Todo**: the RG LAN interface
    (`rtk_rg_lanInterface_add`) once its layout is verified on a stick
    (decided: `br0` only for now).
-8. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
+9. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
    multicast lookup-miss flooding on ports 0 and 2, PON LED spec.
-9. **OMCI.** Copy `omci_mib.cfg` and `omci_custom_opt.conf` to `/var/config`
+10. **OMCI.** Copy `omci_mib.cfg` and `omci_custom_opt.conf` to `/var/config`
    only if they differ (the stock copy rewrites JFFS2 on every boot), and
    keep a copy whose `DEBUG_MODE` is non-zero, as `runomci.sh` does; then
    start `omci_app` with arguments rendered from the config (`-t bridge`
    always; `-m disable` unless TR-069 over OMCI is wanted).
-10. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
+11. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
     followed by `ssh.authorized_keys` go to `/var/run/odi/authorized_keys`,
     which the image links as root's `authorized_keys`. The ed25519 host key
     in `/var/config` is generated on first boot (`dropbearkey`).
-11. **Watchdog.** `echo 1 > /proc/watchdog/watchdog_flag` when
-    `system.watchdog` is on (the default), as stock.
-12. **Daemons** (`inittab`). `odi daemon` and `odi sshd` are respawned by
+12. **Watchdog.** `echo 1 > /proc/watchdog/watchdog_flag` when
+    `system.watchdog` is on (the default), as stock. It is the last step,
+    after the trial guard is armed: whatever hangs before it is left to the
+    hardware watchdog U-Boot arms for a trial boot (whether the kernel kicks
+    it while the flag is 0 is not known yet: [Testing on a
+    stick](#trial-guard-and-watchdog)).
+13. **Daemons** (`inittab`). `odi daemon` and `odi sshd` are respawned by
     init: the PON link watch with the CDR reset, storm-control re-assertion
     after OMCI provisioning (the Calix case, [calix-axos.md](calix-axos.md)),
     the `apply --confirm` deadline, restarting `omci_app` if it dies;
     dropbear in the foreground, key-only.
-13. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
+14. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
     (decided: physical access to the serial pins is already full control).
 
 ### odi init and odi daemon
@@ -502,6 +510,9 @@ ttyS0::respawn:-/bin/sh
 - **`odi init`** prints one `odi init: <step>` line per step and each failure
   under it, and ends with `odi init: done, N failures`. Exit status 0 when
   nothing failed, 1 otherwise; rcS carries on either way (SSH must come up).
+  It writes that status to `/var/run/odi/init-done` as it exits; on a trial
+  boot the guard reboots within one check (5 s) when the status is not 0, or
+  when `odi init` is gone without writing it (it crashed).
   A reboot-class trial still unconfirmed at boot is undone before anything
   is applied (the old `odi.toml` comes back); the trial deadline itself is
   `odi daemon`'s.
@@ -621,6 +632,8 @@ cdr_reset = true           # live; odi daemon
 
 [system]
 watchdog = true            # reboot
+trial_timeout = 180        # reboot; a trial boot of a new bank must be healthy within this (60-3600 s)
+trial_omci = true          # reboot; omci_app running counts towards healthy
 ```
 
 How `odi` implements the model (decisions taken while building it):
@@ -690,6 +703,7 @@ calls above. v1 = exposed in the first release.
 | `pon.led_spec` | `PON_LED_SPEC` | `rtk_pon_led_SpecType_set` | reboot | no |
 | `loop_detect.*` | `LBD_*` | `rldp_drv.ko` isn't in the image | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
+| `system.trial_timeout`, `trial_omci` | — | the trial guard | reboot | yes |
 | `ssh.port` | — | dropbear | reboot + confirm | yes |
 | `ssh.authorized_keys` | — | dropbear | live + confirm | yes |
 | `PON_MODE`, `PON_DETECT_ENABLE`, `FIBER_MODE` | | always GPON, detection off | — | fixed |
@@ -811,8 +825,65 @@ tools/stick-ssh.sh "odi system firmware install --md5 $md5" < rootfs.img
 Any failure before step 5 leaves the boot settings alone ("bank N is not
 usable now"). After the trial boot works, `odi system firmware install
 --commit` sets `sw_commit` to the running bank (nothing to do if it already
-is). `odi system firmware status` prints the running bank and the variables.
+is). `odi system firmware status` prints the running bank, the variables,
+whether this boot is a trial and the guard's state.
 Nothing else may touch the bank variables: not the OLT, not `nv` from a shell.
+
+### The trial guard
+
+U-Boot boots a `sw_tryactive` bank once, with the hardware watchdog armed
+(`run en_wdt`), and the boot after that goes back to `sw_commit`. A kernel
+that hangs is caught by the watchdog. A kernel that runs while its userland
+is broken (no PON, no SSH, `odi init` failing) is not: the watchdog is kicked
+by a kernel thread, so the stick would stay on the broken bank until someone
+power-cycles it. The trial guard closes that gap.
+
+A boot is a trial when the running bank (`root=31:<N>`) is not `sw_commit`.
+Then `odi init` forks the guard before its first step (before the config
+partition, before the watchdog flag). The guard checks every 5 seconds:
+
+| Check | Healthy when |
+|---|---|
+| `odi init` | finished with status 0 (`/var/run/odi/init-done`) |
+| SSH | something listens on `ssh.port` (`/proc/net/tcp`, `tcp6`) |
+| `odi daemon` | its pid in `/var/run/odi/daemon.pid` is alive |
+| `omci_app` | running (`system.trial_omci`, default on: without it the stick does no PON) |
+
+- All four at two checks in a row: the guard stands down. The trial keeps
+  running; `odi system firmware install --commit` makes it permanent, and a
+  power cycle before that still returns to the committed bank.
+- `odi init` exits non-zero, or dies before writing its status: reboot at
+  the next check, without waiting.
+- Not healthy `system.trial_timeout` seconds (default 180) after the guard
+  started: reboot. The reason goes to the kernel log and
+  `/var/run/odi/trial-guard`.
+- `odi system firmware install --commit` stops an armed guard; so does a
+  `sw_commit` that names the running bank (the environment is re-read at
+  every check).
+
+A reboot from the guard lands on the committed bank: U-Boot already reset
+`sw_tryactive` to 2 before booting the trial.
+
+Why 180 seconds: nothing the guard checks needs the PON to range. The stock
+firmware's full time to service after a power cycle is about 3 minutes
+(boot, ranging, OMCI provisioning: [calix-axos.md](calix-axos.md#timing)),
+and `odi init`, dropbear, `odi daemon` and the `omci_app` process are all up
+well inside the first minute of that, so 180 s from the guard's start is
+about three times what a healthy boot needs. It also bounds the outage: a
+broken trial is back on the committed bank in roughly the time a stock power
+cycle takes to come back. `system.trial_timeout` takes 60 to 3600 seconds.
+
+`odi system firmware status` on a trial boot:
+
+```
+trial       yes: bank 1 runs once; a reboot returns to bank 0
+guard       armed: reboots in 141 s unless healthy (timeout 180 s)
+  health    init ok, ssh ok, daemon ok, omci_app missing
+  keep it:  odi system firmware install --commit
+```
+
+then `guard       stood down: the boot was healthy`, `guard       stopped:
+committed` or `guard       rebooting: <reason>`.
 **Todo**: `sw_version<bank>` for the new bank (what the OMCI software-image ME
 reports) is not written; see the open questions in the PR.
 
@@ -827,7 +898,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 
 | Assumption | Command |
 |---|---|
-| The watchdog runs from a kernel thread once `watchdog_flag=1`, with nothing to feed from userland | `cat /proc/watchdog/watchdog_flag /proc/watchdog/kick_wdg_time /proc/watchdog/wdg_timeout; ps \| grep -i wdg` |
+| The watchdog runs from a kernel thread once `watchdog_flag=1`, with nothing to feed from userland; whether it is kicked while the flag is 0 ([Trial guard and watchdog](#trial-guard-and-watchdog)) | `cat /proc/watchdog/watchdog_flag /proc/watchdog/kick_wdg_time /proc/watchdog/wdg_timeout; ps \| grep -i wdg` |
 | How much RAM the dropped daemons really use | `for p in $(pidof configd systemd boa udhcpd dnsmasq spppd sfpapp pondetect inetd omci_app); do grep -E 'Name\|VmRSS\|VmData' /proc/$p/status; done` |
 | Squashfs block cache share of the slab (1 MiB SSH image vs 256 KiB stock) | `grep -E 'MemFree\|Slab\|SUnreclaim' /proc/meminfo; cat /proc/slabinfo` on each bank |
 | RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
@@ -935,6 +1006,79 @@ pon`, `odi show optics` and `odi show counters lan`, and check that they agree
 with the probe. When everything matches, the calls can be marked
 `verified = 1` in `fw/odi/src/rtdrv.c` and the `[unverified]` tags go away.
 Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
+
+### Trial guard and watchdog
+
+This part needs the new firmware on one bank and a working firmware on the
+other, and it **reboots the stick** (each reboot returns to the committed
+bank, which is the point). Do it with the stick somewhere a lost link doesn't
+matter. Wrap every call in `timeout` as above.
+
+**1. What the watchdog does while `watchdog_flag` is 0.** Not known: no
+kernel image of this firmware has been read, and the only evidence is the
+running `watchdog` kernel thread and stock `rc34` setting the flag to 1
+late in boot. The trial guard sets the flag last, after it is armed, so that
+a hang before then is the hardware watchdog's, which only holds if a flag of
+0 means the thread does not kick. On the **committed** bank (where U-Boot
+has not run `en_wdt`), record:
+
+```sh
+timeout 10 tools/stick-ssh.sh 'for f in /proc/watchdog/*; do echo "== $f"; cat $f; done'
+```
+
+Then arm a trial of the same firmware (`odi system firmware install` with
+the current image, or `nv.real setenv sw_tryactive <other bank>`), reboot,
+and on the trial boot record the same files, then:
+
+```sh
+timeout 10 tools/stick-ssh.sh 'echo 0 > /proc/watchdog/watchdog_flag'
+```
+
+and time how long the stick stays reachable (ping it). Report the files
+from both boots and the result:
+
+| Result | Means |
+|---|---|
+| it resets after about `wdg_timeout` and comes back on the committed bank | a flag of 0 stops the kick: hangs before `odi init`'s last step are covered by the hardware watchdog on a trial boot |
+| it keeps running | the thread kicks regardless of the flag: only kernel hangs are the watchdog's, and the trial guard is the only cover for userland. The guard still works; the docs above get corrected |
+
+**2. The guard on a healthy trial.** Install a new image with
+`odi system firmware install`, reboot into the trial, and within the
+timeout:
+
+```sh
+timeout 10 tools/stick-ssh.sh 'odi system firmware status; cat /var/run/odi/trial-guard'
+```
+
+Expected: `trial       yes`, then `guard       armed` with every health
+item `ok` except possibly `omci_app` in the first seconds, and soon after
+`guard       stood down: the boot was healthy`. Then
+`odi system firmware install --commit` prints `committed` (and `trial guard
+stopped` if it was still armed), and `status` shows `trial       no`.
+
+**3. The guard on a broken trial.** This needs a test image whose userland
+is broken on purpose: the same build with the `odi daemon` line left out of
+`/etc/inittab` (ask whoever builds images; never use it outside this test).
+Install it with `odi system firmware install`, reboot into the trial, and
+as soon as SSH answers:
+
+```sh
+timeout 10 tools/stick-ssh.sh 'odi system firmware status'
+```
+
+Expected: `guard       armed: reboots in N s`, with `daemon missing` in the
+health line and every other item `ok`. About 180 s after the trial's
+`odi init` started, the stick reboots by itself and comes back on the
+committed bank (`cat /proc/cmdline` shows the committed `root=31:<N>`, and
+`odi system firmware status` shows `trial       no`). With the console
+wired, the reboot is preceded by `odi: trial guard: not healthy after 180 s:
+odi daemon not running; rebooting to the committed bank (trial bank N)`.
+Report the time from power-on to that reboot.
+
+**4. `odi init` failing on a trial.** Not something to provoke on purpose
+(it means a broken config partition or image); the host tests cover it. If
+it happens, the stick reboots within 5 s of `odi init`'s last line and the
+console shows `odi: trial guard: odi init exited with status 1`.
 
 ## Decisions
 
