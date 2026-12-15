@@ -1,0 +1,57 @@
+# every table, placeholder values
+[identity]
+gpon_sn = "ABCD12345678"
+ploam_password = "pw"
+loid = "user"
+loid_password = "secret"
+vendor_id = "ABCD"
+hw_serial = "SN0000"
+onu_model = "IGD"
+hw_version = "RTL960x"
+vendor_product_code = 15
+mac = "02:00:00:00:00:01"
+mac_key = "0123456789abcdef0123456789abcdef"
+
+[omci]
+olt_mode = "huawei"
+sw_version = ["V1", "V2"]
+omcc_version = 0x86
+tm_option = 2
+veip_slot = 255
+mac_filter_mc = false
+log = "raw"
+log_mask = "0"
+debug = "err"
+custom = { bdp = 136, rdp = 0, mcast = 0, me = 36_928 }
+
+[vlan]
+mode = "pvid"
+vid = 100
+priority = 0
+
+[host]
+sds_mode = "sgmii-mac"
+
+[management]
+address = "10.0.2.1/24"
+vlan = 0
+gateway = "10.0.2.254"
+
+[ssh]
+port = 22
+authorized_keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholder user",
+]
+
+[switch]
+storm_control.broadcast = 1000
+storm_control.unit = 'pps'
+storm_control.ports = ["lan", "pon"]
+enforce_storm_control = true
+max_frame = 1536
+
+[pon]
+cdr_reset = true
+
+[system]
+watchdog = true
