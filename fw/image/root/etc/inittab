@@ -1,0 +1,7 @@
+# BusyBox init. The serial console is a root shell without a password
+# (docs/custom-firmware.md, Decisions: physical access is already control).
+::sysinit:/etc/init.d/rcS
+ttyS0::respawn:-/bin/sh
+::restart:/bin/init
+::shutdown:/bin/sync
+::shutdown:/bin/umount -a -r
