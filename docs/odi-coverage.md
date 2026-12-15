@@ -1,0 +1,239 @@
+# odi.toml coverage
+
+Every function the DFP-34X-2IY3 and DFP-34X-2C3 have, and how the custom
+firmware ([custom-firmware.md](custom-firmware.md)) covers it: an `odi.toml`
+key, a key still to add, read-only state for `odi show`, or out of scope with
+the reason. The contract is that every function a bridging GPON ONU can use
+gets a key; router functions (PPPoE/DHCP client, NAT, DHCP server, DNS relay,
+IPv6 RA, firewall, ALG, UPnP, TR-069, VoIP, web UI) stay out.
+
+The list itself is [fw/odi/coverage.tsv](../fw/odi/coverage.tsv), one row per
+function and device. `make -C fw/odi test` runs
+[fw/odi/tests/coverage.sh](../fw/odi/tests/coverage.sh), which fails when:
+
+- a class-a row names a key the registry (`odi config keys`) doesn't have;
+- a registry key has no class-a row (a new key needs its coverage row);
+- a class-b row proposes a key the registry already has (implemented: flip
+  the row to a);
+- a row is malformed or duplicated, a c/d row has no reason, or the generated
+  tables in [fw/odi/coverage.md](../fw/odi/coverage.md) are stale
+  (`sh fw/odi/tests/coverage.sh fw/odi/odi-host --write-doc` rewrites them).
+
+## Columns and classes
+
+| Column | Meaning |
+|---|---|
+| `device` | `2iy3`, `2c3` or `both` |
+| `source` | where the function was found (below) |
+| `id` | the function: option, key, path, call or plugin |
+| `class` | **a** an `odi.toml` key covers it; **b** needs a key; **c** read-only state, for `odi show`, SNMP or metrics; **d** out of scope |
+| `key` | the key (a, b); `base:value` is a new value of an existing key |
+| `type` … `batch` | class b only: the proposed key's type, range, default (= stock behaviour), backend, apply class and implementation batch |
+| `note` | what the function does; for class d the reason |
+
+Class d reasons are specific: router-only, hardware the stick lacks (Wi-Fi,
+DSL, VoIP, external PHYs, LEDs on the SFP body), EPON-only, TR-069, web UI,
+factory test, debug-only, owned by `omci_app`/`pf_rg` (programmed from the
+OLT's provisioning, where a static key would be overwritten or break the OMCI
+flows), dangerous with no use, or fixed by design.
+
+## Sources
+
+Read from the stock 2IY3 rootfs (`V1.1.4-250620`) and the 2C3 rootfs
+(`V1.0-220923`), with the extraction tools of the design work (strings, ELF
+symbols, MIPS disassembly of `librtk.so`, `configd`, `boa`, `startup`):
+
+| Source | What was enumerated |
+|---|---|
+| `omci_app-argv` | every option `omci_app` parses (identical on both sticks), and `runomci.sh` |
+| `omci_app-flash`, `-env`, `-proc`, `-script` | every `flash get/set`, `nv`, `/proc` and script `omci_app` and its plugins use |
+| `omci_custom_opt.conf`, `omci_mib.cfg` | their entries |
+| `feature-plugin` | every `lib/features/internal/*.so` and `lib/modules/features/*.ko`, with the function it registers |
+| `module-param` | `modinfo` parameters of every module (only `europa_drv.ko` and two feature modules have any) |
+| `igmp_gpon.conf`, `igmpd-argv` | the 2C3's `igmpd` configuration |
+| `mib-cs`, `mib-hs`, `mib-rs`, `mib-chain` | `configd`'s key table, walked entry by entry (2IY3: 269 keys, 2C3: 160), and its chain tables |
+| `proc` | every `/proc` path in either rootfs, the `/proc/omci` entries `omcidrv.ko` creates, and the live listings |
+| `uboot-env` | every U-Boot variable either rootfs reads or writes |
+| `boot`, `daemon` | what the stock boot scripts, `startup`, `boa` and the daemons do to the hardware |
+| `serdes` | the `LAN_SDS_MODE` values |
+| `rtdrv` | every RTDRV sockopt wrapper in `librtk.so` (2IY3: 1,182; 2C3: 1,005) |
+| `odi` | what the new firmware adds |
+
+Not enumerable offline: the kernel image is not in the dumps, so the full
+`/proc/rg` listing (about 150 entries, about 20 named in user space) and the
+rest of the U-Boot environment are one row each, to re-audit from a stick.
+
+## The two sticks
+
+The 2C3's `librtk.so` is the 2IY3's minus the 177 `rtk_rg_*` calls (no RG
+engine on the 2C3, `pf_rtk.ko` instead of `pf_rg.ko`); the 1,005 common calls
+have the same option numbers and buffer lengths, so `odi`'s RTDRV layer works
+on both. `omci_app`'s options and both `omci_*.conf` files are identical. The
+2C3's `configd` lacks most router keys and the loop-detection keys, and adds
+`SNOOPING_ENABLED` and `RTK_IGMP_*` for its `igmpd`.
+
+What a 2C3 build needs beyond the 2IY3 one:
+
+1. The laser driver: `rtkbosa -c` runs `insert_europa.sh`, which creates
+   `/var/config/europa.data` and `rtl8290b.data` with `europacli init flash`
+   if missing and loads `europa_drv.ko PON_MODE=1 I2C_PORT=1 INTR_PIN=29
+   TXDIS_PIN=13 TXPWR_PIN=0`. The image must keep `europa_drv.ko` (and
+   `europacli` for the first-boot generation, or refuse to boot the PON without
+   the calibration files) and load it exactly so. The calibration files are
+   per stick and must never be rewritten.
+2. `pf_rtk.ko` instead of `pf_rg.ko`, no `/proc/rg` writes, no RG init
+   replay, and storm control without the `Init_rg_api` defaults.
+3. `igmpd` + `igmp_drv.ko` + `libigmpipc.so` and `igmp_gpon.conf` for IGMP
+   snooping (`runigmp.sh`), with the `multicast.*` keys going to that file.
+4. Its feature plugin set differs (`bdp_00000100.so`, `rdp_00000004.so` added,
+   `me_00001000.so` absent); two OMCI ME plugins (`mib_FHOnu.so`,
+   `mib_OMCI_ME_ONU_PRI_KEY_INFO.so`) exist only on the 2IY3.
+5. `/proc/lan_sds` has only `lan_sds_cfg` and `lan_sds_debug`: no EEPROM or
+   `sfp_app` entries, so `sfp.*` is 2IY3-only until the 2C3's EEPROM path is
+   known.
+6. `startup` clears a board GPIO (`diag debug gpio set pin <n> databit 0`) at
+   boot; which pin and why must be read before shipping a 2C3 image.
+7. About 4 MB more RAM (27.5 MB against 23.3 MB).
+
+## SerDes modes (`LAN_SDS_MODE`)
+
+The two sticks differ in hardware and firmware, so each table below comes from
+that stick's own rootfs only. Both sticks' `boa` write 1, 3, 4 and 7 to
+`/proc/lan_sds/lan_sds_cfg`; the kernel handler that would settle every value,
+and any kernel message about the mode, is not in the dumps (no kernel image).
+Neither `librtk.so` has an enum for these values. "Unconfirmed" means the
+stick tester has to read it on a stick.
+
+**2IY3** (`V1.1.4-250620`):
+
+| Value | odi name now | Proposed | Evidence in the 2IY3 rootfs |
+|---|---|---|---|
+| 1 | `1000base-x` | keep | `boa`: "change to fiber mode", and it writes register `0x021808 = 0x70e0` with it; status page 1000 Mbps |
+| 2 | none | `mode2` | none: unconfirmed |
+| 3 | `sgmii-mac` | keep | `boa`: "change to sgmii mode"; status page 1000 Mbps; stock default |
+| 4 | `mode4` | `2500-force` | `boa`'s status code prints **2500 Mbps** for it; web strings "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off |
+| 5 | `mode5` | keep | none: unconfirmed |
+| 6 | `mode6` | keep | none: unconfirmed |
+| 7 | `sgmii-force` | keep | `boa`: "change to sgmii force mode"; status page "1000Mbps(10G->1G)": forced 1G, AN off, for SFP+ host ports |
+
+Confidence: 2.5G at 4 is high (the vendor's own status code); whether it is
+2500BASE-X or HSGMII on the wire is unconfirmed, hence the neutral name.
+1, 3 and 7 are high. 2, 5 and 6 are unknown.
+
+**2C3** (`V1.0-220923`):
+
+| Value | odi name now | Proposed | Evidence in the 2C3 rootfs |
+|---|---|---|---|
+| 0 | none | `mode0` | `configd` default (the hs override normally replaces it); effect unconfirmed |
+| 1 | `1000base-x` | keep | `boa`: "change to fiber mode", with the same register write |
+| 2 | none | `mode2` | none: unconfirmed |
+| 3 | `sgmii-mac` | keep | `boa`: "change to sgmii mode" |
+| 4 | `mode4` | keep | `boa` cycles to it, printing "change to sgmii force mode" first; speed unconfirmed |
+| 5 | `mode5` | keep | none: unconfirmed |
+| 6 | `mode6` | keep | none: unconfirmed |
+| 7 | `sgmii-force` | keep | `boa`: "change to sgmii force mode"; a 2C3 set to 1 was seen running 7 |
+
+The 2C3 `boa` prints no speed, so nothing in its rootfs says which value, if
+any, runs the host link at 2.5G; its `diag` does list a 2.5G MAC force
+ability. Confidence for 2.5G on the 2C3: low until tested. The values 4 to 6
+keep their neutral names until a stick shows what they do; a public table for
+the DFP-34X family is at most a hint of what to try first on the 2C3, and no
+evidence for either stick.
+
+Stock `boa` also **auto-detects** the host interface on both sticks: while
+the host link has been down for about 20 s it steps through 1, 3, 4 and 7
+(writing the register again with 1), and flaps port 0 when the SFP reports no
+link. That is why a 2C3 set to 1 was seen running 7, and why a stock stick
+set to another value drifts away from it when the host doesn't link. The new
+firmware drops `boa`, so this becomes the proposed `host.sds_mode = "auto"`.
+
+A 2.5G host can send more than the ~1.24 Gbit/s GPON upstream, so limit
+egress on the host. Neither rootfs changes port bandwidth or flow control
+when it changes mode, and both keep `OMCI_TM_OPT` (already `omci.tm_option`),
+so no mode-specific key is proposed for them. The test procedure is in
+[custom-firmware.md](custom-firmware.md#25g-host-link-serdes-trial).
+
+## Implementation batches
+
+Sizes: S = under a day, M = a few days, L = a week or more (new daemon
+logic or stick verification first). Each batch is independent.
+
+1. **OMCI behaviour options** (S): `omci.wan_qos_queues`,
+   `omci.port_remapping`, `omci.fake_ok`, `identity.manufacturer` (flash shim
+   answers), `omci.feature_options` (renders `omci_custom_opt.conf`),
+   `omci.mib_cfg` (renders `omci_mib.cfg`). All omci-restart.
+2. **SerDes** (M): rename `mode4` to `2500-force` on the 2IY3, add `mode2`,
+   the 2C3's `mode0` and `auto` (the `boa` cycle in `odi daemon`, live), and
+   the register write that comes with 1000BASE-X (needs a register access
+   without `diag`: find the sockopt `diag register set` uses). Rename 5 and 6,
+   and 4 on the 2C3, only once the stick test names them; the value table
+   becomes per device.
+3. **Port settings** (S): `host.speed`, `host.duplex`, `host.flow_control`
+   through `rtk_port_macForceAbility_set`; live + confirm.
+4. **QoS / rate limits** (M): `switch.rate_limit.{ingress,egress,include_ifg,ports}`
+   (default no limit, as stock), and `rg.rate_limit` once
+   `ls /proc/rg` names the entries (2IY3).
+5. **MAC table / learning** (S): `switch.aging`, `switch.learning_limit`,
+   `switch.learning_limit_action`, `switch.flush_on_link_down`. OMCI's MAC
+   bridge profiles also set ageing and limits: same enforce question as storm
+   control.
+6. **Multicast / IGMP** (M): 2IY3 `multicast.igmp_snooping`,
+   `multicast.mld_snooping`, `multicast.igmp_priority` (`/proc/rg`), and
+   `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
+   `multicast.igmp_version`, `lookup_mode`, `unknown_action`,
+   `query_by_profile`, `drop_igmpv1`, `vid_type`, `tag_decision`.
+7. **Loop detection** (L): `loop_detect.{enable,interval,recovery,ether_type,vlans}`
+   in `odi daemon` (send LBD frames, `/proc/loopback_detect`), optionally
+   `loop_detect.hw_rldp`. Owner decision on the default first.
+8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
+   `sfp.eeprom.*` (vendor fields the host sees).
+9. **System** (M): `management.extra_addresses`, `system.timezone`,
+   `system.reboot_schedule`. NTP and remote syslog are done: `odi daemon`
+   has its own SNTP client and syslog forwarding (`[ntp]`, `[log]`; no
+   BusyBox applets), see custom-firmware.md, "Logging and time".
+10. **VLAN** (S once verified): `vlan.mode` values `remote_access` and
+    `special_case` (`-iot_vm 2`, `3`), after their effect is known.
+
+## Unknowns that need a stick
+
+| What | Read on a stick |
+|---|---|
+| `LAN_SDS_MODE` 2, 5, 6 on each stick, 4 on the 2C3, and whether 4 on the 2IY3 is 2500BASE-X or HSGMII | the 2.5G trial in custom-firmware.md, per value: link, speed and AN state on the host, and any kernel message after the write |
+| What register `0x021808 = 0x70e0` does with 1000BASE-X | `diag register get 0x021808` in modes 1 and 3 on the stock bank |
+| What the 2C3 does with `LAN_SDS_MODE` 0 | `cat /proc/lan_sds/lan_sds_cfg` on a 2C3 whose hs XML lacks the key |
+| `-iot_vm 2` (remote access) and `3` (special case) | OMCI VLAN rules (`/proc/omci/*`, `diag vlan`) in each mode against the same OLT |
+| `OMCI_FAKE_OK` semantics | OMCI log with 0 and 1 |
+| The `/proc/rg` names (rate limits, the rest) | `ls /proc/rg; cat` the rate-limit entries |
+| Stock IGMP/MLD snooping state on the 2IY3 | `cat /proc/rg/igmpSnooping /proc/rg/mcast_protocol` |
+| Chip defaults for ageing, learning limit, flush-on-link-down, IFG, bandwidth | `odi probe`-style reads, or `diag l2-table get aging-time`, `diag bandwidth get ...` |
+| Whether `/proc/lan_sds/eeprom` or `rtk_i2c_eepMirror_write` changes what the host reads | write a vendor-name byte, read it from the host |
+| `/proc/lan_sds/sfp_app`, `/proc/power_flag`, `/proc/fastbridge` | the effect of 0 and 1 on DDM, management traffic |
+| `pon.led_spec` range and what the LED pins drive on an SFP stick | `rtk_pon_led_SpecType_set` values against the SFP LOS pin |
+| The 2C3 `startup` GPIO | disassemble `startup` on the 2C3 (offline), then check the pin |
+| The rest of the U-Boot environment | `nv getenv` with no argument |
+
+## Owner decisions
+
+1. **Loop detection default.** Stock ships it on (`LBD_ENABLE=1`); on a
+   one-port stick it can shut the only LAN port, which is a lockout.
+   Recommended: implement it, default off (deviates from stock); or on as
+   stock; or leave it out.
+2. **Scheduled reboot.** Recommended: skip it; or add it. (NTP and remote
+   syslog are in `odi daemon` now.)
+3. **Raw `omci_mib.cfg` lines as a key.** Recommended: yes, as a list
+   (power users already edit the file); or leave the image file fixed.
+4. **IPv6 management.** The design turns IPv6 off. Recommended: keep it off;
+   or add `management.address6`.
+5. **SNMP.** No agent in the image; class c state is meant for `odi show`.
+   Recommended: no SNMP; or add a minimal agent later.
+6. **`/proc/rg` rate limits** (2IY3) overlap storm control. Recommended:
+   leave them out unless a user needs them; or expose `rg.rate_limit`.
+7. **SerDes `auto`.** Recommended: offer it but keep the default a fixed
+   mode (the stick's own value), since a cycling mode confuses hosts that
+   negotiate slowly; or make `auto` the default as stock `boa` does.
+
+## Coverage
+
+The generated tables (totals per device and source, every class-b key by
+batch, class a by key, classes c and d grouped by reason) are in
+[fw/odi/coverage.md](../fw/odi/coverage.md).

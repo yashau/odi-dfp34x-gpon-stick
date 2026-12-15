@@ -18,7 +18,7 @@ read-only output of a running stick.
 
 | | Stock | New |
 |---|---|---|
-| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | about 1.05 MB, 1.5 MB free ([sizes](#image-size)) |
+| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | 1,417,216 bytes, 1.16 MB free ([sizes](#image-size)) |
 | Resident processes | configd, omci_app, pondetect, sfpapp, systemd, spppd, boa, udhcpd, dnsmasq, inetd, login | omci_app, dropbear, `odi` daemon, init, console shell |
 | Settings | `lastgood.xml` + `lastgood_hs.xml`, read through configd | `/var/config/odi.toml` |
 | Hardware access from tools | `diag` (1.9 MB) + `librtk.so` (1 MB) per call | direct `getsockopt`/`setsockopt` and `/proc` from a static `odi` |
@@ -209,7 +209,7 @@ each first touch decompresses a whole block. On a stick with about 1 MB free,
 in, and everything stalls while it's read back. A burst of `diag` calls is
 enough to delay OMCI past the OLT's timeouts.
 
-`odi` makes the same calls directly: a static MIPS-I binary of 170,668 bytes
+`odi` makes the same calls directly: a static MIPS-I binary of 220,000 bytes
 (stripped), no shared libraries, one syscall per value.
 
 ## What is kept
@@ -226,9 +226,9 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 170,668 | CLI, init helper, daemon, `flash` and `nv` shims |
-| new: `bin/dropbearmulti` | ~400 KB | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
-| new: `bin/busybox` + applet links | ~830 KB | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
+| new: `bin/odi` | 220,000 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/dropbearmulti` | 403,164 | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
+| new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
 ## What is dropped
 
@@ -259,8 +259,24 @@ standing in for `dropbearmulti` and `odi`.
 | Keep set | **1,052,672** | 1,101,824 | 1,191,936 |
 | Keep set + `diag` (not shipped) | 1,257,472 | | |
 
-Partition: 2,572,288 bytes. The new image leaves about 1.5 MB free at 256 KiB
+Partition: 2,572,288 bytes. The trial tree left about 1.5 MB free at 256 KiB
 blocks.
+
+The image `fw/build-image.sh` builds from a stock `r1` dump (128 KiB blocks)
+measures **1,417,216 bytes, 1,155,072 free** (45 % of the partition). Each
+part packed on its own:
+
+| Part | Bytes |
+|---|---|
+| Vendor keep set (libraries, OMCI, modules, `/etc` files) | 835,584 |
+| `busybox` (825,788 uncompressed) | 327,680 |
+| `dropbearmulti` (403,164) | 163,840 |
+| `odi` (220,000) | 90,112 |
+| `fw/image/root` + keys | 4,096 |
+
+The free space is smaller than the trial tree's because the static BusyBox
+is larger than the stock one it replaces. The build is reproducible: the same
+dump, keys and commit give the same image and padded MD5.
 
 **128 KiB blocks (decided).** Squashfs 4.0 as in mainline 2.6.30 allocates one data
 block and three fragment blocks of cache at mount time and keeps them for the
@@ -268,10 +284,7 @@ life of the mount, so its fixed cost is four blocks: 1 MiB at the stock
 256 KiB, 512 KiB at 128 KiB, and 4 MiB with the 1 MiB blocks that
 [tools/build-rootfs.sh](../tools/build-rootfs.sh) and the SSH firmware
 currently use. Smaller blocks also mean less to decompress per page fault. The
-128 KiB image still leaves 1.47 MB free by this estimate; the image
-`fw/build-image.sh` builds from a stock `r1` dump measures 1,417,216 bytes,
-1,155,072 free (the static BusyBox, 826 KB, is larger than the stock one it
-replaces). Realtek's LZMA squashfs may differ
+128 KiB image still leaves 1.16 MB free. Realtek's LZMA squashfs may differ
 from mainline here; the live SSH-image stick shows 8 MB of unreclaimable slab,
 and comparing it with the stock bank settles it
 ([Verify](#verify-on-a-stick)).
@@ -291,7 +304,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 210 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 110 KB anonymous, 220 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
@@ -506,7 +519,9 @@ ttyS0::respawn:-/bin/sh
 | `/var/run` | must exist (rcS); `odi init` creates `/var/config` (the mount point) and `/var/run/odi` |
 
 - **`odi init`** prints one `odi init: <step>` line per step and each failure
-  under it, and ends with `odi init: done, N failures`. Exit status 0 when
+  under it, and ends with `odi init: done, N failures`; rcS keeps the output
+  in `/var/log/odi-init.log` and then copies it to the console (each line also
+  goes to the kernel log, so `odi log` has it too). Exit status 0 when
   nothing failed, 1 otherwise; rcS carries on either way (SSH must come up).
   It writes that status to `/var/run/odi/init-done` as it exits; on a trial
   boot the guard reboots within one check (5 s) when the status is not 0, or
@@ -547,7 +562,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
-210 KB (text 204 KB, data 6 KB, `.bss` 399 KB of which the daemon touches
+220 KB (text 207 KB, data 6 KB, `.bss` 430 KB of which the daemon touches
 only the config and file buffers; the 64 KB firmware buffers and the 32 KB
 U-Boot environment copies stay untouched). A host build of the same code,
 run as `odi daemon --foreground` with every pass active, has 112 KB
@@ -1201,6 +1216,68 @@ with the probe. When everything matches, the calls can be marked
 `verified = 1` in `fw/odi/src/rtdrv.c` and the `[unverified]` tags go away.
 Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
 
+### 2.5G host link (SerDes trial)
+
+This one **changes** the stick: it tries the `LAN_SDS_MODE` values that may
+run the host link at 2.5G, with an automatic return to the working mode. The
+two sticks differ, so each has its own table and confidence in
+[odi-coverage.md](odi-coverage.md#serdes-modes-lan_sds_mode); report results
+per stick. Ask the owner first: a mode the host can't link with cuts off
+management until the revert.
+
+**You need** a host port that does 2.5G on an SFP: an SFP+ cage that can run
+2500BASE-X (on RouterOS 7: `/interface ethernet set sfp-sfpplus1
+auto-negotiation=no speed=2.5G-baseX`; try `auto-negotiation=yes` as well),
+the stick running the custom firmware, and SSH working on the current mode
+(note it: `odi config show | grep sds_mode`, `cat
+/proc/lan_sds/lan_sds_cfg`). A 1.25G-only cage can't test this.
+
+**Which values, in order** (`mode4`..`mode6` in today's `odi`):
+
+- 2IY3: 4 first (its own firmware reports 4 as 2.5G with auto-negotiation
+  off, so expect a link with the host's auto-negotiation off), then 5 and 6.
+- 2C3: 4, 5, 6; nothing in its firmware favours one.
+- Either stick, when the 2.5G values are done: 2 (no evidence on either
+  stick) at the host's 1G settings, to name it.
+
+**Each try:**
+
+1. Arm the trial with a deadline long enough to reboot and retry the host
+   (here for 4):
+   ```sh
+   odi set host.sds_mode mode4
+   odi config apply --confirm 15m
+   reboot
+   ```
+   Reboot before the deadline: an armed reboot-class trial that expires
+   before the reboot just restores the startup config.
+2. Set the host port to 2.5G as above. The trial boot gets the full 15
+   minutes again.
+3. Within them, check from the host: link up, at what speed, SSH works; then
+   on the stick `cat /proc/lan_sds/lan_sds_cfg`, `odi show status`, and any
+   kernel message logged after the mode write (read `/proc/kmsg` briefly in
+   the background, [diagnostics.md](diagnostics.md); the dumps have no kernel
+   image, so whether it prints one is unknown). Write down the value, the host
+   settings (auto-negotiation on or off) and the messages.
+4. Then either `odi config confirm` to keep it, or let it lapse. With no link,
+   do nothing: at the deadline `odi` restores the old `odi.toml` and reboots.
+   A power cycle during the trial reverts at once. Set the host port back to
+   its old speed to get management back.
+
+What to report per stick and value: link yes/no and speed at each host
+setting, any kernel message naming the mode, and whether traffic flows
+(`odi show counters lan` moving). A 2.5G link can only beat 1G downstream
+(GPON is 2.488 Gbit/s down, 1.244 up): keep the host's egress at or below
+1.2 Gbit/s. If upload is slower than at 1G, try once with `omci.tm_option`
+changed and report both.
+
+On a stick still on stock or SSH firmware (the 2C3 today), the same trial is
+`flash set LAN_SDS_MODE <value>`, `mib commit` and the `sds_confirm` one-shot
+from `stick/rc.local`. Stock `boa` also steps through modes 1, 3, 4 and 7 on
+its own after about 20 s without a host link, so a value the host can't use
+doesn't stay (it never returns to 2, 5 or 6 itself): judge each value within
+those 20 s.
+
 ### Trial guard and watchdog
 
 This part needs the new firmware on one bank and a working firmware on the
@@ -1401,10 +1478,12 @@ Settled by the coordinator (technical):
 
 ## Building
 
-Not part of this design: the build reuses [tools/dropbear/](../tools/dropbear/)
-(toolchain, musl patch) for `odi`, assembles the keep set from a dumped stock
-rootfs (no vendor files are committed), and packs it with
-`-comp lzma -b 131072 -all-root -no-xattrs`. Built images stay with whoever
+[fw/README.md](../fw/README.md) describes the build: `fw/build.sh` builds
+BusyBox, dropbear and `odi` with the RLX toolchain, and `fw/build-image.sh`
+assembles the keep set from the owner's dumped stock rootfs (no vendor files
+are committed) and packs it with `-comp lzma -b 131072 -all-root -no-xattrs`,
+reproducibly. [first-flash.md](first-flash.md) takes an image from a backup
+to a committed bank on a stick. Built images stay with whoever
 built them: they are never published or committed ([Decisions](#decisions)).
 `make -C fw/odi test` builds `odi` against a fake backend and runs the unit
 and CLI tests under ASan and UBSan on the host; `tests/boot.sh` runs `odi
