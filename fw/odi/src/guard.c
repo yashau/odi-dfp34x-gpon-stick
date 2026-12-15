@@ -3,7 +3,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -29,7 +31,7 @@ int guard_trial(const struct hw_ro *h, int *bank, char *err, size_t cap)
 		snprintf(err, cap, "the U-Boot environment has no sw_commit");
 		return -1;
 	}
-	return atoi(c) != b.running;
+	return str_num(c, INT_MIN, INT_MAX) != b.running;
 }
 
 int guard_load(struct gstate *g)
@@ -53,17 +55,18 @@ int guard_load(struct gstate *g)
 				if (!strcmp(v, gname[k]))
 					g->st = k;
 		} else if (!strcmp(line, "bank")) {
-			g->bank = atoi(v);
+			g->bank = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "armed")) {
-			g->armed = atoll(v);
+			/* bounded so that armed + timeout cannot overflow */
+			g->armed = str_num(v, 0, LLONG_MAX - UINT_MAX);
 		} else if (!strcmp(line, "timeout")) {
-			g->timeout = (unsigned)strtoul(v, NULL, 10);
+			g->timeout = (unsigned)str_num(v, 0, UINT_MAX);
 		} else if (!strcmp(line, "omci")) {
-			g->omci = atoi(v);
+			g->omci = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "port")) {
-			g->port = atoi(v);
+			g->port = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "initpid")) {
-			g->initpid = atoi(v);
+			g->initpid = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "why")) {
 			snprintf(g->why, sizeof(g->why), "%s", v);
 		}
@@ -97,14 +100,18 @@ static int listening(const struct hw_ro *h, int port)
 			continue;
 		buf[n] = 0;
 		for (line = buf; line; line = (p = strchr(line, '\n')) ? p + 1 : NULL) {
-			unsigned lport, st;
-			char *c = strchr(line, ':');
+			unsigned long lport, st;
+			char *c = strchr(line, ':'), *end, *q;
 
-			/* "  0: 00000000:0016 00000000:0000 0A ..." */
+			/* "  0: 00000000:0016 00000000:0000 0A ...": the local
+			 * port, then (after the remote address) the state */
 			if (!c || !(c = strchr(c + 1, ':')))
 				continue;
-			if (sscanf(c + 1, "%x %*[0-9A-Fa-f]:%*x %x", &lport, &st) == 2 &&
-			    (int)lport == port && st == 0x0a)
+			lport = strtoul(c + 1, &end, 16);
+			if (end == c + 1 || *end != ' ' || !(q = strchr(end + 1, ' ')))
+				continue;
+			st = strtoul(q, &end, 16);
+			if (end != q && port >= 0 && lport == (unsigned long)port && st == 0x0a)
 				return 1;
 		}
 	}
@@ -120,7 +127,7 @@ void guard_health(const struct hw_ro *h, const struct gstate *g, struct ghealth 
 	if (f) {
 		if (fgets(b, sizeof(b), f)) {
 			x->init_done = 1;
-			x->init_rc = atoi(b);
+			x->init_rc = (int)str_num(b, INT_MIN, INT_MAX);
 		}
 		fclose(f);
 	}
@@ -166,16 +173,20 @@ int guard_decide(const struct gstate *g, const struct ghealth *x, int init_gone,
 	return GA_WAIT;
 }
 
-static void kmsg(const char *fmt, const char *a, int n)
+static void kmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void kmsg(const char *fmt, ...)
 {
 	int fd = open("/dev/kmsg", O_WRONLY);
 	char t[256];
+	va_list ap;
 	int len;
 
 	if (fd < 0)
 		return;
 	len = snprintf(t, sizeof(t), "odi: trial guard: ");
-	len += snprintf(t + len, sizeof(t) - (size_t)len, fmt, a, n);
+	va_start(ap, fmt);
+	len += vsnprintf(t + len, sizeof(t) - (size_t)len, fmt, ap);
+	va_end(ap);
 	if (len > 0 && write(fd, t, (size_t)len < sizeof(t) ? (size_t)len : sizeof(t) - 1) < 0) {
 		/* the kernel log is best effort */
 	}
@@ -186,7 +197,7 @@ static void guard_loop(const struct hw *h)
 {
 	struct hw_ro ro = hw_readonly(h);
 	const char *e = getenv("ODI_GUARD_TICK_MS");
-	long ms = e ? atol(e) : 5000;
+	long ms = e ? (long)str_num(e, 1, 3600000) : 5000;
 	struct timespec ts;
 	struct gstate g;
 	struct ghealth x;
@@ -213,8 +224,8 @@ static void guard_loop(const struct hw *h)
 				continue;
 			g.st = G_HEALTHY;
 			guard_save(&g);
-			kmsg("bank %s%d is healthy; make it permanent with "
-			     "`odi system firmware install --commit`\n", "", g.bank);
+			kmsg("bank %d is healthy; make it permanent with "
+			     "`odi system firmware install --commit`\n", g.bank);
 			return;
 		}
 		good = 0;
