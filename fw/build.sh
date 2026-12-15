@@ -3,7 +3,9 @@
 #
 #   fw/build.sh           builder image if missing, then BusyBox, dropbear and
 #                         odi (after its host tests) into fw/out/, audit every
-#                         MIPS binary, qemu smoke test
+#                         MIPS binary, qemu smoke test, image assembler test
+#                         on a synthetic rootfs (fw/build-image.sh builds the
+#                         real image)
 #   fw/build.sh image     only make sure the builder image exists
 #   fw/build.sh tag       print the builder image's tag (a hash of fw/build/)
 #
@@ -52,5 +54,6 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp -e ODI_VERSION="$ODI_VER
 		sh /repo/fw/build/audit.sh /out/*
 		sh $S/test-audit.sh
 		sh $S/smoke.sh
+		sh $S/test-image.sh
 	'
 ls -l "$FW/out"

@@ -1,0 +1,104 @@
+#!/bin/sh
+# Test the image assembler on a synthetic stock rootfs, in the builder
+# container (CI has no real dump, and none may be committed). The fake dump
+# has the stock layout: the keep set as small MIPS ELFs (dynamic, with the
+# uClibc interpreter and NEEDED entries) or dummy files, plus things that must
+# never ship (web UI, telnetd, diag, configd, libmib, the stock busybox).
+set -eu
+# shellcheck source=env.sh
+. "${FW:-/repo/fw}/scripts/env.sh"
+
+D=$WORK/test-image
+F=$D/fake
+rm -rf "$D" && mkdir -p "$F/bin" "$F/lib/omci" "$F/lib/features/internal" \
+	"$F/lib/modules/features" "$F/etc/scripts" "$F/home/httpd/web"
+fails=0
+pass() { echo "test-image: $*: ok"; }
+fail() { echo "test-image: $*: FAIL" >&2; fails=$((fails + 1)); }
+
+# Vendor-like ELFs: shared libraries with a soname, and dynamic executables
+# using the uClibc loader.
+echo 'int f(void) { return 0; }' > "$D/lib.c"
+echo 'int f(void); int main(void) { return f(); }' > "$D/exe.c"
+solib() { # <file> <soname> [<needed lib>...]
+	out=$1 so=$2; shift 2
+	"$T-gcc" -shared -fPIC -nostdlib -Wl,-soname,"$so" -o "$out" "$D/lib.c" -L"$F/lib" "$@"
+}
+exe() { # <file> <needed lib>...
+	out=$1; shift
+	"$T-gcc" -nostdlib -Wl,--dynamic-linker=/lib/ld-uClibc.so.0 -Wl,-e,main -o "$out" "$D/exe.c" \
+		-L"$F/lib" "$@"
+}
+solib "$F/lib/libuClibc-0.9.30.3.so" libc.so.0
+ln -s libuClibc-0.9.30.3.so "$F/lib/libc.so.0"
+for l in pthread dl m rt; do
+	solib "$F/lib/lib$l-0.9.30.3.so" "lib$l.so.0" -l:libc.so.0
+	ln -s "lib$l-0.9.30.3.so" "$F/lib/lib$l.so.0"
+done
+solib "$F/lib/ld-uClibc-0.9.30.3.so" ld-uClibc.so.0
+ln -s ld-uClibc-0.9.30.3.so "$F/lib/ld-uClibc.so.0"
+solib "$F/lib/libgcc_s.so.1" libgcc_s.so.1 -l:libc.so.0
+for l in rtk omci_gos omci_fal omci_mib omci_api pr; do
+	solib "$F/lib/lib$l.so" "lib$l.so" -l:libc.so.0
+done
+exe "$F/bin/omci_app" -lomci_gos -lomci_fal -lomci_mib -lpr -lrtk -l:libpthread.so.0 \
+	-l:libdl.so.0 -l:libc.so.0 -l:libgcc_s.so.1
+exe "$F/bin/omcicli" -lomci_gos -lomci_api -l:libc.so.0
+exe "$F/bin/nv" -l:libc.so.0
+solib "$F/lib/omci/me_a.so" me_a.so -lomci_mib -lrtk -l:libc.so.0
+solib "$F/lib/features/internal/bdp_00000080.so" bdp_00000080.so -lomci_mib -l:libc.so.0
+for f in lib/omci/me_b.so lib/modules/features/me_00100000.ko lib/modules/omcidrv.ko \
+	lib/modules/pf_rg.ko etc/omci_mib.cfg etc/omci_custom_opt.conf etc/version etc/buildtime; do
+	echo "fake $f" > "$F/$f"
+done
+# Never shipped.
+for f in bin/boa bin/diag bin/configd bin/telnetd bin/inetd bin/busybox lib/libmib.so \
+	home/httpd/web/index.html etc/scripts/flash etc/inittab; do
+	echo "stock $f" > "$F/$f"
+done
+mksquashfs "$F" "$D/dump.bin" -comp lzma -b 262144 -all-root -noappend -quiet -no-progress
+echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFake test' > "$D/keys"
+
+A="$FW/scripts/assemble-rootfs.sh"
+if sh "$A" "$D/dump.bin" "$D/keys" "$D/rootfs.bin" > "$D/ok.log" 2>&1; then
+	pass "assemble + check"
+else
+	cat "$D/ok.log" >&2; fail "assemble + check"
+fi
+tree=$D/rootfs.bin.tree
+for want in "/bin/nv.real" "/bin/nv -> odi" "/etc/scripts/flash -> /bin/odi" \
+	"/.ssh/authorized_keys -> /var/run/odi/authorized_keys" "/etc/odi/authorized_keys" \
+	"/etc/passwd -> /var/passwd" "/dev/console" "/sbin -> bin" "/bin/sh -> busybox" \
+	"/bin/dropbear -> dropbearmulti" "/etc/init.d/rcS" "/lib/omci/me_a.so"; do
+	if [ -f "$tree" ] && awk '{ $1 = ""; print substr($0, 2) }' "$tree" | grep -qxF "$want"; then
+		pass "has $want"
+	else
+		fail "has $want"
+	fi
+done
+for no in /bin/boa /bin/diag /bin/configd /home/httpd /lib/libmib.so; do
+	if [ -f "$tree" ] && awk '{ print $2 }' "$tree" | grep -qx "$no"; then fail "lacks $no"; else pass "lacks $no"; fi
+done
+
+# The checks must catch a keep list that ships diag, and one that drops a
+# library a vendor binary needs.
+{ cat "$FW/image/keep"; echo bin/diag; } > "$D/keep.diag"
+if KEEP=$D/keep.diag sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/diag.log" 2>&1; then
+	fail "keep list with bin/diag rejected"
+elif grep -q 'must not ship: /bin/diag' "$D/diag.log"; then
+	pass "keep list with bin/diag rejected"
+else
+	cat "$D/diag.log" >&2; fail "keep list with bin/diag rejected (for the right reason)"
+fi
+grep -v '^lib/librtk.so$' "$FW/image/keep" > "$D/keep.nortk"
+if KEEP=$D/keep.nortk sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/rtk.log" 2>&1; then
+	fail "keep list without librtk.so rejected"
+elif grep -q 'bin/omci_app: NEEDED librtk.so missing' "$D/rtk.log"; then
+	pass "keep list without librtk.so rejected"
+else
+	cat "$D/rtk.log" >&2; fail "keep list without librtk.so rejected (for the right reason)"
+fi
+
+rm -rf "$D"
+[ $fails -eq 0 ] || { echo "test-image: $fails failure(s)" >&2; exit 1; }
+echo "test-image: all passed"
