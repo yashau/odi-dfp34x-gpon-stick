@@ -8,25 +8,25 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 123 | 86 | 220 | 1259 | 1688 |
-| 2c3 | 120 | 76 | 212 | 970 | 1378 |
-| either (rows) | 133 | 99 | 220 | 1284 | 1736 |
+| 2iy3 | 136 | 73 | 220 | 1259 | 1688 |
+| 2c3 | 133 | 63 | 212 | 970 | 1378 |
+| either (rows) | 146 | 86 | 220 | 1284 | 1736 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
 | omci_app-argv | 16 | 2 | 0 | 3 |
-| omci_app-flash | 12 | 4 | 0 | 2 |
+| omci_app-flash | 16 | 0 | 0 | 2 |
 | omci_app-env | 0 | 0 | 0 | 1 |
 | omci_app-proc | 0 | 0 | 0 | 1 |
 | omci_app-script | 0 | 0 | 0 | 1 |
-| omci_custom_opt.conf | 0 | 2 | 0 | 1 |
-| omci_mib.cfg | 0 | 1 | 0 | 1 |
+| omci_custom_opt.conf | 2 | 0 | 0 | 1 |
+| omci_mib.cfg | 1 | 0 | 0 | 1 |
 | feature-plugin | 26 | 0 | 0 | 2 |
-| module-param | 0 | 2 | 0 | 19 |
+| module-param | 2 | 0 | 0 | 19 |
 | igmp_gpon.conf | 2 | 4 | 0 | 4 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 26 | 24 | 0 | 150 |
-| mib-hs | 8 | 3 | 0 | 51 |
+| mib-cs | 28 | 22 | 0 | 150 |
+| mib-hs | 10 | 1 | 0 | 51 |
 | mib-rs | 0 | 0 | 1 | 11 |
 | mib-chain | 0 | 4 | 0 | 18 |
 | proc | 3 | 9 | 18 | 49 |
@@ -46,17 +46,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 |---|---|---|---|---|---|---|---|
 | `vlan.mode:remote_access` | enum value | adds remote_access | - | omci_app -iot_vt 1 -iot_vm 2 | omci | both | omci_app-argv -iot_vm 2 |
 | `vlan.mode:special_case` | enum value | adds special_case | - | omci_app -iot_vt 1 -iot_vm 3 | omci | both | omci_app-argv -iot_vm 3 |
-
-#### omci-options
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `omci.port_remapping` | str | 4 hex bytes "00,01,00,00" | "00,01,00,00" | flash shim: PORT_REMAPPING | omci | both | omci_app-flash get PORT_REMAPPING, mib-hs PORT_REMAPPING |
-| `omci.wan_qos_queues` | int | 1..8 | 1 | flash shim: OMCI_WAN_QOS_QUEUE_NUM | omci | both | omci_app-flash get OMCI_WAN_QOS_QUEUE_NUM, mib-cs OMCI_WAN_QOS_QUEUE_NUM |
-| `omci.fake_ok` | int | 0..65535 | 1 | flash shim: OMCI_FAKE_OK | omci | both | omci_app-flash get OMCI_FAKE_OK, mib-cs OMCI_FAKE_OK |
-| `identity.manufacturer` | str | <=63 printable | "Realtek" | flash shim: HW_CWMP_MANUFACTURER | omci | both | omci_app-flash get HW_CWMP_MANUFACTURER, mib-hs HW_CWMP_MANUFACTURER |
-| `omci.feature_options` | list | 0..16 of "<bdp\|rdp\|mc\|me>:<8 hex>=<hex>" | ["bdp:00000080=3", "me:00100000=c"] | /var/config/omci_custom_opt.conf | omci | both | omci_custom_opt.conf 0 00000080 3, omci_custom_opt.conf 3 00100000 c, module-param me_00020000.ko customOpt, module-param me_00100000.ko customOpt |
-| `omci.mib_cfg` | list | 0..128 omci_mib.cfg lines | [] = the image file unchanged | /var/config/omci_mib.cfg | omci | both | omci_mib.cfg ME 277 lines (64, all "!"-prefixed) |
 
 #### multicast
 
@@ -160,6 +149,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `omci.mac_filter_mc` | omci_app-argv -pon_mac_filter_mc, 2c3 igmp_gpon.conf gponMacFilterMc, 2iy3 igmp_gpon.conf gponMacFilterMc |
 | `identity.mac_key` | omci_app-flash get MAC_KEY, mib-hs MAC_KEY |
 | `identity.mac` | omci_app-flash get ELAN_MAC_ADDR, mib-hs ELAN_MAC_ADDR, boot startup: br0, eth0.2, ELAN MAC |
+| `omci.port_remapping` | omci_app-flash get PORT_REMAPPING, mib-hs PORT_REMAPPING |
+| `omci.wan_qos_queues` | omci_app-flash get OMCI_WAN_QOS_QUEUE_NUM, mib-cs OMCI_WAN_QOS_QUEUE_NUM |
+| `omci.fake_ok` | omci_app-flash get OMCI_FAKE_OK, mib-cs OMCI_FAKE_OK |
 | `identity.hw_version` | omci_app-flash get HW_HWVER, mib-hs HW_HWVER |
 | `identity.vendor_id` | omci_app-flash get PON_VENDOR_ID, mib-hs PON_VENDOR_ID |
 | `omci.tm_option` | omci_app-flash get OMCI_TM_OPT, mib-cs OMCI_TM_OPT |
@@ -168,6 +160,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `identity.vendor_product_code` | omci_app-flash get OMCI_VENDOR_PRODUCT_CODE, mib-cs OMCI_VENDOR_PRODUCT_CODE |
 | `omci.sw_version` | omci_app-flash get OMCI_SW_VER1, omci_app-flash get OMCI_SW_VER2, mib-cs OMCI_SW_VER1, mib-cs OMCI_SW_VER2 |
 | `identity.hw_serial` | omci_app-flash get HW_SERIAL_NO, mib-hs HW_SERIAL_NO |
+| `identity.manufacturer` | omci_app-flash get HW_CWMP_MANUFACTURER, mib-hs HW_CWMP_MANUFACTURER |
+| `omci.feature_options` | omci_custom_opt.conf 0 00000080 3, omci_custom_opt.conf 3 00100000 c, module-param me_00020000.ko customOpt, module-param me_00100000.ko customOpt |
+| `omci.mib_cfg` | omci_mib.cfg ME 277 lines (64, all "!"-prefixed) |
 | `management.address` | mib-cs LAN_IP_ADDR, mib-cs LAN_SUBNET, boot startup: LAN IP on br0, 2iy3 rtdrv rtk_rg_intfInfo_find, 2iy3 rtdrv rtk_rg_lanInterface_add |
 | `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 4, 2c3 serdes LAN_SDS_MODE 4, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7 |
 | `management.vlan` | 2iy3 mib-cs LAN_VLAN_ID1 |
