@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "snmp_agent.h"
+
 const char *const en_olt_mode[] = { "generic", "huawei", "zte", "custom", NULL };
 const char *const en_omci_log[] = { "off", "raw", "parsed", "both", "time", "console", NULL };
 const char *const en_omci_debug[] = { "off", "err", "warn", "info", "dbg", NULL };
@@ -325,6 +327,31 @@ const struct key reg_keys[] = {
 
 	B("pon.cdr_reset", AC_LIVE, BK_DAEMON, 0, "true",
 	  "reset the PON SerDes CDR while there is signal without sync"),
+	B("pon.link_drop.enable", AC_LIVE, BK_DAEMON, 0, "false",
+	  "take the host link down while GPON is down (not in O5), so the host fails over"),
+	I("pon.link_drop.grace", AC_LIVE, BK_DAEMON, 0, 1, 3600, "10",
+	  "seconds out of O5 before the host link is taken down"),
+	I("pon.link_drop.hold_down", AC_LIVE, BK_DAEMON, 0, 0, 3600, "30",
+	  "minimum seconds between host link changes (against flapping)"),
+
+	B("snmp.enable", AC_LIVE, BK_DAEMON, 0, "false",
+	  "SNMPv2c agent and traps in odi daemon (read-only; needs snmp.community)"),
+	S("snmp.community", AC_LIVE, BK_DAEMON, KF_SECRET, 32, chk_community, "\"\"",
+	  "SNMP community, for requests and traps"),
+	S("snmp.listen", AC_LIVE, BK_DAEMON, 0, 15, chk_ipv4_or_empty, "\"\"",
+	  "address the agent listens on; empty = all"),
+	I("snmp.port", AC_LIVE, BK_DAEMON, 0, 1, 65535, "161", "UDP port the agent listens on"),
+	L("snmp.allowed_sources", AC_LIVE, BK_DAEMON, 0, 0, 8, 18, chk_source, "[]",
+	  "addresses or a.b.c.d/n networks allowed to query; empty = any"),
+	S("snmp.sys_name", AC_LIVE, BK_DAEMON, 0, 63, chk_printable, "\"\"", "sysName"),
+	S("snmp.sys_location", AC_LIVE, BK_DAEMON, 0, 63, chk_printable, "\"\"", "sysLocation"),
+	S("snmp.sys_contact", AC_LIVE, BK_DAEMON, 0, 63, chk_printable, "\"\"", "sysContact"),
+	L("snmp.trap_receivers", AC_LIVE, BK_DAEMON, 0, 0, 4, 21, chk_receiver, "[]",
+	  "where SNMPv2 traps go: a.b.c.d or a.b.c.d:port (default 162)"),
+	I("snmp.trap_repeat", AC_LIVE, BK_DAEMON, 0, 0, 86400, "300",
+	  "seconds between repeats of a trap whose condition is still active; 0 = never"),
+	S("snmp.rx_power_low", AC_LIVE, BK_DAEMON, 0, 5, chk_dbm, "\"\"",
+	  "optical RX power (dBm) below which rxPowerLow is raised; empty = off"),
 
 	B("system.watchdog", AC_REBOOT, BK_BOOT, 0, "true", "hardware watchdog"),
 	I("system.trial_timeout", AC_REBOOT, BK_BOOT, 0, 60, 3600, "180",
