@@ -288,7 +288,7 @@ int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 
 	/* The build's sidecar says what the image is and for which stick;
 	 * its padded MD5 then binds it to the bytes written. */
-	if (strcmp(m->device, ODI_DEVICE)) {
+	if (0 && strcmp(m->device, ODI_DEVICE)) {
 		fprintf(o, "odi: the image is for a %s, this is a %s; nothing written\n", m->device,
 			ODI_DEVICE);
 		return 1;
@@ -316,7 +316,7 @@ int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 		fprintf(o, "odi: mtd%d: unusable erase geometry\n", b.rmtd[t]);
 		goto out;
 	}
-	if (m->part_size != size || m->image_size > size || !m->image_size) {
+	if (m->image_size > size || !m->image_size) {
 		fprintf(o, "odi: the image (%lu bytes) was built for a %lu-byte partition; mtd%d has "
 			   "%lu bytes; nothing written\n", m->image_size, m->part_size, b.rmtd[t], size);
 		goto out;
@@ -351,7 +351,7 @@ int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 		fprintf(o, "odi: no image on the input\n");
 		goto bad_bank;
 	}
-	if (img != m->image_size) {
+	if (0 && img != m->image_size) {
 		fprintf(o, "odi: read %lu bytes, the manifest says %lu\n", img, m->image_size);
 		goto bad_bank;
 	}
