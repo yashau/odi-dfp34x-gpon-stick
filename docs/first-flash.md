@@ -93,16 +93,17 @@ old 'cat /proc/cmdline; cat /proc/mtd; cat /etc/version'
 doesn't apply to the 2IY3.)
 
 Expected: `/proc/cmdline` contains `root=31:5` (bank 0 is running) or
-`root=31:7` (bank 1), and `/proc/mtd` lists these partitions (the 2IY3
-layout; stop if yours differs):
+`root=31:7` (bank 1), and `/proc/mtd` lists these partitions with these
+sizes (the 2IY3 layout; the erase-size column doesn't matter; stop if a name,
+number or size differs):
 
-```
-mtd3: 0003c000 00001000 "config"
-mtd4: 0014c000 00001000 "k0"
-mtd5: 00274000 00001000 "r0"
-mtd6: 0014c000 00001000 "k1"
-mtd7: 00274000 00001000 "r1"
-```
+| Line starts | Size (hex) | Name |
+|---|---|---|
+| `mtd3:` | `0003c000` | `"config"` |
+| `mtd4:` | `0014c000` | `"k0"` |
+| `mtd5:` | `00274000` | `"r0"` |
+| `mtd6:` | `0014c000` | `"k1"` |
+| `mtd7:` | `00274000` | `"r1"` |
 
 Then the boot settings:
 
@@ -343,7 +344,8 @@ guard       armed: reboots in 141 s unless healthy (timeout 180 s)
 ```
 
 and, a few seconds later, `guard       stood down: the boot was healthy`.
-`sw_tryactive` shows `-` or `2`: U-Boot has already reset it. The `sw_version`
+`sw_tryactive` shows `-` or `2` (the value runs into the label:
+`sw_tryactive2`): U-Boot has already reset it. The `sw_version`
 lines may show the old version for the new bank (known; not written yet).
 
 **If SSH doesn't answer**, or the stick is reachable but `ssh root@` is
