@@ -221,7 +221,7 @@ part ways:
 | Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |
 | Raw `omci_mib.cfg` lines | `omci.mib_cfg`, a list appended to the image's file | power users edit this file on stock |
 | IPv6 management | off (class d) | the management plane is IPv4 only |
-| SNMP | an SNMPv2c agent in `odi` (the `snmp.*` keys) | read-only state and traps for monitoring systems |
+| SNMP | a read-only SNMPv2c agent with traps in `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events)) | class c state for monitoring systems, as `odi show` reads it |
 | `/proc/rg` rate limits (2IY3) | not offered (class d) | they overlap storm control |
 | SerDes `auto` | offered; the default stays the stick's own fixed mode | a cycling mode confuses hosts that negotiate slowly |
 | SerDes names | the 2IY3's `LAN_SDS_MODE` 4 is `2500-force` (its `boa` prints 2500 Mbps and "force"); unconfirmed values keep neutral names (`mode2`, `mode5`, …) | a name only where the stick's own firmware says what the mode is |
