@@ -112,6 +112,24 @@ else
 	cat "$D/rtk.log" >&2; fail "keep list without librtk.so rejected (for the right reason)"
 fi
 
+# dropbear takes ed25519 keys only: other key types and a file with no key
+# are refused before anything is assembled.
+printf '# a comment\n\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC test\n' > "$D/keys.rsa"
+printf 'no-pty ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY test\n' > "$D/keys.ecdsa"
+printf '# only a comment\n' > "$D/keys.none"
+for k in "rsa:line 3: an ssh-rsa key; the image takes ssh-ed25519 keys only" \
+	"ecdsa:line 1: an ecdsa-sha2-nistp256 key; the image takes ssh-ed25519 keys only" \
+	"none:no keys; nobody could log in"; do
+	t=${k%%:*}; want=${k#*:}
+	if sh "$A" "$D/dump.bin" "$D/keys.$t" "$D/bad.bin" > "$D/key.log" 2>&1; then
+		fail "authorized_keys with $t rejected"
+	elif grep -qF "$want" "$D/key.log"; then
+		pass "authorized_keys with $t rejected"
+	else
+		cat "$D/key.log" >&2; fail "authorized_keys with $t rejected (for the right reason)"
+	fi
+done
+
 rm -rf "$D"
 [ $fails -eq 0 ] || { echo "test-image: $fails failure(s)" >&2; exit 1; }
 echo "test-image: all passed"
