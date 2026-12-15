@@ -94,14 +94,15 @@ static int listening(const struct hw_ro *h, int port)
 
 	for (f = 0; f < 2; f++) {
 		long n = h->read_file(h->ctx, files[f], buf, sizeof(buf) - 1);
-		char *line, *p;
+		const char *line, *p;
 
 		if (n <= 0)
 			continue;
 		buf[n] = 0;
 		for (line = buf; line; line = (p = strchr(line, '\n')) ? p + 1 : NULL) {
 			unsigned long lport, st;
-			char *c = strchr(line, ':'), *end, *q;
+			const char *c = strchr(line, ':'), *q;
+			char *end;
 
 			/* "  0: 00000000:0016 00000000:0000 0A ...": the local
 			 * port, then (after the remote address) the state */
