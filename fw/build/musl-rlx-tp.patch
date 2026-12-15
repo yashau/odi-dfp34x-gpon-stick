@@ -1,0 +1,37 @@
+musl: keep the MIPS thread pointer in a global instead of reading it with
+rdhwr $29, which the stick's kernel doesn't emulate (a process dies on the
+first one). Only valid for single-threaded static programs. Applied by
+fw/build/toolchain.sh when it rebuilds musl.
+
+--- a/arch/mips/pthread_arch.h
++++ b/arch/mips/pthread_arch.h
+@@ -1,12 +1,10 @@
++/* The stick's kernel doesn't emulate rdhwr, so the thread pointer is kept in
++ * a global (set by __set_thread_area). Only valid for single-threaded static
++ * programs. */
++extern uintptr_t __mips_tp __attribute__((__visibility__("hidden")));
+ static inline uintptr_t __get_tp()
+ {
+-	register uintptr_t tp __asm__("$3");
+-#if __mips_isa_rev < 2
+-	__asm__ (".word 0x7c03e83b" : "=r" (tp) );
+-#else
+-	__asm__ ("rdhwr %0, $29" : "=r" (tp) );
+-#endif
+-	return tp;
++	return __mips_tp;
+ }
+ 
+ #define TLS_ABOVE_TP
+--- a/src/thread/mips/__set_thread_area.c
++++ b/src/thread/mips/__set_thread_area.c
+@@ -0,0 +1,9 @@
++#include "pthread_impl.h"
++
++uintptr_t __mips_tp;
++
++int __set_thread_area(void *p)
++{
++	__mips_tp = (uintptr_t)p;
++	return 0;
++}

@@ -1,0 +1,4 @@
+# Sources of the firmware's own programs, one per line: <file> <sha256> <url> [<mirror> ...]
+# The sha256 is checked on every download (fw/build/fetch.sh).
+busybox-1.38.0.tar.bz2 34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2 https://busybox.net/downloads/busybox-1.38.0.tar.bz2
+dropbear-2026.95.tar.bz2 931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36 https://matt.ucc.asn.au/dropbear/releases/dropbear-2026.95.tar.bz2 https://dropbear.nl/mirror/releases/dropbear-2026.95.tar.bz2

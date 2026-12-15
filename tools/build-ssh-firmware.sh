@@ -4,9 +4,9 @@
 #
 #   tools/build-ssh-firmware.sh <rootfs-dump.bin> <authorized_keys> <output.bin>
 #
-# Needs Docker. The first run builds a MIPS-I musl cross toolchain (about
-# 15-25 minutes); it is kept in the Docker volume "dfp34x-build" and reused.
-# Prints the expected padded MD5 for tools/flash-inactive-bank.sh.
+# Needs Docker. Uses the firmware's builder image (fw/build.sh), which holds
+# the MIPS-I musl cross toolchain; the first run builds it (about 15-25
+# minutes). Prints the expected padded MD5 for tools/flash-inactive-bank.sh.
 set -eu
 
 [ $# -eq 3 ] || { echo "usage: $0 <rootfs-dump.bin> <authorized_keys> <output.bin>" >&2; exit 1; }
@@ -20,20 +20,19 @@ OUT_DIR=$(absdir "$(dirname "$3")"); OUT_FILE=$(basename "$3")
 
 export MSYS_NO_PATHCONV=1
 
+sh "$REPO/fw/build.sh" image
+IMAGE=$(sh "$REPO/fw/build.sh" tag)
+mkdir -p "$REPO/fw/dl"
+
+# Root in the container: unsquashfs must recreate the dump's device nodes.
 docker run --rm \
-	-v dfp34x-build:/w \
-	-v "$REPO:/repo:ro" -v "$IN_DIR:/in:ro" -v "$KEY_DIR:/key:ro" -v "$OUT_DIR:/out" \
+	-v "$REPO:/repo:ro" -v "$REPO/fw/dl:/dl" \
+	-v "$IN_DIR:/in:ro" -v "$KEY_DIR:/key:ro" -v "$OUT_DIR:/out" \
 	-e IN_FILE="$IN_FILE" -e KEY_FILE="$KEY_FILE" -e OUT_FILE="$OUT_FILE" \
-	debian:bookworm sh -euc '
-		apt-get update -qq >/dev/null
-		apt-get install -y -qq build-essential curl wget git xz-utils bzip2 file rsync \
-			texinfo squashfs-tools python3-minimal >/dev/null 2>&1
-		tr -d "\r" < /repo/tools/dropbear/build-toolchain.sh > /tmp/tc.sh
-		tr -d "\r" < /repo/tools/dropbear/build-musl.sh > /tmp/musl.sh
-		tr -d "\r" < /repo/tools/dropbear/build-dropbear.sh > /tmp/db.sh
-		tr -d "\r" < /repo/tools/dropbear/build-rootfs.sh > /tmp/rootfs.sh
-		sh /tmp/tc.sh
-		sh /tmp/musl.sh
-		sh /tmp/db.sh
-		sh /tmp/rootfs.sh "/in/$IN_FILE" "/key/$KEY_FILE" "/out/$OUT_FILE"
+	"$IMAGE" sh -euc '
+		export OUT=/var/tmp/bin
+		sh /repo/fw/scripts/build-dropbear.sh
+		sh /repo/fw/build/audit.sh "$OUT/dropbearmulti"
+		DROPBEAR="$OUT/dropbearmulti" sh /repo/tools/dropbear/build-rootfs.sh \
+			"/in/$IN_FILE" "/key/$KEY_FILE" "/out/$OUT_FILE"
 	'

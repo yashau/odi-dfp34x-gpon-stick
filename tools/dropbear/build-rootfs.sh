@@ -1,13 +1,14 @@
 #!/bin/sh
 # Add dropbear, an authorized_keys file, rc40 and rc41 to a dumped rootfs.
-#   build-rootfs.sh <rootfs-dump.bin> <authorized_keys> <output.bin>
+#   DROPBEAR=<dropbearmulti> build-rootfs.sh <rootfs-dump.bin> <authorized_keys> <output.bin>
+# Runs in the builder container (tools/build-ssh-firmware.sh).
 set -eu
 IN=$1; KEYS=$2; OUT=$3
 PART=$((0x274000))   # r0/r1 partition size (2512 KiB)
-R=/tmp/root
+R=/var/tmp/root
 rm -rf $R && unsquashfs -d $R "$IN" >/dev/null
 
-install -m 755 /w/out/dropbearmulti $R/bin/dropbearmulti
+install -m 755 "${DROPBEAR:?}" $R/bin/dropbearmulti
 ln -sf dropbearmulti $R/bin/dropbear
 ln -sf dropbearmulti $R/bin/dropbearkey
 
