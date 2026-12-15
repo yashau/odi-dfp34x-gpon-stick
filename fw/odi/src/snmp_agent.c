@@ -563,7 +563,6 @@ void agent_pass(const struct hw *h, int pass, const struct cstate *s, int reload
 	events(grace);
 	if (act == LD_DROP && ev_port_admin(h, 0))
 		fprintf(o, "odi daemon: host link: rtk_port_adminEnable_set failed\n");
-	ev_stat.omci_pid = -1; /* the next omci_app check sets it again */
 }
 
 void agent_stop(const struct hw *h, FILE *o)

@@ -70,3 +70,15 @@ jobs:
           name: fw-out
           path: fw/out/
           retention-days: 14
+
+  snmp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # net-snmp and libsmi (fw/odi/tests/snmp/Dockerfile) against odi's
+      # agent on the fake backend; smilint on fw/odi/mib/ODI-MIB.txt.
+      - name: SNMP interop
+        run: |
+          make -C fw/odi odi-host
+          sh fw/odi/tests/snmp-interop.sh fw/odi/odi-host

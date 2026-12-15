@@ -229,7 +229,7 @@ static void exact(const struct snmp_oid *o, const struct mib_ctx *c, struct snmp
 
 		ent_oid(&tab[k], &e);
 		e.n--;
-		if (o->n > e.n && !memcmp(o->a, e.a, e.n * sizeof(e.a[0]))) {
+		if (o->n >= e.n && !memcmp(o->a, e.a, e.n * sizeof(e.a[0]))) {
 			v->type = SNMP_NOSUCHINSTANCE;
 			return;
 		}

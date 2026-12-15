@@ -56,6 +56,7 @@ int ev_detect(struct ev_det *d, const struct odi_stat *s, const struct ev_cfg *c
 	if (!d->started) {
 		d->started = 1;
 		d->rollbacks = s->cfg_rollbacks;
+		d->omci_checks = s->omci_checks;
 		n = emit(out, n, max, TRAP_COLDSTART, 0, 0);
 	}
 	/* GPON: out of O5, once O5 was seen or the boot grace is over. */
@@ -70,7 +71,7 @@ int ev_detect(struct ev_det *d, const struct odi_stat *s, const struct ev_cfg *c
 		n = cond(d, EC_ALARM + t - 1, s->alarm_rc ? -1 : (int)(s->alarms >> t & 1),
 			 TRAP_ALARM_RAISED, TRAP_ALARM_CLEARED, t, 1, c, now, out, n, max);
 	/* omci_app: gone at a check; back, or a new pid between checks. */
-	if (s->omci_pid >= 0) {
+	if (s->omci_checks != d->omci_checks && s->omci_pid >= 0) {
 		int was = d->c[EC_OMCI].active;
 
 		n = cond(d, EC_OMCI, s->omci_pid == 0, TRAP_OMCI_DOWN, TRAP_OMCI_UP, 0, 1, c, now,
@@ -79,6 +80,7 @@ int ev_detect(struct ev_det *d, const struct odi_stat *s, const struct ev_cfg *c
 			n = emit(out, n, max, TRAP_OMCI_UP, 0, 0);
 		d->omci_pid = s->omci_pid;
 	}
+	d->omci_checks = s->omci_checks;
 	while (d->rollbacks != s->cfg_rollbacks) {
 		d->rollbacks++;
 		n = emit(out, n, max, TRAP_CONFIG_ROLLBACK, 0, 0);
