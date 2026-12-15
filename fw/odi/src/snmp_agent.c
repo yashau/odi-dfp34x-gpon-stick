@@ -187,7 +187,7 @@ void event_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
 	va_start(ap, fmt);
 	m = vsnprintf(line + n, sizeof(line) - (size_t)n, fmt, ap);
 	va_end(ap);
-	if (m > 0 && (size_t)(n + m) < sizeof(line))
+	if (m > 0 && (size_t)n + (size_t)m < sizeof(line))
 		n += m;
 	else
 		n = (int)strlen(line);
@@ -309,9 +309,13 @@ static void serve(void)
 		struct sockaddr_in from;
 		socklen_t fl = sizeof(from);
 		struct mib_ctx c;
-		ssize_t n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
+		ssize_t n;
 		size_t r;
 
+		/* zeroed: what is checked below never depends on recvfrom
+		 * having filled it */
+		memset(&from, 0, sizeof(from));
+		n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
 		if (n < 0)
 			return;
 		if (fl != sizeof(from) || from.sin_family != AF_INET ||
@@ -437,6 +441,8 @@ static void report(const struct ev *ev, unsigned grace)
 	case TRAP_LINK_RESTORED:
 		event_log(5, "hostLinkRestored", NULL, "host link restored");
 		break;
+	default: /* TRAP_N or out of range: not a notification */
+		break;
 	}
 }
 
@@ -469,6 +475,8 @@ static void banks(void)
 
 	ev_stat.bank_running = fw_banks(&ro, &b, err, sizeof(err)) ? -1 : b.running;
 	ev_stat.bank_committed = -1;
+	/* fd -1: what MAP_ANONYMOUS asks for (cppcheck's posix model wants >= 0) */
+	/* cppcheck-suppress invalidFunctionArg */
 	ep = mmap(NULL, sizeof(*ep), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (ep == MAP_FAILED)
 		return;

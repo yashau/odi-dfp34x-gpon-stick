@@ -44,7 +44,10 @@ static void oidv(struct snmp_oid *o, const char *s)
 {
 	o->n = 0;
 	while (*s && o->n < SNMP_OID_MAX) {
-		o->a[o->n++] = (uint32_t)strtoul(s, (char **)&s, 10);
+		char *end;
+
+		o->a[o->n++] = (uint32_t)strtoul(s, &end, 10);
+		s = end;
 		if (*s == '.')
 			s++;
 	}
@@ -197,15 +200,18 @@ static void test_ber_roundtrip(void)
 /* A message with one varbind whose bytes are given (after the OID). */
 static size_t mk(uint8_t *b, const uint8_t *vb, size_t vn)
 {
+	/* version 1, community "x", GetRequest; request-id 7, 0, 0, list */
+	static const uint8_t head[] = { 0x02, 0x01, 0x01, 0x04, 0x01, 'x', 0xa0 };
+	static const uint8_t pdu[] = { 0x02, 0x01, 0x07, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30 };
 	size_t n = 0;
 
 	b[n++] = 0x30;
 	b[n++] = (uint8_t)(21 + vn);
-	memcpy(b + n, "\x02\x01\x01\x04\x01x\xa0", 7);
-	n += 7;
+	memcpy(b + n, head, sizeof(head));
+	n += sizeof(head);
 	b[n++] = (uint8_t)(13 + vn);
-	memcpy(b + n, "\x02\x01\x07\x02\x01\x00\x02\x01\x00\x30", 10);
-	n += 10;
+	memcpy(b + n, pdu, sizeof(pdu));
+	n += sizeof(pdu);
 	b[n++] = (uint8_t)(2 + vn);
 	b[n++] = 0x30;
 	b[n++] = (uint8_t)vn;
@@ -297,10 +303,11 @@ static void test_ber_malformed(void)
 		CHECK(snmp_parse(b, n, &sm) == -1);
 	}
 	{
+		static const uint8_t one[5] = { 0x30, 0x03, 0x06, 0x01, 0x2b };
 		uint8_t vb[17 * 5];
 
 		for (k = 0; k < 17; k++)
-			memcpy(vb + 5 * k, "\x30\x03\x06\x01\x2b", 5);
+			memcpy(vb + (size_t)k * 5, one, sizeof(one));
 		/* not real varbinds (no value): just the count limit first */
 		n = mk(b, vb, sizeof(vb));
 		CHECK(snmp_parse(b, n, &sm) == -1);
@@ -357,7 +364,10 @@ static void ctx_init(struct mib_ctx *c)
 	c->octets = fake_octets;
 }
 
-/* A request: pdu, e1, e2, OIDs (NULL-terminated). */
+/* A request: pdu, e1, e2, OIDs ended by OIDS_END: typed, because the
+ * NULL macro may be a plain 0, which va_arg(ap, const char *) must not
+ * read. */
+#define OIDS_END ((const char *)NULL)
 static size_t req(uint8_t *b, size_t cap, const char *comm, uint8_t pdu, int e1, int e2, ...)
 {
 	struct snmp_enc e;
@@ -425,7 +435,7 @@ static void test_mib(void)
 	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0",
 		"1.3.6.1.4.1.32473.1.1.1.0", "1.3.6.1.4.1.32473.1.1.8.0", "1.3.6.1.4.1.32473.1.2.5.0",
 		"1.3.6.1.4.1.32473.1.1.16.0", "1.3.6.1.4.1.32473.1.9.0", "1.3.6.1.4.1.32473.1.1.1.1",
-		"1.3.6.1.4.1.32473.1.1.1", "1.3.6.1.2.1.1.2.0", "1.3.6.1.4.1.32473.1.3.5.0", NULL);
+		"1.3.6.1.4.1.32473.1.1.1", "1.3.6.1.2.1.1.2.0", "1.3.6.1.4.1.32473.1.3.5.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 10 && sm.e1 == 0);
 	CHECK(sm.vb[0].v.type == SNMP_OCTETS && sm.vb[0].v.len == 10 &&
@@ -447,10 +457,10 @@ static void test_mib(void)
 	CHECK(sm.vb[9].v.i == 1); /* running 1, committed 0: a trial */
 	/* an unreadable value has no instance, and GetNext skips it */
 	tst.optics_rc = -5;
-	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.4.1.32473.1.2.1.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.4.1.32473.1.2.1.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.vb[0].v.type == SNMP_NOSUCHINSTANCE);
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.32473.1.1.16.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.32473.1.1.16.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 &&
 	      oid_is(&sm.vb[0].oid, "1.3.6.1.4.1.32473.1.3.1.0"));
@@ -466,38 +476,38 @@ static void test_mib(void)
 	CHECK(sm.reqid == 0x7FD4C51C);
 	/* GetBulk past the end: endOfMibView, and it stops repeating */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 10, "1.3.6.1.4.1.32473.1.3.11.0",
-		NULL);
+		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 2);
 	CHECK(sm.vb[1].v.type == SNMP_ENDOFMIBVIEW);
 	/* a big GetBulk is cut to what fits, still valid */
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 1000, "1.3.6.1", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 1000, "1.3.6.1", OIDS_END);
 	r = snmp_answer(in, n, out, 300, &c);
 	CHECK(r > 0 && r <= 300 && snmp_parse(out, r, &sm) == 0 && sm.nvb > 2 &&
 	      sm.nvb < (unsigned)mib_size());
 	/* max-repetitions is capped, the response bounded by the buffer */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 0x7fffffff, "1.3.6.1", "1.3.6.1",
-		NULL);
+		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && r <= sizeof(out) && out[0] == 0x30);
 	/* Get that does not fit: tooBig, no varbinds */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.1.0",
-		"1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.1.0", NULL);
+		"1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.1.0", OIDS_END);
 	r = snmp_answer(in, n, out, 60, &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.e1 == SNMP_ERR_TOOBIG && sm.nvb == 0);
 	/* Set: refused, varbinds echoed */
-	n = req(in, sizeof(in), "public", SNMP_PDU_SET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_SET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.e1 == SNMP_ERR_NOACCESS && sm.e2 == 1 &&
 	      sm.nvb == 1);
 	/* silence: wrong community, empty community, not a request, v1 */
-	n = req(in, sizeof(in), "publiC", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "publiC", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
-	n = req(in, sizeof(in), "publicx", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "publicx", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
-	n = req(in, sizeof(in), "public", SNMP_PDU_RESPONSE, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_RESPONSE, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
-	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	in[4] = 0; /* version 0: SNMPv1 */
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
 	in[4] = 1;
@@ -786,6 +796,8 @@ static void test_event_log(void)
 	a.sun_family = AF_UNIX;
 	snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
 	CHECK(fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
+	if (fd < 0)
+		return;
 	setenv("ODI_DEVLOG", path, 1);
 	event_log(2, "gponDown", "state=\"1\"", "GPON down: O%d", 1);
 	n = recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT);
@@ -807,7 +819,7 @@ static void test_event_log(void)
  * start; a drop takes port 0 down after its trap. */
 static void test_agent_fake(void)
 {
-	struct hw *h = fake_hw();
+	const struct hw *h = fake_hw();
 	static char log[512];
 	FILE *o = fmemopen(log, sizeof(log), "w");
 
