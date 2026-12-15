@@ -454,9 +454,12 @@ In order:
    (decided: `br0` only for now).
 9. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
    multicast lookup-miss flooding on ports 0 and 2, PON LED spec.
-10. **OMCI.** Copy `omci_mib.cfg` and `omci_custom_opt.conf` to `/var/config`
-   only if they differ (the stock copy rewrites JFFS2 on every boot), and
-   keep a copy whose `DEBUG_MODE` is non-zero, as `runomci.sh` does; then
+10. **OMCI.** Write `/var/config/omci_custom_opt.conf` from
+   `omci.feature_options` and `/var/config/omci_mib.cfg` as the image's file
+   plus the `omci.mib_cfg` lines, only if they differ (the stock copy
+   rewrites JFFS2 on every boot), and keep a copy whose `DEBUG_MODE` is
+   non-zero, as `runomci.sh` does (`config apply` of an omci key rewrites
+   them the same way before it restarts `omci_app`); then
    start `omci_app` with arguments rendered from the config (`-t bridge`
    always; `-m disable` unless TR-069 over OMCI is wanted).
 11. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
@@ -591,6 +594,7 @@ hw_serial = ""             # HW_SERIAL_NO (flash get)
 onu_model = "IGD"          # GPON_ONU_MODEL
 hw_version = "RTL960x"     # HW_HWVER
 vendor_product_code = 15   # OMCI_VENDOR_PRODUCT_CODE
+manufacturer = "Realtek"   # HW_CWMP_MANUFACTURER (flash get)
 mac = "auto"               # ELAN_MAC_ADDR; "auto" = the stick's own (reboot + confirm)
 mac_key = "auto"           # MAC_KEY; changes with mac, under --confirm only (secret)
 
@@ -604,6 +608,11 @@ mac_filter_mc = false      # -pon_mac_filter_mc
 log = "off"                # off|raw|parsed|both|time|console -> -f
 log_mask = "0"             # -f's mask
 debug = "err"              # -d (stock OMCI_DBGLVL 0 = err)
+wan_qos_queues = 1         # OMCI_WAN_QOS_QUEUE_NUM (flash get), 1-8
+port_remapping = "00,01,00,00"  # PORT_REMAPPING (flash get)
+fake_ok = 1                # OMCI_FAKE_OK (flash get); effect unverified
+feature_options = ["bdp:00000080=3", "me:00100000=c"]  # omci_custom_opt.conf, 0-16
+mib_cfg = []               # lines appended to omci_mib.cfg, 0-32
 custom = { bdp = 136, rdp = 0, mcast = 0, me = 36928 }   # -cb -cr -cmc -cme
 
 [vlan]                     # omci restart
@@ -684,9 +693,12 @@ calls above. v1 = exposed in the first release.
 | `omci.custom.*` | `OMCI_CUSTOM_BDP/RDP/MCAST/ME` | `-cb -cr -cmc -cme` | omci | yes |
 | `omci.veip_slot` | `OMCI_VEIP_SLOT_ID` | `-slot_veip` | omci | yes |
 | `omci.mac_filter_mc` | `igmp_gpon.conf` `gponMacFilterMc` | `-pon_mac_filter_mc` | omci | yes |
-| `omci.wan_qos_queues` | `OMCI_WAN_QOS_QUEUE_NUM` | `flash get` | omci | no |
-| `omci.port_remapping` | `PORT_REMAPPING` | `flash get` | omci | no |
-| `omci.fake_ok` | `OMCI_FAKE_OK` | `flash get` | omci | no |
+| `identity.manufacturer` | `HW_CWMP_MANUFACTURER` | `flash get` (hsq plugin) | omci | yes |
+| `omci.wan_qos_queues` | `OMCI_WAN_QOS_QUEUE_NUM` | `flash get` | omci | yes |
+| `omci.port_remapping` | `PORT_REMAPPING` | `flash get` | omci | yes |
+| `omci.fake_ok` | `OMCI_FAKE_OK` | `flash get` | omci | yes |
+| `omci.feature_options` | `omci_custom_opt.conf` | rendered to `/var/config` | omci | yes |
+| `omci.mib_cfg` | `omci_mib.cfg` | appended to the image's file in `/var/config` | omci | yes |
 | `omci.tr069` | `DUAL_MGMT_MODE` | `-m`, `rtk_tr142.ko` | omci | no |
 | `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | omci | yes |
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
@@ -1007,6 +1019,27 @@ pon`, `odi show optics` and `odi show counters lan`, and check that they agree
 with the probe. When everything matches, the calls can be marked
 `verified = 1` in `fw/odi/src/rtdrv.c` and the `[unverified]` tags go away.
 Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
+
+### OMCI options
+
+On the custom firmware, with the PON in O5. Each step restarts `omci_app`,
+which drops the PON session for a few seconds: ask the owner first.
+
+1. `odi show omci` lists the feature options, the `omci_mib.cfg` line count
+   and the flash answers; `flash all` prints the same `PORT_REMAPPING`,
+   `OMCI_WAN_QOS_QUEUE_NUM`, `OMCI_FAKE_OK` and `HW_CWMP_MANUFACTURER`.
+2. `cat /var/config/omci_custom_opt.conf`: the two stock lines
+   (`0 00000080 3`, `3 00100000 c`). After `omci_app` starts, `lsmod`
+   shows `me_00100000` loaded, as on stock.
+3. `odi set omci.mib_cfg '! 277 65280 0x01 0x0ccc 0x0ccc 0x0000 0x0000
+   0x8000000f 0x8000 0x01 0x0000 0x00000000 0x0000 0x0000 0x0 0x00ff 0x09
+   0x00'` (the first line of the stock file), `odi config apply --yes`: the
+   line is at the end of `/var/config/omci_mib.cfg`, the PON returns to O5,
+   and the kernel log has no `fail to parse mib cfg`. `odi unset
+   omci.mib_cfg` and apply again.
+4. **`omci.fake_ok` is unverified**: with the OMCI log on (`omci.log =
+   "parsed"`), compare a provisioning with `fake_ok = 1` and `0` and report
+   which requests are answered differently.
 
 ### 2.5G host link (SerDes trial)
 
