@@ -51,15 +51,17 @@ done
 ln -s dropbearmulti "$R/bin/dropbear"
 ln -s dropbearmulti "$R/bin/dropbearkey"
 ln -s odi "$R/bin/nv"               # nv shim; the vendor nv is /bin/nv.real
+ln -s odi "$R/bin/flash"            # flash shim (omci_app runs "flash get ...")
 
-# 3. fw/image/root: inittab, rcS, /etc files, the fwu_starter refusal.
+# 3. fw/image/root: inittab, rcS, /etc files, the fwu_starter refusal
+# (docs/custom-firmware.md, "odi init and odi daemon": the paths it needs).
 cp -R "$FW/image/root/." "$R/"
 chmod 755 "$R/etc/init.d/rcS" "$R/etc/scripts/fwu_starter.sh"
 ln -s /bin/odi "$R/etc/scripts/flash"   # flash shim
 mkdir -p "$R/etc/odi"
 tr -d '\r' < "$KEYS" > "$R/etc/odi/authorized_keys"
 chmod 644 "$R/etc/odi/authorized_keys"
-ln -s /var/passwd "$R/etc/passwd"
+chmod 644 "$R/etc/passwd"           # root:*: no password login anywhere
 mkdir -m 700 "$R/.ssh"
 ln -s /var/run/odi/authorized_keys "$R/.ssh/authorized_keys"
 

@@ -1,10 +1,9 @@
 #!/bin/sh
-# Boot (docs/custom-firmware.md, "New boot sequence"). This sets up what odi
-# needs to run (filesystems, the config partition), hands the rest to
-# `odi init`, then starts SSH. The console shell comes from /etc/inittab.
-export PATH=/bin:/etc/scripts
+# Boot (docs/custom-firmware.md, "odi init and odi daemon"). The base system
+# here, which doesn't depend on the config; everything else is odi init's.
+# inittab then respawns odi daemon, odi sshd and the console shell.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts
 
-# 1. Base system
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t ramfs ramfs /var
@@ -14,27 +13,11 @@ mdev -s
 if grep -q devpts /proc/filesystems; then
 	mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
 fi
-mkdir -p /var/tmp /var/log /var/run /var/lock /var/config /var/mnt
+mkdir -p /var/tmp /var/log /var/run /var/lock /var/mnt
 ifconfig lo 127.0.0.1 up
 syslogd -C64
 klogd
 
-# 2. Config partition, found by name. Never formatted: it holds the stick's
-# identity and MAC_KEY; without it odi runs on its built-in defaults.
-mtd=$(sed -n 's/^mtd\([0-9]*\):.*"config"$/\1/p' /proc/mtd)
-if [ -z "$mtd" ] || ! mount -t jffs2 "/dev/mtdblock$mtd" /var/config; then
-	logger -s -t rcS "config partition not mounted: running on built-in defaults"
-fi
-
-# 3-11. Config, SerDes, banks, RG and OMCI driver, management, switch, OMCI,
-# daemon, watchdog.
-odi init || logger -s -t rcS "odi init failed ($?)"
-
-# 12. SSH, key-only. odi writes the keys to /var/run/odi/authorized_keys
-# (/.ssh/authorized_keys links there) and root's passwd entry to /var/passwd.
-[ -s /var/passwd ] || echo 'root:*:0:0::/:/bin/sh' > /var/passwd
-key=/var/config/dropbear_ed25519_host_key
-[ -s "$key" ] || dropbearkey -t ed25519 -f "$key" > /dev/null 2>&1 ||
-	key=/var/run/dropbear_ed25519_host_key   # config partition not writable
-[ -s "$key" ] || dropbearkey -t ed25519 -f "$key" > /dev/null 2>&1
-dropbear -s -g -r "$key"
+# Exit status 1 means a step failed (logged above it); boot carries on so
+# that SSH comes up.
+/bin/odi init
