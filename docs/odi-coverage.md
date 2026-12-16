@@ -167,8 +167,8 @@ logic or stick verification first). Each batch is independent.
    without `diag`: find the sockopt `diag register set` uses). Rename 5 and 6,
    and 4 on the 2C3, only once the stick test names them; the value table
    becomes per device.
-3. **Port settings** (S): `host.speed`, `host.duplex`, `host.flow_control`
-   through `rtk_port_macForceAbility_set`; live + confirm.
+3. **Port settings**: done (`host.speed`, `host.duplex`,
+   `host.flow_control`; the force calls are unverified on a stick).
 4. **QoS / rate limits** (M): `switch.rate_limit.{ingress,egress,include_ifg,ports}`
    (default no limit, as stock).
 5. **MAC table / learning** (S): `switch.aging`, `switch.learning_limit`,

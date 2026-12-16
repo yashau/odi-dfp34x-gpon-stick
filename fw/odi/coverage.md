@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 143 | 71 | 220 | 1258 | 1692 |
-| 2c3 | 140 | 62 | 212 | 968 | 1382 |
-| either (rows) | 153 | 84 | 220 | 1283 | 1740 |
+| 2iy3 | 152 | 62 | 220 | 1258 | 1692 |
+| 2c3 | 149 | 53 | 212 | 968 | 1382 |
+| either (rows) | 162 | 75 | 220 | 1283 | 1740 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -28,7 +28,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | mib-cs | 29 | 21 | 0 | 150 |
 | mib-hs | 10 | 1 | 0 | 51 |
 | mib-rs | 0 | 0 | 1 | 11 |
-| mib-chain | 0 | 4 | 0 | 18 |
+| mib-chain | 3 | 1 | 0 | 18 |
 | proc | 3 | 8 | 18 | 50 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
@@ -36,7 +36,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | daemon | 1 | 2 | 0 | 6 |
 | odi | 10 | 0 | 0 | 0 |
 | serdes | 12 | 5 | 0 | 0 |
-| rtdrv | 19 | 34 | 194 | 943 |
+| rtdrv | 25 | 28 | 194 | 943 |
 
 ### Class b: proposed keys, by batch
 
@@ -90,14 +90,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `pon.led_spec` | int | 0..15 (verify) | 0 | rtk_pon_led_SpecType_set | reboot | both | mib-hs PON_LED_SPEC, boot startup: PON LED spec, rtdrv rtk_pon_led_SpecType_set |
 | `sfp.eeprom` | table | vendor_name, vendor_oui, vendor_pn, vendor_rev, vendor_sn, date_code | unset = factory EEPROM untouched | 2iy3: rtk_i2c_eepMirror_write (or /proc/lan_sds/eeprom) | live | both | proc /proc/lan_sds/eeprom, rtdrv rtk_i2c_eepMirror_set, rtdrv rtk_i2c_eepMirror_write |
 | `sfp.ddm` | bool |  | true (stock echo 1 > /proc/lan_sds/sfp_app) | /proc/lan_sds/sfp_app | reboot | 2iy3 | proc /proc/lan_sds/sfp_app |
-
-#### port
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `host.speed` | enum | auto\|1000\|100\|10 | "auto" | rtk_port_macForceAbility_set + macForceAbilityState_set (port 0) | live+confirm | both | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
-| `host.duplex` | enum | auto\|full\|half | "auto" | rtk_port_macForceAbility_set (port 0) | live+confirm | both | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
-| `host.flow_control` | enum | auto\|on\|off | "auto" | rtk_port_macForceAbility_set (port 0) | live+confirm | both | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 
 #### serdes
 
@@ -168,6 +160,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `omci.log_mask` | mib-cs OMCI_LOGFILE_MASK |
 | `omci.olt_mode` | mib-cs OMCI_OLT_MODE |
 | `snmp.sys_name` | mib-cs SNMP_SYS_NAME |
+| `host.speed` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
+| `host.duplex` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
+| `host.flow_control` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 | `system.watchdog` | proc /proc/watchdog/watchdog_flag, boot rc34 watchdog |
 | `switch.storm_control.broadcast,switch.storm_control.unknown_unicast,switch.storm_control.unknown_multicast,switch.storm_control.multicast,switch.storm_control.unit,switch.storm_control.ports` | 2iy3 boot Init_rg_api storm control, rtdrv rtk_rate_shareMeterMode_get, rtdrv rtk_rate_shareMeterMode_set, rtdrv rtk_rate_shareMeter_get, rtdrv rtk_rate_shareMeter_set, rtdrv rtk_rate_stormControlEnable_get, rtdrv rtk_rate_stormControlEnable_set, rtdrv rtk_rate_stormControlMeterIdx_get, rtdrv rtk_rate_stormControlMeterIdx_set, rtdrv rtk_rate_stormControlPortEnable_get, rtdrv rtk_rate_stormControlPortEnable_set |
 | `pon.cdr_reset` | daemon pondetect: CDR reset, rtdrv rtk_ponmac_serdesCdr_reset |
