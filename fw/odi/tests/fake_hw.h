@@ -1,10 +1,13 @@
 #ifndef ODI_FAKE_HW_H
 #define ODI_FAKE_HW_H
 
+#include <stddef.h>
+
 #include "../src/hw.h"
 
 #define FAKE_MAXSETS 64
 #define FAKE_MAXLOG 64
+#define FAKE_MAXSTATE 128
 
 struct fake {
 	struct {
@@ -25,11 +28,20 @@ struct fake {
 	long long clock_off;
 	int pon;        /* ONU state served; 0 = 5 (or $FAKE_PON) */
 	int port_down;  /* port 0 admin-disabled */
+	/* the last value written to each hardware target (fake_hw.c) */
+	struct {
+		char key[48];
+		uint32_t val;
+	} state[FAKE_MAXSTATE];
+	int nstate;
 };
 
 extern struct fake fake;
 
 struct hw *fake_hw(void);
 void fake_reset(void);
+void fake_state_set(const char *key, const void *val, size_t len);
+/* 1, with the target in key, if a target both know holds different values */
+int fake_state_diff(const struct fake *a, const struct fake *b, char *key, size_t cap);
 
 #endif
