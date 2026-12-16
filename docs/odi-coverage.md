@@ -179,9 +179,10 @@ logic or stick verification first). Each batch is independent.
    software instead (`rtk_rg_softwareIdleTime_set`,
    `rtk_rg_softwareSourceAddrLearningLimit_set`, -1 for no limit), so the
    chip values stay as `odi` set them there, next to the RG's own limit.
-   Owner decision: no re-assert for now; add `switch.enforce_mac_table`
-   (default off, like `switch.enforce_storm_control`) if a 2C3 test shows
-   OMCI overwriting them.
+   `switch.enforce_mac_table` (default off; 2C3) has `odi daemon` re-assert
+   them, as `switch.enforce_storm_control` does for storm control: the
+   binaries already show the 2C3's OMCI writing them, so no stick test was
+   waited for (owner decision).
 6. **Multicast / IGMP** (M): 2IY3 `multicast.igmp_snooping`,
    `multicast.mld_snooping`, `multicast.igmp_priority` (`/proc/rg`), and
    `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
@@ -231,6 +232,8 @@ part ways:
 | SNMP | a read-only SNMPv2c agent with traps in `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events)) | class c state for monitoring systems, as `odi show` reads it |
 | `/proc/rg` rate limits (2IY3) | not offered (class d) | they overlap storm control |
 | SerDes `auto` | offered; the default stays the stick's own fixed mode | a cycling mode confuses hosts that negotiate slowly |
+| MAC table re-assert (2C3) | `switch.enforce_mac_table`, **off** by default, re-asserted by `odi daemon` | the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit to the chip; the binaries show it, so no stick test first |
+| Evidence | static evidence from each stick's own binaries settles a fact; `[unverified]` stays only where no binary of that stick shows it (real timings, what the live OLT sends, a call no stock binary of that stick issues) | the firmware is all here; stick tests are for what it can't show |
 | SerDes names | the 2IY3's `LAN_SDS_MODE` 4 is `2500-force` (its `boa` prints 2500 Mbps and "force"); unconfirmed values keep neutral names (`mode2`, `mode5`, …) | a name only where the stick's own firmware says what the mode is |
 
 ## Coverage

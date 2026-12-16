@@ -145,6 +145,7 @@ Defaults are TOML values, as in `odi.toml`.
 | `switch.learning_limit` | integer | 0 to 2048 | `0` | live + confirm | most MACs learned on the LAN port; 0 = unlimited |
 | `switch.learning_limit_action` | enum | `forward`, `drop`, `trap` | `"drop"` | live + confirm | frames from a new MAC once the limit is reached: forward unlearned, drop, trap to CPU |
 | `switch.flush_on_link_down` | enum | `chip`, `on`, `off` | `"chip"` | live | flush the LAN port's MACs when its link goes down; chip = the chip's own |
+| `switch.enforce_mac_table` | bool | `true`, `false` | `false` | live | re-assert the MAC table keys when OMCI changes them (the 2C3's does) |
 
 ### [pon]
 

@@ -342,6 +342,40 @@ int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 	return 0;
 }
 
+int l2_drift(const struct cfg *c, const struct rtio *ro)
+{
+	long long age = cfg_int(c, K("switch.aging"));
+	long long lim = cfg_int(c, K("switch.learning_limit"));
+	int act = enum_index(en_limit_action, cfg_str(c, K("switch.learning_limit_action")));
+	int fl = enum_index(en_chip_onoff, cfg_str(c, K("switch.flush_on_link_down")));
+	uint8_t buf[RT_BUF_MAX];
+	int n = 0;
+
+	if (age) {
+		rt_enc(buf, RT_L2_AGING_GET);
+		if (rt_do_get(ro, RT_L2_AGING_GET, buf))
+			return -1;
+		n += rt_dec_l2_aging(buf) != (uint32_t)age * 10;
+	}
+	if (lim) {
+		rt_enc_l2_limit_get(buf, RT_L2_LIMIT_GET, RT_PORT_LAN);
+		if (rt_do_get(ro, RT_L2_LIMIT_GET, buf))
+			return -1;
+		n += rt_dec_l2_limit(buf) != (uint32_t)lim;
+		rt_enc_l2_limit_get(buf, RT_L2_LIMACT_GET, RT_PORT_LAN);
+		if (rt_do_get(ro, RT_L2_LIMACT_GET, buf))
+			return -1;
+		n += rt_dec_l2_limact(buf) != (uint32_t)act;
+	}
+	if (fl) {
+		rt_enc(buf, RT_L2_FLUSH_GET);
+		if (rt_do_get(ro, RT_L2_FLUSH_GET, buf))
+			return -1;
+		n += rt_dec_l2_flush(buf) != (uint32_t)(fl == 1);
+	}
+	return n;
+}
+
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out)
 {
 	struct mgmt m;

@@ -5,9 +5,13 @@
  *
  * Every offset below was read from the stock V1.1.4-250620 librtk.so
  * disassembly (the wrapper's stores before the call and loads after
- * it). A call counts as verified only when `odi probe` on a live stick
- * returned what `diag` shows for the same thing; until then `verified`
- * is 0 and `odi show` marks its values "unverified".
+ * it). A call is `verified` when the stock binaries settle it on both
+ * sticks: the same option, length and layout in each stick's librtk.so,
+ * and each stick's own stock diag issuing the call through it (so that
+ * stick's kernel handles it; the dumps hold no kernel image). A call
+ * that fails this on either stick stays 0, its table entry says why,
+ * and `odi show` marks its values "unverified" until `odi probe` on a
+ * stick of that kind matches diag.
  *
  * The stick is big-endian MIPS: every field is a big-endian 32-bit word
  * (the u64 counter is two of them, high word first). The encoders write
