@@ -2,6 +2,7 @@
  * clock. Fixtures for the formats are written out in full here; the
  * same lines were checked against a real RFC 5424 parser (see the PR). */
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -209,6 +210,21 @@ static void test_ring_file(void)
 	CHECK(fresh == 1);
 	pos = ring_tail(&r);
 	CHECK(ring_get(&r, &pos, &b, NULL) == 0);
+	ring_close(&r);
+	/* a ring-sized file with a bad header: re-made, and the old file's
+	 * descriptor is closed once (twice closed the new ring's, which
+	 * reused its number) */
+	CHECK(truncate(path, 32 + 2048) == 0);
+	{
+		int fd = open(path, O_WRONLY);
+
+		CHECK(fd >= 0 && write(fd, "notaring", 8) == 8);
+		if (fd >= 0)
+			close(fd);
+	}
+	CHECK(ring_open(&r, path, 2048, &fresh) == 0);
+	CHECK(fresh == 1);
+	CHECK(fcntl(r.fd, F_GETFD) >= 0);
 	ring_close(&r);
 	rmtree(dir);
 }
