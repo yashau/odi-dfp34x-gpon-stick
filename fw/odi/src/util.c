@@ -36,6 +36,7 @@ const char *odi_path(int which)
 		[P_GUARD] = "trial-guard",
 		[P_INITDONE] = "init-done",
 		[P_RECOVERY] = "pon-recovery",
+		[P_L2CHIP] = "l2-chip",
 	};
 	const char *dir;
 

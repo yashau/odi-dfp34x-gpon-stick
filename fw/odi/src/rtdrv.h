@@ -53,6 +53,10 @@ enum rt_call {
 	RT_RG_INIT_GET,
 	RT_RG_INTF_FIND,
 	RT_PORT_ADMIN_GET,
+	RT_L2_AGING_GET,
+	RT_L2_LIMIT_GET,
+	RT_L2_LIMACT_GET,
+	RT_L2_FLUSH_GET,
 	RT_MACFORCE_GET,
 	RT_MACFORCE_ST_GET,
 	/* sets */
@@ -67,6 +71,10 @@ enum rt_call {
 	RT_PORT_ADMIN_SET,
 	RT_GPON_DEACT,
 	RT_GPON_ACT,
+	RT_L2_AGING_SET,
+	RT_L2_LIMIT_SET,
+	RT_L2_LIMACT_SET,
+	RT_L2_FLUSH_SET,
 	RT_MACFORCE_SET,
 	RT_MACFORCE_ST_SET,
 	RT_NCALLS
@@ -95,6 +103,11 @@ enum {
 	RT_STORM_IGMP,
 	RT_STORM_NTYPES
 };
+
+/* rtk_l2_limitLearnCntAction_t, from diag's parser (`l2-table set
+ * limit-learning port ... action`): the same mapping in both sticks'
+ * diag (2IY3 4eaf40.., 2C3 4f70c0..). */
+enum { RT_LIMACT_FORWARD, RT_LIMACT_DROP, RT_LIMACT_TRAP, RT_LIMACT_COPY };
 
 /* Transceiver data types, from diag's parser. */
 enum {
@@ -179,6 +192,11 @@ void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
 /* rtk_gpon_activate(initState): 0 = O1, what stock boa passes. */
 enum { RT_GPON_INIT_O1 = 0 };
 void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state);
+void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths);
+void rt_enc_l2_limit_get(uint8_t *buf, enum rt_call c, int port); /* LIMIT_GET, LIMACT_GET */
+void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count);
+void rt_enc_l2_limact_set(uint8_t *buf, int port, int action);
+void rt_enc_l2_flush_set(uint8_t *buf, int enable);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);
@@ -197,6 +215,11 @@ void rt_dec_storm_en(const uint8_t *buf, uint8_t en[RT_STORM_NTYPES]);
 uint32_t rt_dec_maxpkt(const uint8_t *buf);
 uint32_t rt_dec_devinfo_meters(const uint8_t *buf);
 uint32_t rt_dec_port_admin(const uint8_t *buf);
+uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf);
+uint32_t rt_dec_l2_aging(const uint8_t *buf); /* 0.1 s units */
+uint32_t rt_dec_l2_limit(const uint8_t *buf);
+uint32_t rt_dec_l2_limact(const uint8_t *buf);
+uint32_t rt_dec_l2_flush(const uint8_t *buf);
 
 /* Transceiver words as SFF-8472 values (the 2-byte word at the start
  * of the 24 bytes). Returns 0 and sets *v, or -1 if not applicable. */

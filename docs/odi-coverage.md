@@ -171,10 +171,17 @@ logic or stick verification first). Each batch is independent.
    `host.flow_control`; the force calls are unverified on a stick).
 4. **QoS / rate limits** (M): `switch.rate_limit.{ingress,egress,include_ifg,ports}`
    (default no limit, as stock).
-5. **MAC table / learning** (S): `switch.aging`, `switch.learning_limit`,
-   `switch.learning_limit_action`, `switch.flush_on_link_down`. OMCI's MAC
-   bridge profiles also set ageing and limits: same enforce question as storm
-   control.
+5. **MAC table / learning**: done (`switch.aging`, `switch.learning_limit`,
+   `switch.learning_limit_action`, `switch.flush_on_link_down`). On the 2C3,
+   `pf_rtk.ko` sets ageing and the LAN port's limit from the OLT's MAC bridge
+   profile (`pf_rtl96xx_SetMacAgeTime`, `SetMacLearnLimit`), replacing what
+   `odi` set. The 2IY3's `pf_rg.ko` sends the same OMCI attributes to the RG
+   software instead (`rtk_rg_softwareIdleTime_set`,
+   `rtk_rg_softwareSourceAddrLearningLimit_set`, -1 for no limit), so the
+   chip values stay as `odi` set them there, next to the RG's own limit.
+   Owner decision: no re-assert for now; add `switch.enforce_mac_table`
+   (default off, like `switch.enforce_storm_control`) if a 2C3 test shows
+   OMCI overwriting them.
 6. **Multicast / IGMP** (M): 2IY3 `multicast.igmp_snooping`,
    `multicast.mld_snooping`, `multicast.igmp_priority` (`/proc/rg`), and
    `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
@@ -202,7 +209,7 @@ logic or stick verification first). Each batch is independent.
 | `OMCI_FAKE_OK` semantics | OMCI log with 0 and 1 |
 | The `/proc/rg` names (rate limits, the rest) | `ls /proc/rg; cat` the rate-limit entries |
 | Stock IGMP/MLD snooping state on the 2IY3 | `cat /proc/rg/igmpSnooping /proc/rg/mcast_protocol` |
-| Chip defaults for ageing, learning limit, flush-on-link-down, IFG, bandwidth | `odi probe`-style reads, or `diag l2-table get aging-time`, `diag bandwidth get ...` |
+| Chip defaults for IFG, bandwidth (ageing and flush are recorded in `/var/run/odi/l2-chip` at boot) | `odi probe`-style reads, or `diag l2-table get aging-time`, `diag bandwidth get ...` |
 | Whether `/proc/lan_sds/eeprom` or `rtk_i2c_eepMirror_write` changes what the host reads | write a vendor-name byte, read it from the host |
 | `/proc/lan_sds/sfp_app`, `/proc/power_flag`, `/proc/fastbridge` | the effect of 0 and 1 on DDM, management traffic |
 | `pon.led_spec` range and what the LED pins drive on an SFP stick | `rtk_pon_led_SpecType_set` values against the SFP LOS pin |

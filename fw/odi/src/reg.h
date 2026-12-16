@@ -16,6 +16,7 @@ enum backend {
 	BK_OMCI,     /* omci_app argv / flash answers: restart omci_app */
 	BK_STORM,    /* rtdrv storm control */
 	BK_MAXFRAME, /* rtdrv max packet length */
+	BK_L2,       /* rtdrv MAC table ageing, learning limit, flush */
 	BK_MGMT,     /* br0 address, VLAN, gateway */
 	BK_SSHKEYS,  /* authorized_keys file */
 	BK_DAEMON,   /* read by `odi daemon` on its next pass */
@@ -78,6 +79,8 @@ extern const char *const en_vlan_mode[];
 extern const char *const en_sds_mode[];
 extern const char *const en_storm_unit[];
 extern const char *const en_feature_module[]; /* omci_custom_opt.conf modules 0..3 */
+extern const char *const en_limit_action[];
+extern const char *const en_chip_onoff[];
 extern const char *const en_host_speed[], *const en_host_duplex[], *const en_host_fc[];
 
 /* host.sds_mode name -> LAN_SDS_MODE number. */

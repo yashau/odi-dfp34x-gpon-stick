@@ -107,7 +107,20 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_STORM_IDX_GET: rt_put32(b + 0x1c, 7); break;
 	case RT_STORM_EN_GET: memcpy(b + 0x20, "\1\1\0\1\0\0\1", 7); break;
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
-	case RT_DEVINFO: rt_put32(b + 0xb4, fake.meters ? fake.meters : 8); break;
+	case RT_DEVINFO:
+		rt_put32(b + 0xb4, fake.meters ? fake.meters : 8);
+		rt_put32(b + 0x160, fake.learn_max ? fake.learn_max : 2048);
+		break;
+	/* MAC table: 300 s ageing, flush on; the LAN port's limit at the
+	 * maximum (none), or $FAKE_L2_LIMIT with action drop */
+	case RT_L2_AGING_GET: rt_put32(b + 0x38, 3000); break;
+	case RT_L2_FLUSH_GET: rt_put32(b, 1); break;
+	case RT_L2_LIMIT_GET:
+		rt_put32(b + 0x2c, getenv("FAKE_L2_LIMIT")
+				       ? (uint32_t)str_num(getenv("FAKE_L2_LIMIT"), 0, 65535)
+				       : 2048);
+		break;
+	case RT_L2_LIMACT_GET: rt_put32(b + 0x30, getenv("FAKE_L2_LIMIT") ? 1 : 0); break;
 	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
 	case RT_MACFORCE_ST_GET: rt_put32(b + 0x18, getenv("FAKE_FORCED") ? 1 : 0); break;
 	case RT_MACFORCE_GET: /* 1000 full, tx/rx pause on, link down, nway on */

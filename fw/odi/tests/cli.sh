@@ -76,6 +76,34 @@ has 'set 12729 len 64' "$T/log"
 has 'set 12127 len 656' "$T/log"
 lacks 'omci_restart' "$T/log"
 
+# -- MAC table: ageing is live; the learning limit needs --confirm
+: >"$T/log"
+run 0 set switch.aging 600
+run 0 set switch.flush_on_link_down off
+run 0 config apply
+has 'MAC ageing 600 s' "$T/out"
+has 'flush on link down off' "$T/out"
+has 'set 10829 len 516' "$T/log"
+has 'set 10820 len 516' "$T/log"
+run 0 set switch.learning_limit 64
+run 1 config apply
+has 'switch.learning_limit' "$T/out"
+run 0 config apply --confirm 5m
+has 'learning limit 64 on lan, then drop' "$T/out"
+run 0 config confirm
+run 0 unset switch.aging
+run 0 unset switch.flush_on_link_down
+run 0 unset switch.learning_limit
+run 1 config apply --confirm 5m
+has "the chip's own MAC table values were not read at boot" "$T/out"
+printf '3000 1\n' >"$T/run/l2-chip" # what `odi init` records
+: >"$T/log"
+run 0 config apply --confirm 5m
+has "MAC ageing back to the chip's own" "$T/out"
+has 'learning limit off on lan (chip maximum 2048)' "$T/out"
+has 'flush on link down chip' "$T/out"
+run 0 config confirm
+
 # -- host port force: live, needs --confirm; back to auto turns the force off
 run 0 show status
 has 'host port   not forced  \[unverified\]' "$T/out"
@@ -261,11 +289,18 @@ run 0 show pon
 run 0 show optics
 has 'rx power    -20.00 dBm' "$T/out"
 run 0 show identity
+run 0 show status
+has 'mac table   ageing 300.0 s, learning limit none, flush on link down on  \[unverified\]' "$T/out"
+FAKE_L2_LIMIT=64 "$ODI" show status >"$T/out" 2>&1
+has 'learning limit 64 then drop' "$T/out"
 run 0 show counters lan
 run 0 probe
 has 'value state=5' "$T/out"
 has 'pvid=1' "$T/out"
-has 'shared meters=8' "$T/out"
+has 'shared meters=8 (@0xb4) learning max=2048 (@0x160)' "$T/out"
+has 'value aging=3000 (@0x38, 0.1 s)' "$T/out"
+has 'rtk_l2_portLimitLearningCnt_get(port 0)  get opt 10828 len 516: ok' "$T/out"
+has 'diag l2-table get link-down-flush state' "$T/out"
 has 'single layout (crc), crc little-endian' "$T/out"
 has 'rtk_rg_initParam_get()  get opt 13218 len 156: ok' "$T/out"
 has 'rtk_rg_intfInfo_find(index 0 @0x188)  get opt 13235 len 396: ok' "$T/out"
