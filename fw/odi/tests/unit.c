@@ -818,6 +818,70 @@ static int set_is(int i, int call, unsigned off1, uint32_t v1, unsigned off2, ui
 	       rt_be32(fake.sets[i].buf + off3) == v3;
 }
 
+static void test_apply_port(void)
+{
+	struct hw *h = fake_hw();
+	char err[200];
+	FILE *null = fopen("/dev/null", "w");
+	const uint8_t *b;
+	struct rt_macab m;
+	uint8_t buf[RT_BUF_MAX];
+
+	if (!null) {
+		perror("/dev/null");
+		abort();
+	}
+	/* on-wire layout: port at 0, the ability's 11 words from 0xcc, state at 0x18 */
+	memset(&m, 0, sizeof(m));
+	m.w[RT_MA_SPEED] = 2;
+	m.w[RT_MA_LPIGIGA] = 9;
+	rt_enc_macforce_set(buf, 0, &m);
+	CHECK(rt_be32(buf) == 0 && rt_be32(buf + 0xcc) == 2 && rt_be32(buf + 0xf4) == 9);
+	rt_enc_macforce_st_set(buf, 0, 1);
+	CHECK(rt_be32(buf + 0x18) == 1);
+	CHECK(rt_calls[RT_MACFORCE_SET].opt == 11445 && rt_calls[RT_MACFORCE_ST_SET].opt == 11446);
+	CHECK(rt_calls[RT_MACFORCE_GET].opt == 11450 && rt_calls[RT_MACFORCE_ST_GET].opt == 11451);
+
+	/* all auto: force off, nothing else */
+	fake_reset();
+	cfg_init(&c1);
+	CHECK(!port_forced(&c1));
+	CHECK(apply_port(&c1, &h->rt, null) == 0);
+	CHECK(fake.nsets == 1 && set_is(0, RT_MACFORCE_ST_SET, 0, 0, 0x18, 0, 0x18, 0));
+
+	/* 100 Mb/s: read-modify-write, full duplex, pause as read, link up, no
+	 * N-way, then force on */
+	fake_reset();
+	CHECK(set1(&c1, "host.speed", "100", err, sizeof(err)) == 0);
+	CHECK(port_forced(&c1));
+	CHECK(apply_port(&c1, &h->rt, null) == 0);
+	CHECK(fake.nsets == 2);
+	b = fake.sets[0].buf;
+	CHECK(fake.sets[0].call == RT_MACFORCE_SET && rt_be32(b) == 0);
+	CHECK(rt_be32(b + 0xcc) == RT_SPEED_100 && rt_be32(b + 0xd0) == 1);
+	CHECK(rt_be32(b + 0xd8) == 1 && rt_be32(b + 0xdc) == 1 && rt_be32(b + 0xe0) == 1);
+	CHECK(rt_be32(b + 0xe4) == 0);
+	CHECK(set_is(1, RT_MACFORCE_ST_SET, 0, 0, 0x18, 1, 0x18, 1));
+
+	/* half duplex, pause off; speed auto = 1000 */
+	fake_reset();
+	cfg_init(&c1);
+	set1(&c1, "host.duplex", "half", err, sizeof(err));
+	set1(&c1, "host.flow_control", "off", err, sizeof(err));
+	CHECK(apply_port(&c1, &h->rt, null) == 0);
+	b = fake.sets[0].buf;
+	CHECK(rt_be32(b + 0xcc) == RT_SPEED_1000 && rt_be32(b + 0xd0) == 0);
+	CHECK(rt_be32(b + 0xdc) == 0 && rt_be32(b + 0xe0) == 0);
+	CHECK(set1(&c1, "host.speed", "2500", err, sizeof(err)) != 0);
+
+	/* a failed set stops before the force goes on */
+	fake_reset();
+	fake.set_rc = 5;
+	CHECK(apply_port(&c1, &h->rt, null) != 0);
+	CHECK(fake.nsets == 1);
+	fclose(null);
+}
+
 static void test_apply_storm(void)
 {
 	struct hw *h = fake_hw();
@@ -1668,6 +1732,7 @@ int main(void)
 	test_argv();
 	test_confirm();
 	test_rtdrv();
+	test_apply_port();
 	test_apply_storm();
 	test_env();
 	test_util();
