@@ -42,7 +42,7 @@ enum rt_call {
 	/* sets */
 	RT_CDR_RESET, RT_STAT_RESET, RT_METER_SET, RT_METER_MODE_SET,
 	RT_STORM_PORT_SET, RT_STORM_IDX_SET, RT_STORM_EN_SET, RT_MAXPKT_SET,
-	RT_PORT_ADMIN_SET,
+	RT_PORT_ADMIN_SET, RT_GPON_DEACT, RT_GPON_ACT,
 	RT_NCALLS
 };
 
@@ -98,6 +98,9 @@ void rt_enc_storm_en_set(uint8_t *buf, const uint8_t en[RT_STORM_NTYPES]);
 void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len);
 void rt_enc_port_admin_get(uint8_t *buf, int port);
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
+/* rtk_gpon_activate(initState): 0 = O1, what stock boa passes. */
+enum { RT_GPON_INIT_O1 = 0 };
+void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);

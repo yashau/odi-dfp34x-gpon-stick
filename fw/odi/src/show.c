@@ -257,9 +257,37 @@ int show_identity(const struct hw_ro *h, const struct cfg *c, FILE *out)
 	return 0;
 }
 
+/* odi daemon's PON stall recovery (daemon.c writes the file). */
+static void recovery_line(FILE *out)
+{
+	char st[16], last[16], line[160] = "";
+	unsigned attempt, actions;
+	long long since, next, now = mono_now();
+	FILE *f = fopen(odi_path(P_RECOVERY), "r");
+
+	if (f) {
+		if (!fgets(line, sizeof(line), f))
+			line[0] = 0;
+		fclose(f);
+	}
+	if (sscanf(line, "state=%15s attempt=%u actions=%u last=%15s since=%lld next=%lld", st,
+		   &attempt, &actions, last, &since, &next) != 6) {
+		fprintf(out, "%-12s(odi daemon not running)\n", "recovery");
+		return;
+	}
+	fprintf(out, "%-12s%s", "recovery", st);
+	if (since >= 0)
+		fprintf(out, ", in O2..O4 for %lld s", now - since);
+	if (attempt)
+		fprintf(out, ", attempt %u (%s), next in %lld s", attempt, last,
+			next > now ? next - now : 0);
+	fprintf(out, "; %u action%s since odi daemon started\n", actions, actions == 1 ? "" : "s");
+}
+
 int show_pon(const struct hw_ro *h, FILE *out)
 {
 	pon_lines(h, out);
+	recovery_line(out);
 	return 0;
 }
 
