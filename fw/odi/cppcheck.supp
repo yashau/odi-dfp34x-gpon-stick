@@ -1,0 +1,24 @@
+# cppcheck suppressions for odi (make cppcheck runs --enable=all). Each one
+# with its reason; a finding not listed here fails the build.
+
+# cppcheck is not given the system include paths (its manual advises
+# against it: it models libc through --library=posix instead).
+missingIncludeSystem
+
+# Informational: lists the checkers that need cppcheck Premium or a coding
+# standard (MISRA, CERT add-ons) and so do not run.
+checkersReport
+
+# Declarations at the top of a block are the house style; a pure style check
+# with no bug class behind it.
+variableScope
+
+# The kernel's struct vlan_ioctl_args (hw_linux.c) is copied member for
+# member to keep its layout: odi does not use every member.
+unusedStructMember:src/hw_linux.c
+
+
+# Two suppressions are given on the command line of the fake-backend run in
+# the Makefile instead (constParameterCallback, unusedFunction), because the
+# real build has no fake_hw.c and cppcheck reports a suppression that
+# matches nothing.
