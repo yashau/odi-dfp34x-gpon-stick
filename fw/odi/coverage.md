@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 178 | 45 | 216 | 1260 | 1699 |
-| 2c3 | 172 | 41 | 208 | 970 | 1391 |
-| either (rows) | 189 | 57 | 216 | 1286 | 1748 |
+| 2iy3 | 178 | 35 | 215 | 1271 | 1699 |
+| 2c3 | 172 | 38 | 208 | 973 | 1391 |
+| either (rows) | 189 | 47 | 215 | 1297 | 1748 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -25,18 +25,18 @@ do not edit. Method, SerDes tables, batches and decisions:
 | module-param | 2 | 0 | 0 | 19 |
 | igmp_gpon.conf | 2 | 4 | 0 | 4 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 35 | 15 | 0 | 150 |
+| mib-cs | 35 | 11 | 0 | 154 |
 | mib-hs | 10 | 1 | 0 | 51 |
-| mib-rs | 0 | 0 | 1 | 11 |
-| mib-chain | 3 | 1 | 0 | 18 |
-| proc | 3 | 8 | 18 | 50 |
+| mib-rs | 0 | 0 | 0 | 12 |
+| mib-chain | 3 | 0 | 0 | 19 |
+| proc | 3 | 6 | 18 | 52 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
-| daemon | 1 | 2 | 0 | 6 |
+| daemon | 1 | 1 | 0 | 7 |
 | odi | 19 | 0 | 0 | 0 |
 | serdes | 13 | 1 | 0 | 2 |
-| rtdrv | 36 | 20 | 190 | 944 |
+| rtdrv | 36 | 18 | 190 | 946 |
 
 ### Class b: proposed keys, by batch
 
@@ -69,17 +69,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 |---|---|---|---|---|---|---|---|
 | `system.timezone` | str | POSIX TZ | "" | /etc/TZ | live | both | mib-cs DST_ENABLED, mib-cs NTP_TIMEZONE_DB_INDEX, mib-cs POSIX_TZ_STRING |
 | `management.extra_addresses` | list | 0..4 CIDR, optional @vid | [] | br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2) | live+confirm | both | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, mib-cs LAN_VLAN_ID2 |
-
-#### loop-detect
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `loop_detect.recovery` | int | 10..1800 s | 300 | odi daemon; /proc/loopback_detect enableport | live | 2iy3 | mib-cs LBD_CANCEL_PERIOD |
-| `loop_detect.enable` | bool |  | true (stock LBD_ENABLE=1; owner decision) | odi daemon: LBD frames + /proc/loopback_detect | live | both | mib-cs LBD_ENABLE, proc /proc/loopback_detect, proc /proc/sys/loopback_detect/lan_port_remapping, daemon loopback (LBD) |
-| `loop_detect.ether_type` | int | 0x0600..0xffff | 0xfffa | odi daemon (frame EtherType) | live | 2iy3 | mib-cs LBD_ETHER_TYPE |
-| `loop_detect.interval` | int | 1..60 s | 5 | odi daemon | live | 2iy3 | mib-cs LBD_EXIST_PERIOD |
-| `loop_detect.vlans` | list | 0..8 VIDs, 0 = untagged | ["0"] | odi daemon | live | 2iy3 | mib-chain LBD_VLAN_TBL |
-| `loop_detect.hw_rldp` | bool |  | false | rtk_rldp_config_set/portConfig_set (if the kernel implements them) | live | both | rtdrv rtk_rldp_config_set, rtdrv rtk_rldp_portConfig_set |
 
 #### pon-optics
 
@@ -186,7 +175,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | Source | Reason | Functions |
 |---|---|---|---|
-| 2iy3 | mib-rs | loop detection per-port state (runtime) | LBD_PORT_STATUS |
 | 2iy3 | proc | EEPROM/DDM dump for odi show optics | /proc/lan_sds/dump_eeprom |
 | both | proc | watchdog state | /proc/watchdog/registers |
 | both | proc | capabilities | /proc/realtek/sys_capability, /proc/realtek/uni_capability |
@@ -273,6 +261,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | mib-cs | RG LAN interface port mask: fixed port 0 + CPU | LAN_PORT_MASK1 |
 | 2iy3 | mib-cs | as LAN_PORT_MASK1 | LAN_PORT_MASK2 |
 | both | mib-hs | startup applies it only when PON_MODE=2 (EPON laser polarity) | LASER_POLARITY_TYPE |
+| 2iy3 | mib-cs | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | LBD_CANCEL_PERIOD, LBD_ENABLE, LBD_ETHER_TYPE, LBD_EXIST_PERIOD |
+| 2iy3 | mib-rs | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | LBD_PORT_STATUS |
 | 2iy3 | mib-cs | RG init param: part of the replay | MAC_BASED_TAG_DECISION |
 | both | mib-cs | size of the web UI log buffer | MAXLOGLEN |
 | both | mib-cs | router MAC access control | MIB_ETH_MAC_CTRL |
@@ -307,6 +297,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-chain | EPON only | EPON_LLID_TBL |
 | 2iy3 | mib-chain | routing: router | IPV6_ROUTE_TBL, IP_ROUTE_TBL |
 | 2iy3 | mib-chain | firewall: router | IP_PORT_FILTER_TBL, V6_IP_PORT_FILTER_TBL |
+| 2iy3 | mib-chain | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | LBD_VLAN_TBL |
 | 2iy3 | mib-chain | router MAC filter (OMCI MAC bridge port filter tables cover the bridge case) | MAC_FILTER_TBL |
 | 2iy3 | mib-chain | dynamic DNS: router | MIB_DDNS_TBL |
 | 2iy3 | mib-chain | router port binding | PORT_BINDING_TBL |
@@ -324,6 +315,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | proc | factory LED test | /proc/led_test |
 | both | proc | factory test | /proc/mptest |
 | both | proc | web UI upgrade state | /proc/fwupgrade_flag |
+| both | proc | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | /proc/loopback_detect |
+| 2iy3 | proc | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | /proc/sys/loopback_detect/lan_port_remapping |
 | both | proc | rldp_drv.ko is not in either image | /proc/rldp_drv/rldp_enable |
 | both | proc | libmib writes 1: CPU-path bridge acceleration for br0; management traffic only (verify) | /proc/fastbridge |
 | both | proc | router NAT fast path | /proc/FastPath |
@@ -375,6 +368,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | boot | odi init moves odi.toml aside instead (design); not a setting | reset_default.sh rst2dfl=1 |
 | both | daemon | GPON only | pondetect: GPON/EPON detection and reboot |
 | 2iy3 | daemon | remote factory-reset hook from the host side; dropped deliberately | sfpapp: in-band LOID set / flash default cs |
+| 2iy3 | daemon | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | loopback (LBD) |
 | 2c3 | daemon | must keep: the 2C3 laser driver and its calibration load this way; fixed, no key | rtkbosa -c (loads europa_drv.ko via insert_europa.sh) |
 | 2iy3 | daemon | no calibration file on the 2IY3: does nothing | rtkbosa -c |
 | both | daemon | settings store, router netlink, web UI, PPP, DHCP, DNS, telnet: replaced or router-only | configd, systemd, boa, spppd, udhcpd, dnsmasq, inetd/telnetd, login |
@@ -423,6 +417,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | rtdrv | RG wrapper of a direct rtk_* call; keys use the direct call | rtk_rg_phyPortForceAbility_get, rtk_rg_phyPortForceAbility_set, rtk_rg_portEgrBandwidthCtrlRate_get, rtk_rg_portEgrBandwidthCtrlRate_set, rtk_rg_portIgrBandwidthCtrlRate_get, rtk_rg_portIgrBandwidthCtrlRate_set, rtk_rg_shareMeter_get, rtk_rg_shareMeter_set, rtk_rg_softwareSourceAddrLearningLimit_get, rtk_rg_softwareSourceAddrLearningLimit_set, rtk_rg_stormControl_add, rtk_rg_stormControl_del, rtk_rg_stormControl_find |
 | 2iy3 | rtdrv | debug or RG-owned port plumbing | rtk_rg_portIsolation_get, rtk_rg_portIsolation_set, rtk_rg_portMirror_clear, rtk_rg_portMirror_get, rtk_rg_portMirror_set, rtk_rg_stpBlockingPortmask_get, rtk_rg_stpBlockingPortmask_set |
 | 2iy3 | rtdrv | Wi-Fi | rtk_rg_wlanDevBasedCVlanId_get, rtk_rg_wlanDevBasedCVlanId_set, rtk_rg_wlanSoftwareSourceAddrLearningLimit_get, rtk_rg_wlanSoftwareSourceAddrLearningLimit_set |
+| both | rtdrv | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | rtk_rldp_config_set, rtk_rldp_portConfig_set |
 | both | rtdrv | Realtek loop prevention trap type: chip internals | rtk_rlpp_init, rtk_rlpp_trapType_get, rtk_rlpp_trapType_set |
 | both | rtdrv | DoS attack prevention for the gateway's own IP: router | rtk_sec_attackFloodThresh_get, rtk_sec_attackFloodThresh_set, rtk_sec_attackPrevent_get, rtk_sec_attackPrevent_set, rtk_sec_init, rtk_sec_portAttackPreventState_get, rtk_sec_portAttackPreventState_set |
 | both | rtdrv | counter engine tuning; stock defaults | rtk_stat_hostCnt_reset, rtk_stat_hostState_set, rtk_stat_init, rtk_stat_logCtrl_set, rtk_stat_log_reset, rtk_stat_mibCntMode_set, rtk_stat_mibCntTagLen_set, rtk_stat_mibLatchTimer_set, rtk_stat_mibSyncMode_set, rtk_stat_rstCntValue_set |

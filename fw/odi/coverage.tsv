@@ -247,11 +247,11 @@ both	mib-cs	LAN_SUBNET2	b	management.extra_addresses	list	0..4 CIDR, optional @v
 2iy3	mib-cs	LAN_VLAN_ID1	a	management.vlan	-	-	-	-	-	-	-
 2iy3	mib-cs	LAN_VLAN_ID2	b	management.extra_addresses	list	0..4 CIDR, optional @vid	[]	br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2)	live+confirm	system	-
 both	mib-hs	LASER_POLARITY_TYPE	d	-	-	-	-	-	-	-	startup applies it only when PON_MODE=2 (EPON laser polarity)
-2iy3	mib-cs	LBD_CANCEL_PERIOD	b	loop_detect.recovery	int	10..1800 s	300	odi daemon; /proc/loopback_detect enableport	live	loop-detect	-
-2iy3	mib-cs	LBD_ENABLE	b	loop_detect.enable	bool		true (stock LBD_ENABLE=1; owner decision)	odi daemon: LBD frames + /proc/loopback_detect	live	loop-detect	-
-2iy3	mib-cs	LBD_ETHER_TYPE	b	loop_detect.ether_type	int	0x0600..0xffff	0xfffa	odi daemon (frame EtherType)	live	loop-detect	-
-2iy3	mib-cs	LBD_EXIST_PERIOD	b	loop_detect.interval	int	1..60 s	5	odi daemon	live	loop-detect	-
-2iy3	mib-rs	LBD_PORT_STATUS	c	-	-	-	-	-	-	-	loop detection per-port state (runtime)
+2iy3	mib-cs	LBD_CANCEL_PERIOD	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
+2iy3	mib-cs	LBD_ENABLE	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
+2iy3	mib-cs	LBD_ETHER_TYPE	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
+2iy3	mib-cs	LBD_EXIST_PERIOD	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
+2iy3	mib-rs	LBD_PORT_STATUS	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
 both	mib-cs	LOID	a	identity.loid	-	-	-	-	-	-	-
 both	mib-cs	LOID_OLD	a	identity.loid	-	-	-	-	-	-	runomci.sh prefers the _OLD pair; odi import folds it
 both	mib-cs	LOID_PASSWD	a	identity.loid_password	-	-	-	-	-	-	-
@@ -395,7 +395,7 @@ both	mib-chain	EPON_LLID_TBL	d	-	-	-	-	-	-	-	EPON only
 2iy3	mib-chain	IPV6_ROUTE_TBL	d	-	-	-	-	-	-	-	routing: router
 2iy3	mib-chain	IP_PORT_FILTER_TBL	d	-	-	-	-	-	-	-	firewall: router
 2iy3	mib-chain	IP_ROUTE_TBL	d	-	-	-	-	-	-	-	routing: router
-2iy3	mib-chain	LBD_VLAN_TBL	b	loop_detect.vlans	list	0..8 VIDs, 0 = untagged	["0"]	odi daemon	live	loop-detect	loop detection VLANs
+2iy3	mib-chain	LBD_VLAN_TBL	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
 both	mib-chain	MAC_BASE_DHCP_TBL	d	-	-	-	-	-	-	-	DHCP server: router
 2iy3	mib-chain	MAC_FILTER_TBL	d	-	-	-	-	-	-	-	router MAC filter (OMCI MAC bridge port filter tables cover the bridge case)
 2iy3	mib-chain	MIB_DDNS_TBL	d	-	-	-	-	-	-	-	dynamic DNS: router
@@ -425,8 +425,8 @@ both	proc	/proc/load_default	d	-	-	-	-	-	-	-	factory reset trigger: gone deliber
 both	proc	/proc/led_test	d	-	-	-	-	-	-	-	factory LED test
 both	proc	/proc/mptest	d	-	-	-	-	-	-	-	factory test
 both	proc	/proc/fwupgrade_flag	d	-	-	-	-	-	-	-	web UI upgrade state
-both	proc	/proc/loopback_detect	b	loop_detect.enable	bool		true (stock LBD_ENABLE=1; owner decision)	odi daemon: LBD frames + /proc/loopback_detect	live	loop-detect	start/stop/enableport commands of the stock loopback daemon
-2iy3	proc	/proc/sys/loopback_detect/lan_port_remapping	b	loop_detect.enable	bool		true (stock LBD_ENABLE=1; owner decision)	odi daemon: LBD frames + /proc/loopback_detect	live	loop-detect	written by setupLBD
+both	proc	/proc/loopback_detect	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
+2iy3	proc	/proc/sys/loopback_detect/lan_port_remapping	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
 both	proc	/proc/rldp_drv/rldp_enable	d	-	-	-	-	-	-	-	rldp_drv.ko is not in either image
 both	proc	/proc/fastbridge	d	-	-	-	-	-	-	-	libmib writes 1: CPU-path bridge acceleration for br0; management traffic only (verify)
 both	proc	/proc/FastPath	d	-	-	-	-	-	-	-	router NAT fast path
@@ -520,7 +520,7 @@ both	boot	reset_default.sh rst2dfl=1	d	-	-	-	-	-	-	-	odi init moves odi.toml asi
 both	daemon	pondetect: CDR reset	a	pon.cdr_reset	-	-	-	-	-	-	-
 both	daemon	pondetect: GPON/EPON detection and reboot	d	-	-	-	-	-	-	-	GPON only
 2iy3	daemon	sfpapp: in-band LOID set / flash default cs	d	-	-	-	-	-	-	-	remote factory-reset hook from the host side; dropped deliberately
-2iy3	daemon	loopback (LBD)	b	loop_detect.enable	bool		true (stock LBD_ENABLE=1; owner decision)	odi daemon: LBD frames + /proc/loopback_detect	live	loop-detect	stock software loop detection
+2iy3	daemon	loopback (LBD)	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
 2c3	daemon	igmpd	b	multicast.igmp_snooping	bool		stock-derived (verify on a stick)	2iy3: /proc/rg/igmpSnooping; 2c3: igmpd (SNOOPING_ENABLED)	live	multicast	IGMP snooping on the 2C3 (no RG)
 2c3	daemon	rtkbosa -c (loads europa_drv.ko via insert_europa.sh)	d	-	-	-	-	-	-	-	must keep: the 2C3 laser driver and its calibration load this way; fixed, no key
 2iy3	daemon	rtkbosa -c	d	-	-	-	-	-	-	-	no calibration file on the 2IY3: does nothing
@@ -1477,10 +1477,10 @@ both	rtdrv	rtk_rate_stormControlPortEnable_set	a	switch.storm_control.broadcast,
 2iy3	rtdrv	rtk_rg_wlanSoftwareSourceAddrLearningLimit_get	d	-	-	-	-	-	-	-	Wi-Fi
 2iy3	rtdrv	rtk_rg_wlanSoftwareSourceAddrLearningLimit_set	d	-	-	-	-	-	-	-	Wi-Fi
 both	rtdrv	rtk_rldp_config_get	c	-	-	-	-	-	-	-	loop detection state
-both	rtdrv	rtk_rldp_config_set	b	loop_detect.hw_rldp	bool		false	rtk_rldp_config_set/portConfig_set (if the kernel implements them)	live	loop-detect	-
+both	rtdrv	rtk_rldp_config_set	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
 both	rtdrv	rtk_rldp_init	c	-	-	-	-	-	-	-	loop detection state
 both	rtdrv	rtk_rldp_portConfig_get	c	-	-	-	-	-	-	-	loop detection state
-both	rtdrv	rtk_rldp_portConfig_set	b	loop_detect.hw_rldp	bool		false	rtk_rldp_config_set/portConfig_set (if the kernel implements them)	live	loop-detect	-
+both	rtdrv	rtk_rldp_portConfig_set	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
 both	rtdrv	rtk_rldp_portStatus_clear	c	-	-	-	-	-	-	-	loop detection state
 both	rtdrv	rtk_rldp_portStatus_get	c	-	-	-	-	-	-	-	loop detection state
 both	rtdrv	rtk_rldp_status_get	c	-	-	-	-	-	-	-	loop detection state
