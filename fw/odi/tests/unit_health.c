@@ -1,7 +1,7 @@
 /* PON stall recovery and /metrics tests; included by unit.c after
  * unit_snmp.c (shares its helpers: tst, ctx_init, oid_is, sm, evs). */
 #include <netinet/in.h>
-#include <sys/select.h>
+#include <poll.h>
 
 #include "../src/metrics.h"
 
@@ -148,7 +148,8 @@ static void test_recovery_events(void)
 	{
 		struct snmp_oid t;
 
-		CHECK(snmp_oid_dec(sm.vb[1].v.s, sm.vb[1].v.len, &t) == 0 && oid_is(&t, pen(".2.0.12")));
+		CHECK(snmp_oid_dec(sm.vb[1].v.s, sm.vb[1].v.len, &t) == 0 &&
+		      oid_is(&t, pen(".2.0.12")));
 	}
 	CHECK(oid_is(&sm.vb[2].oid, pen(".1.4.3.0")) && sm.vb[2].v.type == SNMP_INTEGER &&
 	      sm.vb[2].v.i == PR_PON);
@@ -162,7 +163,7 @@ static void test_recovery_events(void)
 	tst.rec_state = 0;
 	oidv(&o, pen(".1.1.17.0"));
 	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, pen(".1.1.17.0"), pen(".1.1.18.0"),
-		NULL);
+		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &mc);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 2);
 	CHECK(sm.vb[0].v.type == SNMP_NOSUCHINSTANCE);
@@ -200,13 +201,15 @@ static void test_http_parse(void)
 {
 	/* what Prometheus 2.x sends */
 	static const char prom[] =
-		"GET /metrics HTTP/1.1\r\nHost: 10.0.2.1:9100\r\n"
-		"User-Agent: Prometheus/2.53.0\r\n"
-		"Accept: application/openmetrics-text;version=1.0.0;q=0.5,text/plain;version=0.0.4;q=0.3\r\n"
-		"Accept-Encoding: gzip\r\nX-Prometheus-Scrape-Timeout-Seconds: 10\r\n\r\n";
+	    "GET /metrics HTTP/1.1\r\nHost: 10.0.2.1:9100\r\n"
+	    "User-Agent: Prometheus/2.53.0\r\n"
+	    "Accept: "
+	    "application/openmetrics-text;version=1.0.0;q=0.5,text/plain;version=0.0.4;q=0.3\r\n"
+	    "Accept-Encoding: gzip\r\nX-Prometheus-Scrape-Timeout-Seconds: 10\r\n\r\n";
 	static char big[HTTP_REQ_MAX + 8];
+	static const char start[] = "GET /metrics HTTP/1.1\r\nX: ";
 	char hdrs[1200];
-	size_t k;
+	size_t k, hl;
 	int i;
 
 	CHECK(hp(prom) == HTTP_OK);
@@ -269,17 +272,17 @@ static void test_http_parse(void)
 	CHECK(hp("GET /metrics HTTP/1.1\r\n\r\nX") == HTTP_BAD);
 	CHECK(hp("GET /metrics HTTP/1.1\r\n\r\nGET /metrics HTTP/1.1\r\n\r\n") == HTTP_BAD);
 	/* 32 headers are fine, 33 are not */
-	strcpy(hdrs, "GET /metrics HTTP/1.1\r\n");
+	hl = (size_t)snprintf(hdrs, sizeof(hdrs), "GET /metrics HTTP/1.1\r\n");
 	for (i = 0; i < 32; i++)
-		strcat(hdrs, "A: b\r\n");
-	strcat(hdrs, "\r\n");
+		hl += (size_t)snprintf(hdrs + hl, sizeof(hdrs) - hl, "A: b\r\n");
+	snprintf(hdrs + hl, sizeof(hdrs) - hl, "\r\n");
 	CHECK(hp(hdrs) == HTTP_OK);
-	hdrs[strlen(hdrs) - 2] = 0;
-	strcat(hdrs, "A: b\r\n\r\n");
+	snprintf(hdrs + hl, sizeof(hdrs) - hl, "A: b\r\n\r\n");
 	CHECK(hp(hdrs) == HTTP_BAD);
 	/* the buffer full without a blank line */
 	memset(big, 'a', sizeof(big));
-	memcpy(big, "GET /metrics HTTP/1.1\r\nX: ", 26);
+	for (i = 0; start[i]; i++) /* no NUL: big is not a string */
+		big[i] = start[i];
 	CHECK(http_parse(big, HTTP_REQ_MAX - 1) == HTTP_MORE);
 	CHECK(http_parse(big, HTTP_REQ_MAX) == HTTP_TOO_BIG);
 	CHECK(http_parse(NULL, 0) == HTTP_MORE);
@@ -366,7 +369,7 @@ static void test_metrics_render(void)
 	tst.rx_cdbm = -5;
 	tst.temp_dc = -3;
 	tst.tx_cdbm = 0;
-	n = metrics_render(out, sizeof(out), &m);
+	CHECK(metrics_render(out, sizeof(out), &m) > 0);
 	CHECK(has_line(out, "odi_optics_rx_power_dbm -0.05"));
 	CHECK(has_line(out, "odi_optics_temperature_celsius -0.3"));
 	CHECK(has_line(out, "odi_optics_tx_power_dbm 0.00"));
@@ -410,7 +413,7 @@ static void test_metrics_render(void)
 	CHECK(http_response(small, 20, HTTP_OK, "x", 1) == 0);
 }
 
-/* ---- /metrics: the socket, through the daemon's select ---- */
+/* ---- /metrics: the socket, through the daemon's poll ---- */
 
 static int connect_local(unsigned port)
 {
@@ -433,24 +436,19 @@ static size_t exchange(int fd, const char *send_, char *resp, size_t cap, int ro
 {
 	size_t got = 0;
 
-	if (send_ && write(fd, send_, strlen(send_)) < 0)
+	if (fd < 0 || (send_ && write(fd, send_, strlen(send_)) < 0))
 		return 0;
 	while (rounds-- > 0) {
-		fd_set rf, wf, cr;
-		struct timeval tv = { 0, 20000 };
-		int mx;
+		struct pollfd mp, cp;
 		ssize_t n;
 
-		FD_ZERO(&rf);
-		FD_ZERO(&wf);
-		mx = metrics_fds(&rf, &wf, -1);
-		if (select(mx + 1, &rf, &wf, NULL, &tv) > 0)
-			metrics_io(&rf, &wf);
-		FD_ZERO(&cr);
-		FD_SET(fd, &cr);
-		tv.tv_sec = 0;
-		tv.tv_usec = 0;
-		if (select(fd + 1, &cr, NULL, NULL, &tv) > 0) {
+		metrics_pollfd(&mp);
+		if (poll(&mp, 1, 20) > 0)
+			metrics_io(&mp);
+		cp.fd = fd;
+		cp.events = POLLIN;
+		cp.revents = 0;
+		if (poll(&cp, 1, 0) > 0) {
 			n = read(fd, resp + got, cap - 1 - got);
 			if (n <= 0)
 				break;
@@ -528,7 +526,8 @@ static void test_metrics_socket(void)
 	/* a source outside allowed_sources: closed without an answer */
 	snprintf(t, sizeof(t),
 		 "[metrics]\nenable = true\nlisten = \"127.0.0.1\"\nport = %u\n"
-		 "allowed_sources = [\"10.0.0.0/8\"]\n", port);
+		 "allowed_sources = [\"10.0.0.0/8\"]\n",
+		 port);
 	CHECK(cfg_load_text(&ca, t, strlen(t), "t", NULL, err, sizeof(err)) == 0);
 	metrics_sync(o, &m);
 	fd = connect_local(port);

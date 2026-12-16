@@ -8,78 +8,118 @@
 #include <string.h>
 
 const struct rtcall rt_calls[RT_NCALLS] = {
-	[RT_PON_STATUS]     = { "rtk_gpon_ponStatus_get", 'g', 12519, 4, 0 },
-	[RT_ALARM]          = { "rtk_gpon_alarmStatus_get", 'g', 12520, 8, 0 },
-	[RT_SERIAL]         = { "rtk_gpon_serialNumber_get", 'g', 12517, 8, 0 },
-	[RT_PON_MODE]       = { "rtk_ponmac_mode_get", 'g', 11322, 100, 0 },
-	[RT_LINK]           = { "rtk_ponmac_linkState_get", 'g', 11323, 100, 0 },
-	[RT_TRCV]           = { "rtk_ponmac_transceiver_get", 'g', 11321, 100, 0 },
-	[RT_STAT_GET]       = { "rtk_stat_port_get", 'g', 11822, 376, 0 },
-	[RT_PVID_GET]       = { "rtk_vlan_portPvid_get", 'g', 12434, 132, 0 },
-	[RT_METER_GET]      = { "rtk_rate_shareMeter_get", 'g', 12729, 64, 0 },
+	[RT_PON_STATUS] = { "rtk_gpon_ponStatus_get", 'g', 12519, 4, 0 },
+	[RT_ALARM] = { "rtk_gpon_alarmStatus_get", 'g', 12520, 8, 0 },
+	[RT_SERIAL] = { "rtk_gpon_serialNumber_get", 'g', 12517, 8, 0 },
+	[RT_PON_MODE] = { "rtk_ponmac_mode_get", 'g', 11322, 100, 0 },
+	[RT_LINK] = { "rtk_ponmac_linkState_get", 'g', 11323, 100, 0 },
+	[RT_TRCV] = { "rtk_ponmac_transceiver_get", 'g', 11321, 100, 0 },
+	[RT_STAT_GET] = { "rtk_stat_port_get", 'g', 11822, 376, 0 },
+	[RT_PVID_GET] = { "rtk_vlan_portPvid_get", 'g', 12434, 132, 0 },
+	[RT_METER_GET] = { "rtk_rate_shareMeter_get", 'g', 12729, 64, 0 },
 	[RT_METER_MODE_GET] = { "rtk_rate_shareMeterMode_get", 'g', 12732, 64, 0 },
 	[RT_STORM_PORT_GET] = { "rtk_rate_stormControlPortEnable_get", 'g', 12726, 64, 0 },
-	[RT_STORM_IDX_GET]  = { "rtk_rate_stormControlMeterIdx_get", 'g', 12725, 64, 0 },
-	[RT_STORM_EN_GET]   = { "rtk_rate_stormControlEnable_get", 'g', 12727, 64, 0 },
-	[RT_MAXPKT_GET]     = { "rtk_switch_maxPktLenByPort_get", 'g', 12127, 656, 0 },
-	[RT_DEVINFO]        = { "rtk_switch_deviceInfo_get", 'g', 12119, 656, 0 },
+	[RT_STORM_IDX_GET] = { "rtk_rate_stormControlMeterIdx_get", 'g', 12725, 64, 0 },
+	[RT_STORM_EN_GET] = { "rtk_rate_stormControlEnable_get", 'g', 12727, 64, 0 },
+	[RT_MAXPKT_GET] = { "rtk_switch_maxPktLenByPort_get", 'g', 12127, 656, 0 },
+	[RT_DEVINFO] = { "rtk_switch_deviceInfo_get", 'g', 12119, 656, 0 },
 	/* RG: librtk issues every rtk_rg_* call as a getsockopt, the mutating
 	 * ones too (rtk_rg_lanInterface_add is get 13220). Only these two
 	 * lookups are made, by `odi probe`, to capture the layouts. */
-	[RT_RG_INIT_GET]    = { "rtk_rg_initParam_get", 'g', 13218, 156, 0 },
-	[RT_RG_INTF_FIND]   = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
+	[RT_RG_INIT_GET] = { "rtk_rg_initParam_get", 'g', 13218, 156, 0 },
+	[RT_RG_INTF_FIND] = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
 	[RT_PORT_ADMIN_GET] = { "rtk_port_adminEnable_get", 'g', 11442, 260, 0 },
-	[RT_CDR_RESET]      = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
-	[RT_STAT_RESET]     = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
-	[RT_METER_SET]      = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
+	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
+	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
+	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
 	[RT_METER_MODE_SET] = { "rtk_rate_shareMeterMode_set", 's', 12732, 64, 0 },
 	[RT_STORM_PORT_SET] = { "rtk_rate_stormControlPortEnable_set", 's', 12726, 64, 0 },
-	[RT_STORM_IDX_SET]  = { "rtk_rate_stormControlMeterIdx_set", 's', 12725, 64, 0 },
-	[RT_STORM_EN_SET]   = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
-	[RT_MAXPKT_SET]     = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
+	[RT_STORM_IDX_SET] = { "rtk_rate_stormControlMeterIdx_set", 's', 12725, 64, 0 },
+	[RT_STORM_EN_SET] = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
+	[RT_MAXPKT_SET] = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
 	[RT_PORT_ADMIN_SET] = { "rtk_port_adminEnable_set", 's', 11439, 260, 0 },
 	/* odi daemon's PON stall recovery: what stock boa does after a
 	 * PLOAM password or serial change (deActivate, then activate O1) */
-	[RT_GPON_DEACT]     = { "rtk_gpon_deActivate", 's', 12520, 4, 0 },
-	[RT_GPON_ACT]       = { "rtk_gpon_activate", 's', 12519, 4, 0 },
+	[RT_GPON_DEACT] = { "rtk_gpon_deActivate", 's', 12520, 4, 0 },
+	[RT_GPON_ACT] = { "rtk_gpon_activate", 's', 12519, 4, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
-	"ifInOctets", "ifInUcastPkts", "ifInMulticastPkts", "ifInBroadcastPkts",
-	"ifInDiscards", "ifOutOctets", "ifOutDiscards", "ifOutUcastPkts",
-	"ifOutMulticastPkts", "ifOutBroadcastPkts", "dot1dPortDelayExceedDiscards",
-	"dot1dTpPortInDiscards", "dot1dTpHcPortInDiscards", "dot3InPauseFrames",
-	"dot3OutPauseFrames", "dot3OutPauseOnFrames", "dot3StatsAlignmentErrors",
-	"dot3StatsFcsErrors", "dot3StatsSingleCollisionFrames",
-	"dot3StatsMultipleCollisionFrames", "dot3StatsDeferredTransmissions",
-	"dot3StatsLateCollisions", "dot3StatsExcessiveCollisions",
-	"dot3StatsFrameTooLongs", "dot3StatsSymbolErrors",
-	"dot3ControlInUnknownOpcodes", "etherStatsDropEvents", "etherStatsOctets",
-	"etherStatsBroadcastPkts", "etherStatsMulticastPkts",
-	"etherStatsUndersizePkts", "etherStatsOversizePkts", "etherStatsFragments",
-	"etherStatsJabbers", "etherStatsCollisions", "etherStatsCRCAlignErrors",
-	"etherStatsPkts64Octets", "etherStatsPkts65to127Octets",
-	"etherStatsPkts128to255Octets", "etherStatsPkts256to511Octets",
-	"etherStatsPkts512to1023Octets", "etherStatsPkts1024to1518Octets",
-	"etherStatsTxOctets", "etherStatsTxUndersizePkts",
-	"etherStatsTxOversizePkts", "etherStatsTxPkts64Octets",
-	"etherStatsTxPkts65to127Octets", "etherStatsTxPkts128to255Octets",
-	"etherStatsTxPkts256to511Octets", "etherStatsTxPkts512to1023Octets",
-	"etherStatsTxPkts1024to1518Octets", "etherStatsTxPkts1519toMaxOctets",
-	"etherStatsTxBroadcastPkts", "etherStatsTxMulticastPkts",
-	"etherStatsTxFragments", "etherStatsTxJabbers",
-	"etherStatsTxCRCAlignErrors", "etherStatsRxUndersizePkts",
-	"etherStatsRxUndersizeDropPkts", "etherStatsRxOversizePkts",
-	"etherStatsRxPkts64Octets", "etherStatsRxPkts65to127Octets",
-	"etherStatsRxPkts128to255Octets", "etherStatsRxPkts256to511Octets",
-	"etherStatsRxPkts512to1023Octets", "etherStatsRxPkts1024to1518Octets",
-	"etherStatsRxPkts1519toMaxOctets", "inOamPduPkts", "outOamPduPkts",
+	"ifInOctets",
+	"ifInUcastPkts",
+	"ifInMulticastPkts",
+	"ifInBroadcastPkts",
+	"ifInDiscards",
+	"ifOutOctets",
+	"ifOutDiscards",
+	"ifOutUcastPkts",
+	"ifOutMulticastPkts",
+	"ifOutBroadcastPkts",
+	"dot1dPortDelayExceedDiscards",
+	"dot1dTpPortInDiscards",
+	"dot1dTpHcPortInDiscards",
+	"dot3InPauseFrames",
+	"dot3OutPauseFrames",
+	"dot3OutPauseOnFrames",
+	"dot3StatsAlignmentErrors",
+	"dot3StatsFcsErrors",
+	"dot3StatsSingleCollisionFrames",
+	"dot3StatsMultipleCollisionFrames",
+	"dot3StatsDeferredTransmissions",
+	"dot3StatsLateCollisions",
+	"dot3StatsExcessiveCollisions",
+	"dot3StatsFrameTooLongs",
+	"dot3StatsSymbolErrors",
+	"dot3ControlInUnknownOpcodes",
+	"etherStatsDropEvents",
+	"etherStatsOctets",
+	"etherStatsBroadcastPkts",
+	"etherStatsMulticastPkts",
+	"etherStatsUndersizePkts",
+	"etherStatsOversizePkts",
+	"etherStatsFragments",
+	"etherStatsJabbers",
+	"etherStatsCollisions",
+	"etherStatsCRCAlignErrors",
+	"etherStatsPkts64Octets",
+	"etherStatsPkts65to127Octets",
+	"etherStatsPkts128to255Octets",
+	"etherStatsPkts256to511Octets",
+	"etherStatsPkts512to1023Octets",
+	"etherStatsPkts1024to1518Octets",
+	"etherStatsTxOctets",
+	"etherStatsTxUndersizePkts",
+	"etherStatsTxOversizePkts",
+	"etherStatsTxPkts64Octets",
+	"etherStatsTxPkts65to127Octets",
+	"etherStatsTxPkts128to255Octets",
+	"etherStatsTxPkts256to511Octets",
+	"etherStatsTxPkts512to1023Octets",
+	"etherStatsTxPkts1024to1518Octets",
+	"etherStatsTxPkts1519toMaxOctets",
+	"etherStatsTxBroadcastPkts",
+	"etherStatsTxMulticastPkts",
+	"etherStatsTxFragments",
+	"etherStatsTxJabbers",
+	"etherStatsTxCRCAlignErrors",
+	"etherStatsRxUndersizePkts",
+	"etherStatsRxUndersizeDropPkts",
+	"etherStatsRxOversizePkts",
+	"etherStatsRxPkts64Octets",
+	"etherStatsRxPkts65to127Octets",
+	"etherStatsRxPkts128to255Octets",
+	"etherStatsRxPkts256to511Octets",
+	"etherStatsRxPkts512to1023Octets",
+	"etherStatsRxPkts1024to1518Octets",
+	"etherStatsRxPkts1519toMaxOctets",
+	"inOamPduPkts",
+	"outOamPduPkts",
 };
 
 const char *const rt_pon_state_names[8] = {
-	"unknown", "O1 initial", "O2 standby", "O3 serial number", "O4 ranging",
-	"O5 operation", "O6 popup", "O7 emergency stop",
+	"unknown",    "O1 initial",   "O2 standby", "O3 serial number",
+	"O4 ranging", "O5 operation", "O6 popup",   "O7 emergency stop",
 };
 
 const char *const rt_alarm_names[8] = {
@@ -112,10 +152,16 @@ void rt_enc_alarm(uint8_t *buf, int type)
 	rt_put32(buf + 0, (uint32_t)type);
 }
 
-uint32_t rt_dec_alarm(const uint8_t *buf) { return rt_be32(buf + 4); }
+uint32_t rt_dec_alarm(const uint8_t *buf)
+{
+	return rt_be32(buf + 4);
+}
 
 /* ponStatus_get: the caller's int is the buffer (a3 = a0 at 93c6c). */
-uint32_t rt_dec_pon_status(const uint8_t *buf) { return rt_be32(buf); }
+uint32_t rt_dec_pon_status(const uint8_t *buf)
+{
+	return rt_be32(buf);
+}
 
 /* serialNumber_get: the caller's 8-byte struct is the buffer (93ddc):
  * 4 vendor characters, then 4 bytes of vendor-specific serial. */
@@ -124,12 +170,15 @@ void rt_dec_serial(const uint8_t *buf, char out[13])
 	int k;
 
 	for (k = 0; k < 4; k++)
-		out[k] = buf[k] >= 0x20 && buf[k] < 0x7f ? (char)buf[k] : '?';
+		out[k] = (char)(buf[k] >= 0x20 && buf[k] < 0x7f ? buf[k] : '?'); /* ASCII */
 	snprintf(out + 4, 9, "%02X%02X%02X%02X", buf[4], buf[5], buf[6], buf[7]);
 }
 
 /* ponmac_mode_get: buffer sp+0x24, mode read from 0x64(sp) (a21b0). */
-uint32_t rt_dec_pon_mode(const uint8_t *buf) { return rt_be32(buf + 0x40); }
+uint32_t rt_dec_pon_mode(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x40);
+}
 
 /* ponmac_linkState_get: buffer sp+0x24 (a1fdc); mode stored at
  * 0x64(sp) (a1f98); sd and sync read from 0x68/0x6c(sp) (a1ff8). */
@@ -153,7 +202,10 @@ void rt_enc_trcv(uint8_t *buf, int type)
 	rt_put32(buf + 0x24, (uint32_t)type);
 }
 
-const uint8_t *rt_dec_trcv(const uint8_t *buf) { return buf + 0x28; }
+const uint8_t *rt_dec_trcv(const uint8_t *buf)
+{
+	return buf + 0x28;
+}
 
 /* stat_port_get: buffer sp+0x28 (c0b3c); port at 0x28(sp) (c0af4),
  * counter index at 0x48(sp) (c0afc); the u64 is read as the words at
@@ -185,7 +237,10 @@ void rt_enc_pvid_get(uint8_t *buf, int port)
 	rt_put32(buf + 0x34, (uint32_t)port);
 }
 
-uint32_t rt_dec_pvid(const uint8_t *buf) { return rt_be32(buf + 0x44); }
+uint32_t rt_dec_pvid(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x44);
+}
 
 /* rate_shareMeter_get: buffer sp+0x24; index at 0x40(sp) (974a0);
  * rate and ifg read from 0x28/0x2c(sp) (97514). The set variant uses
@@ -218,7 +273,10 @@ void rt_enc_meter_mode_get(uint8_t *buf, int idx)
 	rt_put32(buf + 0x1c, (uint32_t)idx);
 }
 
-uint32_t rt_dec_meter_mode(const uint8_t *buf) { return rt_be32(buf + 0x34); }
+uint32_t rt_dec_meter_mode(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x34);
+}
 
 void rt_enc_meter_mode_set(uint8_t *buf, int idx, int mode)
 {
@@ -236,7 +294,10 @@ void rt_enc_storm_port_get(uint8_t *buf, int port, int type)
 	rt_put32(buf + 0x18, (uint32_t)type);
 }
 
-uint32_t rt_dec_storm_port(const uint8_t *buf) { return rt_be32(buf + 0xc); }
+uint32_t rt_dec_storm_port(const uint8_t *buf)
+{
+	return rt_be32(buf + 0xc);
+}
 
 void rt_enc_storm_port_set(uint8_t *buf, int port, int type, int enable)
 {
@@ -255,7 +316,10 @@ void rt_enc_storm_idx_get(uint8_t *buf, int port, int type)
 	rt_put32(buf + 0x18, (uint32_t)type);
 }
 
-uint32_t rt_dec_storm_idx(const uint8_t *buf) { return rt_be32(buf + 0x1c); }
+uint32_t rt_dec_storm_idx(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x1c);
+}
 
 void rt_enc_storm_idx_set(uint8_t *buf, int port, int type, int idx)
 {
@@ -288,7 +352,10 @@ void rt_enc_maxpkt_get(uint8_t *buf, int port)
 	rt_put32(buf + 0x240, (uint32_t)port);
 }
 
-uint32_t rt_dec_maxpkt(const uint8_t *buf) { return rt_be32(buf + 0x24c); }
+uint32_t rt_dec_maxpkt(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x24c);
+}
 
 void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len)
 {
@@ -301,7 +368,10 @@ void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len)
  * offset 0 (a441c..a4500). libmib's RTK_Setup_Storm_Control reads the
  * shared-meter count from that struct at 0xd4 - 0x20 = 0xb4 (2dab0)
  * and uses the last meter. */
-uint32_t rt_dec_devinfo_meters(const uint8_t *buf) { return rt_be32(buf + 0xb4); }
+uint32_t rt_dec_devinfo_meters(const uint8_t *buf)
+{
+	return rt_be32(buf + 0xb4);
+}
 
 /* port_adminEnable_get: buffer sp+0x24, port stored at 0x24(sp)
  * (b7e48), enable read from 0x3c(sp) (b7ea8). The set: buffer sp+0x20,
@@ -312,7 +382,10 @@ void rt_enc_port_admin_get(uint8_t *buf, int port)
 	rt_put32(buf, (uint32_t)port);
 }
 
-uint32_t rt_dec_port_admin(const uint8_t *buf) { return rt_be32(buf + 0x18); }
+uint32_t rt_dec_port_admin(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x18);
+}
 
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable)
 {
@@ -357,8 +430,8 @@ int rt_trcv_value(int type, const uint8_t *raw, double *v)
 		}
 		*v = 10.0 * log10(w / 10000.0); /* dBm */
 		return 0;
+	default: return -1;
 	}
-	return -1;
 }
 
 int rt_do_get(const struct rtio *io, enum rt_call c, uint8_t *buf)

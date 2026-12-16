@@ -1,0 +1,12 @@
+<Config_Information_File_8671>
+<Dir Name="HW_MIB_TABLE">
+	<Value Name="GPON_SN" Value="ABCD12345678"/>
+	<Value Name="ELAN_MAC_ADDR" Value="020000000001"/>
+	<Value Name="MAC_KEY" Value="0123456789abcdef0123456789abcdef"/>
+	<Value Name="LAN_SDS_MODE" Value="0"/>
+	<Value Name="PON_VENDOR_ID" Value="ABCD"/>
+	<Value Name="HW_SERIAL_NO" Value="SN&amp;0&#65;&#x42;"/>
+	<Value Name="GPON_ONU_MODEL" Value="IGD"/>
+	<Value Name="HW_HWVER" Value="RTL960x"/>
+</Dir>
+</Config_Information_File_8671>

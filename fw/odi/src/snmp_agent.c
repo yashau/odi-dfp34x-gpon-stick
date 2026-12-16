@@ -6,11 +6,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <netinet/in.h>
@@ -41,14 +42,17 @@ static struct ld ld;
 static long long restored_at = -1;
 static int last_cfg_state = -1;
 static const struct hw *hw;
-static char fw_version[40], descr[96];
+#define DESCR_FMT "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s"
+static char fw_version[40];
+/* room for the format with both strings at their longest */
+static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(fw_version)];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
 static struct metrics_in min;
 
 /* Registry indices, looked up once. */
 static int k_enable, k_comm, k_listen, k_port, k_src, k_name, k_loc, k_contact, k_recv, k_repeat,
-	k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
+    k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
 
 static long long now_ms(void)
 {
@@ -126,7 +130,8 @@ int parse_receiver(const char *s, uint32_t *addr, unsigned *port)
 	const char *c = strchr(s, ':');
 
 	*port = 162;
-	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) || (c && (num(c + 1, 65535, port) || !*port)))
+	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) ||
+	    (c && (num(c + 1, 65535, port) || !*port)))
 		return -1;
 	return *addr ? 0 : -1;
 }
@@ -165,7 +170,8 @@ int chk_receiver(const char *s, char *m, size_t cap)
 	uint32_t a;
 	unsigned p;
 
-	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port") : 0;
+	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port")
+					 : 0;
 }
 
 int chk_dbm(const char *s, char *m, size_t cap)
@@ -174,7 +180,8 @@ int chk_dbm(const char *s, char *m, size_t cap)
 
 	if (!*s || !parse_dbm(s, &v))
 		return 0;
-	return msg(m, cap, "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
+	return msg(m, cap,
+		   "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
 }
 
 /* ---- syslog ---- */
@@ -189,7 +196,7 @@ void event_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
 	va_start(ap, fmt);
 	m = vsnprintf(line + n, sizeof(line) - (size_t)n, fmt, ap);
 	va_end(ap);
-	if (m > 0 && (size_t)(n + m) < sizeof(line))
+	if (m > 0 && (size_t)n + (size_t)m < sizeof(line))
 		n += m;
 	else
 		n = (int)strlen(line);
@@ -311,9 +318,13 @@ static void serve(void)
 		struct sockaddr_in from;
 		socklen_t fl = sizeof(from);
 		struct mib_ctx c;
-		ssize_t n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
+		ssize_t n;
 		size_t r;
 
+		/* zeroed: what is checked below never depends on recvfrom
+		 * having filled it */
+		memset(&from, 0, sizeof(from));
+		n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
 		if (n < 0)
 			return;
 		if (fl != sizeof(from) || from.sin_family != AF_INET ||
@@ -331,32 +342,29 @@ void agent_wait(long ms)
 
 	for (;;) {
 		long long left = end - now_ms();
-		struct timeval tv;
-		fd_set rf, wf;
-		int maxfd;
+		struct pollfd pf[2];
 
 		if (left <= 0)
 			return;
-		tv.tv_sec = (time_t)(left / 1000);
-		tv.tv_usec = (suseconds_t)(left % 1000 * 1000);
-		FD_ZERO(&rf);
-		FD_ZERO(&wf);
-		if (sock >= 0)
-			FD_SET(sock, &rf);
-		maxfd = metrics_fds(&rf, &wf, sock);
-		if (select(maxfd + 1, &rf, &wf, NULL, &tv) < 0)
+		/* poll, not select: no FD_SETSIZE bound, and musl's FD_SET macros
+		 * mix the int fd with size_t. A negative fd (no agent, no metrics
+		 * listener) is ignored, so poll() then only sleeps. */
+		pf[0].fd = sock;
+		pf[0].events = POLLIN;
+		pf[0].revents = 0;
+		metrics_pollfd(&pf[1]);
+		if (poll(pf, 2, left > INT_MAX ? INT_MAX : (int)left) < 0)
 			return; /* a signal: let the loop look at it */
-		if (sock >= 0 && FD_ISSET(sock, &rf))
+		if (sock >= 0 && (pf[0].revents & POLLIN))
 			serve();
-		metrics_io(&rf, &wf);
+		metrics_io(&pf[1]);
 	}
 }
 
 /* ---- events ---- */
 
-static const char *const alarm_ids[8] = {
-	"", "LOS", "LOF", "LOM", "SF", "SD", "TxTooLong", "TxMismatch"
-};
+static const char *const alarm_ids[8] = { "",   "LOS", "LOF",       "LOM",
+					  "SF", "SD",  "TxTooLong", "TxMismatch" };
 
 static void send_trap(const struct ev *ev)
 {
@@ -394,9 +402,7 @@ static void report(const struct ev *ev, unsigned grace)
 	if (ev->repeat)
 		snprintf(rep, sizeof(rep), " (still active, report %u)", (unsigned)ev->repeat + 1);
 	switch (ev->trap) {
-	case TRAP_COLDSTART:
-		event_log(6, "coldStart", NULL, "odi daemon started");
-		break;
+	case TRAP_COLDSTART: event_log(6, "coldStart", NULL, "odi daemon started"); break;
 	case TRAP_GPON_DOWN:
 	case TRAP_GPON_UP:
 		snprintf(sd, sizeof(sd), "state=\"%u\" since=\"%lld\"", (unsigned)s->pon,
@@ -428,9 +434,10 @@ static void report(const struct ev *ev, unsigned grace)
 	case TRAP_RX_LOW:
 	case TRAP_RX_NORMAL:
 		snprintf(sd, sizeof(sd), "rx_cdbm=\"%d\"", s->rx_cdbm);
-		event_log(ev->trap == TRAP_RX_LOW ? 3 : 5, ev->trap == TRAP_RX_LOW ? "rxPowerLow" :
-			  "rxPowerNormal", sd, "optical RX power %s%d.%02d dBm %s%s",
-			  s->rx_cdbm < 0 ? "-" : "", (s->rx_cdbm < 0 ? -s->rx_cdbm : s->rx_cdbm) / 100,
+		event_log(ev->trap == TRAP_RX_LOW ? 3 : 5,
+			  ev->trap == TRAP_RX_LOW ? "rxPowerLow" : "rxPowerNormal", sd,
+			  "optical RX power %s%d.%02d dBm %s%s", s->rx_cdbm < 0 ? "-" : "",
+			  (s->rx_cdbm < 0 ? -s->rx_cdbm : s->rx_cdbm) / 100,
 			  (s->rx_cdbm < 0 ? -s->rx_cdbm : s->rx_cdbm) % 100,
 			  ev->trap == TRAP_RX_LOW ? "is below snmp.rx_power_low" : "is normal again",
 			  rep);
@@ -448,9 +455,11 @@ static void report(const struct ev *ev, unsigned grace)
 			 ev->arg == PR_PON ? "ponReset" : "omciRestart", (unsigned)ev->repeat,
 			 (unsigned)s->pon, s->rec_next - s->t);
 		event_log(3, "ponRecovery", sd, "PON stuck in O%u: %s (attempt %u, next in %lld s)",
-			  (unsigned)s->pon, ev->arg == PR_PON ? "PON re-activated" : "omci_app restarted",
+			  (unsigned)s->pon,
+			  ev->arg == PR_PON ? "PON re-activated" : "omci_app restarted",
 			  (unsigned)ev->repeat, s->rec_next - s->t);
 		break;
+	default: /* TRAP_N or out of range: not a notification */ break;
 	}
 }
 
@@ -483,6 +492,8 @@ static void banks(void)
 
 	ev_stat.bank_running = fw_banks(&ro, &b, err, sizeof(err)) ? -1 : b.running;
 	ev_stat.bank_committed = -1;
+	/* fd -1: what MAP_ANONYMOUS asks for (cppcheck's posix model wants >= 0) */
+	/* cppcheck-suppress invalidFunctionArg */
 	ep = mmap(NULL, sizeof(*ep), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (ep == MAP_FAILED)
 		return;
@@ -526,8 +537,7 @@ void agent_start(const struct hw *h, FILE *o)
 	n = h->read_file(h->ctx, "/etc/version", fw_version, sizeof(fw_version) - 1);
 	fw_version[n > 0 ? n : 0] = 0;
 	fw_version[strcspn(fw_version, "\r\n")] = 0;
-	snprintf(descr, sizeof(descr), "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s",
-		 ODI_VERSION, *fw_version ? fw_version : "unknown");
+	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, *fw_version ? fw_version : "unknown");
 	banks();
 	memset(&min, 0, sizeof(min));
 	min.st = &ev_stat;
