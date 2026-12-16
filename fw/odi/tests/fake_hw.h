@@ -14,6 +14,7 @@ struct fake {
 	int nsets, ngets;
 	char log[FAKE_MAXLOG][256];
 	int nlog;
+	int nwrites;    /* every logged call, past the log's end too */
 	int restarts, reboots;
 	int omci_down;
 	int set_rc;
