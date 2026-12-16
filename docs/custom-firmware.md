@@ -156,6 +156,10 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_vlan_portPvid_get(port, &pvid)` | get | 12434 | 132 | port @0x34, pvid @0x44 |
 | `rtk_vlan_portPvid_set(port, pvid)` | set | 12438 | 132 | port @0x34, pvid @0x44 |
 | `rtk_l2_portLookupMissAction_set(port, type, action)` | set | 10832 | 516 | port @0x34, type @0x3c, action @0x40 |
+| `rtk_l2_aging_get/set(time)` | get 10830, set 10829 | — | 516 | time @0x38, in 0.1 s on both sticks (the 2C3's `pf_rtk.ko` passes OMCI's seconds times 10; the 2IY3's `pf_rg.ko` turns it into seconds per age step as `aging / 70`) |
+| `rtk_l2_portLimitLearningCnt_get/set(port, count)` | get 10828, set 10827 | — | 516 | port @0x34, count @0x2c; the chip maximum means no limit |
+| `rtk_l2_portLimitLearningCntAction_get/set(port, action)` | get 10829, set 10828 | — | 516 | port @0x34, action @0x30 (0 forward, 1 drop, 2 trap, 3 copy) |
+| `rtk_l2_flushLinkDownPortAddrEnable_get/set(en)` | get 10819, set 10820 | — | 516 | enable @0 |
 | `rtk_switch_maxPktLenByPort_get/set(port, len)` | get, set | 12127 | 656 | port @0x240, len @0x24c |
 | `rtk_switch_maxPktLenLinkSpeed_set(speed, len)` | set | 12124 | 656 | @0x248, @0x24c; `diag` says "Not support" on this chip, so `odi` uses `ByPort` |
 | `rtk_pon_led_SpecType_set(type)` | set | 13719 | 12 | type @0 |
@@ -836,6 +840,10 @@ authorized_keys = []       # live + confirm; added to the baked-in keys; ssh-ed2
 storm_control = { broadcast = 1000, unknown_unicast = 1000, unknown_multicast = 1000, multicast = 0, unit = "pps", ports = ["lan", "pon"] }
 enforce_storm_control = false   # re-assert after OMCI changes it (Calix)
 max_frame = 1536           # rtk_switch_maxPktLenByPort_set on ports 0 and 2
+aging = 0                  # MAC ageing in seconds; 0 = the chip's own
+learning_limit = 0         # live + confirm; MACs learned on the LAN port; 0 = no limit
+learning_limit_action = "drop"   # live + confirm; forward | drop | trap, once at the limit
+flush_on_link_down = "chip"      # chip | on | off: flush the LAN port's MACs on link down
 
 [pon]
 cdr_reset = true           # live; odi daemon
@@ -939,7 +947,9 @@ calls above. v1 = exposed in the first release.
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
 | `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` | live | yes |
 | `switch.mcast_lookup_miss` | (`startup`) | `rtk_l2_portLookupMissAction_set` | live | no |
-| `switch.learning_limit`, `aging` | `BR_AGEING_TIME` | `rtk_l2_*LimitLearning*`, `rtk_l2_aging_set` | live | no |
+| `switch.aging` | (`BR_AGEING_TIME` is `br0`'s, not the switch's) | `rtk_l2_aging_set` | live | yes |
+| `switch.learning_limit`, `learning_limit_action` | — | `rtk_l2_portLimitLearningCnt(Action)_set` on port 0 | live + confirm | yes |
+| `switch.flush_on_link_down` | — | `rtk_l2_flushLinkDownPortAddrEnable_set` | live | yes |
 | `switch.rate_limit.{ingress,egress}` | — | `rtk_rate_port{Igr,Egr}BandwidthCtrlRate_set` | live | no |
 | `rg.*` rate limits | — | `/proc/rg/*` | live | no |
 | `pon.cdr_reset` | (`pondetect`) | `odi daemon` | live | yes |
@@ -1387,7 +1397,10 @@ what `odi` decodes.
 | `stat_port_get` (port 0, 2) | `diag mib dump counter port 0` (and `2`) | `ifInOctets` and `ifInUcastPkts` equal `diag`'s, or are a little higher (traffic between the two calls) |
 | `portPvid_get` | `diag vlan get pvid port 0` (and `2`) | same PVID |
 | `maxPktLenByPort_get` | `diag switch get max-pkt-len port 0` (and `2`) | same length |
-| `deviceInfo_get` | — | `shared meters` is a small nonzero count (tens); 0 or a huge number means the offset is wrong |
+| `deviceInfo_get` | — | `shared meters` is a small nonzero count (tens); 0 or a huge number means the offset is wrong. `learning max` is the L2 table's learning maximum (hundreds to a few thousand) |
+| `l2_aging_get` | `diag l2-table get aging-time` | same number (`odi` shows it in 0.1 s; `odi show status` divides by 10) |
+| `l2_portLimitLearningCnt_get`, `Action_get` | `diag l2-table get limit-learning port 0 count` (and `action`) | same count and action; with no limit the count equals `learning max` |
+| `l2_flushLinkDownPortAddrEnable_get` | `diag l2-table get link-down-flush state` | same state |
 | `macForceAbilityState_get`, `macForceAbility_get` (port 0) | 2C3: `diag port get mac-force port 0`; the 2IY3's `diag` has no such command | `state` and the words match `diag`'s Force, Speed (0 = 10, 1 = 100, 2 = 1000), Duplex, Link, TX_FC, RX_FC, NWAY columns; on a stock stick `state=0` |
 | `shareMeter_get`, `shareMeterMode_get` | `diag meter get entry <N>` | same rate and unit for the meter shown |
 | `stormControlEnable_get` | `diag storm-control get broadcast` and the other types | each type's enable bit matches |
@@ -1415,6 +1428,35 @@ pon`, `odi show optics` and `odi show counters lan`, and check that they agree
 with the probe. When everything matches, the calls can be marked
 `verified = 1` in `fw/odi/src/rtdrv.c` and the `[unverified]` tags go away.
 Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
+
+### MAC table
+
+All eight `rtk_l2_*` calls are unverified (layouts from both sticks'
+`librtk.so`). Check their probe blocks (the table above) first.
+
+1. `odi show status`: the `mac table` line matches `diag l2-table get
+   aging-time`, `limit-learning port 0 count` and `link-down-flush state`.
+   `cat /var/run/odi/l2-chip` holds the ageing (0.1 s) and flush state read at
+   boot, before anything changed them.
+2. **The ageing unit**: `odi set switch.aging 30; odi config apply`, then
+   `diag l2-table get aging-time` shows 300. Stop traffic from one host, and
+   check with `diag l2-table get entry address valid` that its MAC is gone
+   after about 30 s (the chip may round). Report the time it took.
+3. `odi unset switch.aging; odi config apply`: the value in `l2-chip` is back.
+4. **The learning limit can lock a new host out**: ask the owner first, and
+   use `--confirm`. `odi set switch.learning_limit 1; odi config apply
+   --confirm 5m`: `odi show status` says `learning limit 1 then drop`, and
+   `diag l2-table get limit-learning port 0 action` says drop. A second MAC on
+   the host side (another VLAN interface) gets no replies. `odi unset
+   switch.learning_limit; odi config apply --confirm 5m`: the count is the
+   chip maximum (`learning max` in the probe), action forward.
+5. `odi set switch.flush_on_link_down on` (or `off`, whichever differs from
+   `l2-chip`), apply, and compare `diag l2-table get link-down-flush state`.
+6. After the OLT provisions the MAC bridge, read the `mac table` line again.
+   On a 2C3, `pf_rtk.ko` sets ageing and the LAN port's limit from the OLT's
+   MAC bridge profile, replacing what `odi` set. On a 2IY3, `pf_rg.ko` sends
+   them to the RG software instead, so the line should not change. Report
+   the values on each.
 
 ### OMCI options
 

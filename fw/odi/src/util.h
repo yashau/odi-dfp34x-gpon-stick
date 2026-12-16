@@ -34,6 +34,7 @@ enum {
 	P_CLOCK,       /* fake-hwclock: the time saved across a reboot (flash) */
 	P_OMCIOUT,     /* FIFO with omci_app's stdout and stderr */
 	P_RESOLV,      /* resolv.conf; /etc/resolv.conf links here */
+	P_L2CHIP,      /* the chip's own MAC ageing and flush, read at boot */
 	P_NPATHS
 };
 

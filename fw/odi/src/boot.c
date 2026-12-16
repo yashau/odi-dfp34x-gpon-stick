@@ -287,6 +287,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	STEP(o, "switch");
 	fails += apply_storm(c, &h->rt, o) != 0;
 	fails += apply_maxframe(c, &h->rt, o) != 0;
+	fails += apply_l2(NULL, c, &h->rt, o) != 0;
 	/* stock never forces the host MAC: only touched when configured */
 	if (port_forced(c))
 		fails += apply_port(c, &h->rt, o) != 0;

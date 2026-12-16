@@ -50,6 +50,7 @@ const char *odi_path(int which)
 		[P_CLOCK] = "odi.clock",
 		[P_OMCIOUT] = "omci-out",
 		[P_RESOLV] = "resolv.conf",
+		[P_L2CHIP] = "l2-chip",
 	};
 	const char *dir;
 	int n;
