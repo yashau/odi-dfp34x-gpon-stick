@@ -182,23 +182,19 @@ int chk_ipv4_or_empty(const char *s, char *m, size_t cap)
 	return msg(m, cap, "must be an IPv4 address or empty");
 }
 
-/* One authorized_keys line: "<type> <base64> [comment]", no options. */
+/* One authorized_keys line: "ssh-ed25519 <base64> [comment]", no options.
+ * dropbear is built with ed25519 keys only (fw/dropbear/localoptions.h). */
 int chk_ssh_key(const char *s, char *m, size_t cap)
 {
-	static const char *const types[] = { "ssh-ed25519 ",         "ssh-rsa ",
-					     "ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ",
-					     "ecdsa-sha2-nistp521 ", NULL };
+	static const char type[] = "ssh-ed25519 ";
 	const char *b;
-	int k, n = 0;
+	int n = 0;
 
 	if (chk_printable(s, m, cap))
 		return -1;
-	for (k = 0; types[k]; k++)
-		if (!strncmp(s, types[k], strlen(types[k])))
-			break;
-	if (!types[k])
-		return msg(m, cap, "must start with ssh-ed25519, ssh-rsa or ecdsa-sha2-nistp*");
-	for (b = s + strlen(types[k]); *b && *b != ' '; b++, n++)
+	if (strncmp(s, type, strlen(type)))
+		return msg(m, cap, "must start with ssh-ed25519 (dropbear takes ed25519 keys only)");
+	for (b = s + strlen(type); *b && *b != ' '; b++, n++)
 		if (!((*b >= 'A' && *b <= 'Z') || (*b >= 'a' && *b <= 'z') ||
 		      (*b >= '0' && *b <= '9') || *b == '+' || *b == '/' || *b == '='))
 			return msg(m, cap, "the key body is not base64");
