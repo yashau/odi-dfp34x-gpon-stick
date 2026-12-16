@@ -962,19 +962,20 @@ calls above. v1 = exposed in the first release.
 | `switch.storm_control` | (`Init_rg_api` defaults) | shared meter, `stormControlEnable`, per-port calls | live | yes |
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
 | `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` | live | yes |
-| `switch.mcast_lookup_miss` | (`startup`) | `rtk_l2_portLookupMissAction_set` | live | no |
+| — (fixed) | (`startup`: ip-mcast lookup-miss flood-in-vlan) | `odi init`, `rtk_l2_portLookupMissAction_set` on ports 2 and 0 | boot | fixed |
 | `switch.aging` | (`BR_AGEING_TIME` is `br0`'s, not the switch's) | `rtk_l2_aging_set` | live | yes |
 | `switch.learning_limit`, `learning_limit_action` | — | `rtk_l2_portLimitLearningCnt(Action)_set` on port 0 | live + confirm | yes |
 | `switch.flush_on_link_down` | — | `rtk_l2_flushLinkDownPortAddrEnable_set` | live | yes |
 | `switch.enforce_mac_table` | — (the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit) | `odi daemon` | live | yes |
-| `switch.rate_limit.{ingress,egress}` | — | `rtk_rate_port{Igr,Egr}BandwidthCtrlRate_set` | live | no |
+| — (dropped) | — | port rate limits not offered: shaping belongs at the ISP or the router | — | no |
 | `rg.*` rate limits | — | `/proc/rg/*` | live | no |
+| — (dropped) | `/proc/rg/igmpSnooping`, `mcast_protocol`, 2C3 `igmpd` | not offered: IPTV is not supported, and the stick has one host port | — | no |
 | `pon.cdr_reset` | (`pondetect`) | `odi daemon` | live | yes |
 | `pon.link_drop.*` | — | `odi daemon`, `rtk_port_adminEnable_set` | live | yes |
 | `pon.recovery.*` | — | `odi daemon`, `rtk_gpon_deActivate`, OMCI MIB reset, `rtk_gpon_activate` | live | yes |
 | `snmp.*` | — | `odi daemon` | live | yes |
 | `metrics.*` | — | `odi daemon` | live | yes |
-| `pon.led_spec` | `PON_LED_SPEC` | `rtk_pon_led_SpecType_set` | reboot | no |
+| — (dropped) | `PON_LED_SPEC` | not offered: an SFP stick has no LED anyone sees | — | no |
 | — (dropped) | `LBD_*` | not offered: a loop can only form on the host side of the one host link, where the host's STP handles it | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
 | `system.trial_timeout`, `trial_omci` | — | the trial guard | reboot | yes |
