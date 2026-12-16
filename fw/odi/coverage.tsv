@@ -509,7 +509,7 @@ both	uboot-env	<rest of the environment>	d	-	-	-	-	-	-	-	not in the dumps; audit
 both	boot	startup: br0, eth0.2, ELAN MAC	a	identity.mac	-	-	-	-	-	-	the management bridge
 both	boot	startup: LAN IP on br0	a	management.address	-	-	-	-	-	-	-
 both	boot	startup: PON LED spec	b	pon.led_spec	int	0..15 (verify)	0	rtk_pon_led_SpecType_set	reboot	pon-optics	-
-2iy3	boot	startup: ip-mcast lookup-miss flood-in-vlan on ports 0, 2	b	switch.mcast_lookup_miss	enum	flood-in-vlan|flood|drop|trap	"flood-in-vlan"	rtk_l2_portLookupMissAction_set (ports 0, 2, type ip-mcast)	live	multicast	-
+2iy3	boot	startup: ip-mcast lookup-miss flood-in-vlan on ports 0, 2	d	-	-	-	-	-	-	-	fixed: odi init makes the same two writes (unknown IPv4 multicast floods in the VLAN)
 both	boot	startup: phy-force-power-down disable on all ports	d	-	-	-	-	-	-	-	no copper PHY on either stick; a no-op kept out (verify nothing changes on a stick)
 both	boot	startup: /var/passwd from SUPER_NAME/USER_NAME	d	-	-	-	-	-	-	-	odi is key-only SSH plus the console shell
 2c3	boot	startup: diag debug gpio set pin <n> databit 0	d	-	-	-	-	-	-	-	board GPIO cleared at boot; which pin and why is unknown: read startup on a 2C3 before shipping its image
@@ -893,7 +893,7 @@ both	rtdrv	rtk_l2_portLimitLearningCnt_set	a	switch.learning_limit	-	-	-	-	-	-	-
 both	rtdrv	rtk_l2_portLimitLearningOverStatus_clear	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portLimitLearningOverStatus_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portLookupMissAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_portLookupMissAction_set	b	switch.mcast_lookup_miss	enum	flood-in-vlan|flood|drop|trap	"flood-in-vlan"	rtk_l2_portLookupMissAction_set (ports 0, 2, type ip-mcast)	live	multicast	-
+both	rtdrv	rtk_l2_portLookupMissAction_set	d	-	-	-	-	-	-	-	fixed: odi init writes stock 2IY3 startup's ip-mcast forward on ports 2 and 0; other types and ports are the chip's
 both	rtdrv	rtk_l2_srcPortEgrFilterMask_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_srcPortEgrFilterMask_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_table_clear	d	-	-	-	-	-	-	-	an action, not config: candidate for an odi command

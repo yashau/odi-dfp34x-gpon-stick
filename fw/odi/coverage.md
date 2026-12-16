@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 179 | 35 | 215 | 1271 | 1700 |
-| 2c3 | 173 | 38 | 208 | 973 | 1392 |
-| either (rows) | 190 | 47 | 215 | 1297 | 1749 |
+| 2iy3 | 179 | 33 | 215 | 1273 | 1700 |
+| 2c3 | 173 | 37 | 208 | 974 | 1392 |
+| either (rows) | 190 | 45 | 215 | 1299 | 1749 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -32,11 +32,11 @@ do not edit. Method, SerDes tables, batches and decisions:
 | proc | 3 | 6 | 18 | 52 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
-| boot | 4 | 3 | 0 | 5 |
+| boot | 4 | 2 | 0 | 6 |
 | daemon | 1 | 1 | 0 | 7 |
 | odi | 20 | 0 | 0 | 0 |
 | serdes | 13 | 1 | 0 | 2 |
-| rtdrv | 36 | 18 | 190 | 946 |
+| rtdrv | 36 | 17 | 190 | 947 |
 
 ### Class b: proposed keys, by batch
 
@@ -61,7 +61,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `multicast.igmp_snooping` | bool |  | stock-derived (verify on a stick) | 2iy3: /proc/rg/igmpSnooping; 2c3: igmpd (SNOOPING_ENABLED) | live | both | mib-cs SNOOPING_ENABLED, proc /proc/br_igmpsnoop, proc /proc/rg/igmpSnooping, boot startup: rtk_trap_igmpCtrlPkt2CpuEnable_set, daemon igmpd |
 | `multicast.mld_snooping` | bool |  | stock-derived (verify on a stick) | 2iy3: /proc/rg/mcast_protocol | live | 2iy3 | proc /proc/rg/mcast_protocol |
 | `multicast.igmp_priority` | int | 0..7 | 7 | /proc/rg/assign_igmp_priority | live | 2iy3 | proc /proc/rg/assign_igmp_priority |
-| `switch.mcast_lookup_miss` | enum | flood-in-vlan\|flood\|drop\|trap | "flood-in-vlan" | rtk_l2_portLookupMissAction_set (ports 0, 2, type ip-mcast) | live | both | boot startup: ip-mcast lookup-miss flood-in-vlan on ports 0, 2, rtdrv rtk_l2_portLookupMissAction_set |
 
 #### system
 
@@ -362,6 +361,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | uboot-env | not in the dumps; audit `nv getenv` output from a stick (bootargs, baudrate, ethaddr, ...); nothing there is a bridge setting | <rest of the environment> |
 | 2c3 | file | per-stick laser calibration (europacli init flash): must be kept and loaded as is; never a config key | /var/config/europa.data, rtl8290b.data |
 | 2c3 | file | BOSA calibration backup loaded by rc32; keep the stock behaviour | /var/config/rtl-3320-backup.bin (rtkbosa -c) |
+| 2iy3 | boot | fixed: odi init makes the same two writes (unknown IPv4 multicast floods in the VLAN) | startup: ip-mcast lookup-miss flood-in-vlan on ports 0, 2 |
 | both | boot | no copper PHY on either stick; a no-op kept out (verify nothing changes on a stick) | startup: phy-force-power-down disable on all ports |
 | both | boot | odi is key-only SSH plus the console shell | startup: /var/passwd from SUPER_NAME/USER_NAME |
 | 2c3 | boot | board GPIO cleared at boot; which pin and why is unknown: read startup on a 2C3 before shipping its image | startup: diag debug gpio set pin <n> databit 0 |
@@ -388,6 +388,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups | rtk_l2_addr_add, rtk_l2_addr_del, rtk_l2_addr_delAll, rtk_l2_camState_set, rtk_l2_extMemberConfig_set, rtk_l2_extPortEgrFilterMask_set, rtk_l2_illegalPortMoveAction_set, rtk_l2_init, rtk_l2_ip6mcReservedAddrEnable_set, rtk_l2_ipMcastAddr_add, rtk_l2_ipMcastAddr_del, rtk_l2_ipmcGroupExtMemberIdx_add, rtk_l2_ipmcGroupExtPortmask_add, rtk_l2_ipmcGroupLookupMissHash_set, rtk_l2_ipmcGroup_add, rtk_l2_ipmcGroup_del, rtk_l2_ipmcMode_set, rtk_l2_ipmcSipFilter_set, rtk_l2_ipmcVlanMode_set, rtk_l2_ipv6mcMode_set, rtk_l2_limitLearningPortMask_set, rtk_l2_lookupMissAction_set, rtk_l2_lookupMissFloodPortMask_add, rtk_l2_lookupMissFloodPortMask_del, rtk_l2_lookupMissFloodPortMask_set, rtk_l2_mcastAddr_add, rtk_l2_mcastAddr_del, rtk_l2_newMacOp_set, rtk_l2_portAgingEnable_set, rtk_l2_portIpmcAction_set, rtk_l2_srcPortEgrFilterMask_set, rtk_l2_vidUnmatchAction_set |
 | both | rtdrv | the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does | rtk_l2_limitLearningCntAction_set, rtk_l2_limitLearningEntryAction_set |
 | both | rtdrv | the chip-wide limit; switch.learning_limit limits the LAN port (portLimitLearningCnt_set), as OMCI does | rtk_l2_limitLearningCnt_set |
+| both | rtdrv | fixed: odi init writes stock 2IY3 startup's ip-mcast forward on ports 2 and 0; other types and ports are the chip's | rtk_l2_portLookupMissAction_set |
 | both | rtdrv | an action, not config: candidate for an odi command | rtk_l2_table_clear, rtk_l2_ucastAddr_flush |
 | both | rtdrv | L3/L4 routing/NAT engine: router | rtk_l34_arpTable_del, rtk_l34_arpTable_get, rtk_l34_arpTable_set, rtk_l34_arpTrfIndicator_get, rtk_l34_arpTrfIndicator_get_all, rtk_l34_arpTrfTb_get, rtk_l34_arp_add, rtk_l34_arp_del, rtk_l34_arp_get, rtk_l34_bindingAction_get, rtk_l34_bindingAction_set, rtk_l34_bindingTable_get, rtk_l34_bindingTable_set, rtk_l34_connectTrack_add, rtk_l34_connectTrack_del, rtk_l34_connectTrack_get, rtk_l34_dsliteControl_get, rtk_l34_dsliteControl_set, rtk_l34_dsliteInfTable_get, rtk_l34_dsliteInfTable_set, rtk_l34_dsliteMcTable_get, rtk_l34_dsliteMcTable_set, rtk_l34_extIntIPTable_del, rtk_l34_extIntIPTable_get, rtk_l34_extIntIPTable_set, rtk_l34_flowRouteTable_get, rtk_l34_flowRouteTable_set, rtk_l34_flowTrfIndicator_get, rtk_l34_globalCfg_get, rtk_l34_globalState_get, rtk_l34_globalState_set, rtk_l34_hsaData_get, rtk_l34_hsabMode_get, rtk_l34_hsabMode_set, rtk_l34_hsbData_get, rtk_l34_hsdState_get, rtk_l34_hsdState_set, rtk_l34_hwArpTrfWrkTbl_Clear, rtk_l34_hwArpTrfWrkTbl_get, rtk_l34_hwArpTrfWrkTbl_set, rtk_l34_hwL4TrfWrkTbl_Clear, rtk_l34_hwL4TrfWrkTbl_get, rtk_l34_hwL4TrfWrkTbl_set, rtk_l34_init, rtk_l34_ip6mcRoutingTransIdx_get, rtk_l34_ip6mcRoutingTransIdx_set, rtk_l34_ipmcTransTable_get, rtk_l34_ipmcTransTable_set, rtk_l34_ipv6NeighborTable_get, rtk_l34_ipv6NeighborTable_set, rtk_l34_ipv6RoutingTable_get, rtk_l34_ipv6RoutingTable_set, rtk_l34_l4TrfTb_get, rtk_l34_lite_init, rtk_l34_lookupMode_get, rtk_l34_lookupMode_set, rtk_l34_lookupPortMap_get, rtk_l34_lookupPortMap_set, rtk_l34_lutLookupMiss_get, rtk_l34_lutLookupMiss_set, rtk_l34_mib_get, rtk_l34_mib_reset, rtk_l34_naptInboundTable_get, rtk_l34_naptInboundTable_set, rtk_l34_naptOutboundTable_get, rtk_l34_naptOutboundTable_set, rtk_l34_naptTrfIndicator_get, rtk_l34_naptTrfIndicator_get_all, rtk_l34_neigh6_add, rtk_l34_neigh6_del, rtk_l34_neigh6_get, rtk_l34_neighTrfIndicator_get, rtk_l34_netifGateway_set, rtk_l34_netifIp6addr_add, rtk_l34_netifIp6addr_del, rtk_l34_netifIpaddr_set, rtk_l34_netifMac_set, rtk_l34_netifMtu_set, rtk_l34_netifNat_set, rtk_l34_netifPPPoE_set, rtk_l34_netifRoutingState_set, rtk_l34_netifState_set, rtk_l34_netifTable_get, rtk_l34_netifTable_set, rtk_l34_netifVlan_set, rtk_l34_netif_create, rtk_l34_netif_del, rtk_l34_netif_get, rtk_l34_netif_set, rtk_l34_nexthopTable_get, rtk_l34_nexthopTable_set, rtk_l34_portWanMap_get, rtk_l34_portWanMap_set, rtk_l34_pppTrfIndicator_get, rtk_l34_pppTrfIndicator_get_all, rtk_l34_pppoeTable_get, rtk_l34_pppoeTable_set, rtk_l34_route6_add, rtk_l34_route6_del, rtk_l34_route6_get, rtk_l34_route_add, rtk_l34_route_del, rtk_l34_route_get, rtk_l34_routingTable_del, rtk_l34_routingTable_get, rtk_l34_routingTable_set, rtk_l34_table_reset, rtk_l34_wanRoutMode_get, rtk_l34_wanRoutMode_set, rtk_l34_wanTypeTable_get, rtk_l34_wanTypeTable_set |
 | both | rtdrv | RTL8290 laser driver: on the 2IY3 not loaded; on the 2C3 factory laser calibration (europa.data); a wrong value can make the ONU a rogue on the PON | rtk_ldd_apcEnableFlow_set, rtk_ldd_apcErTrim_set, rtk_ldd_apcEr_set, rtk_ldd_apcIavg_set, rtk_ldd_apdLut_set, rtk_ldd_api_test, rtk_ldd_calibration_state_set, rtk_ldd_chip_init, rtk_ldd_config_refresh, rtk_ldd_gpio_init, rtk_ldd_i2c_init, rtk_ldd_integration_mode_fixup, rtk_ldd_integration_mode_set, rtk_ldd_laserLut_set, rtk_ldd_loopMode_set, rtk_ldd_parameter_set, rtk_ldd_reset, rtk_ldd_rxEnableFlow_set, rtk_ldd_rxlosHystSel_set, rtk_ldd_rxlosRefDac_set, rtk_ldd_steering_mode_fixup, rtk_ldd_steering_mode_set, rtk_ldd_txCross_set, rtk_ldd_txEnableFlow_set, rtk_ldd_tx_bias_set, rtk_ldd_tx_mod_set |
