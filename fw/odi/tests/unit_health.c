@@ -2,6 +2,7 @@
  * unit_snmp.c (shares its helpers: tst, ctx_init, oid_is, sm, evs). */
 #include <netinet/in.h>
 #include <poll.h>
+#include <time.h>
 
 #include "../src/metrics.h"
 
@@ -464,6 +465,7 @@ static void test_metrics_socket(void)
 	static char resp[METRICS_OUT_MAX + 1], log[512], err[128];
 	struct metrics_in m;
 	struct mib_ctx mc;
+	struct timespec nap;
 	unsigned port = 39100 + (unsigned)(getpid() % 500);
 	char t[160];
 	FILE *o;
@@ -520,7 +522,9 @@ static void test_metrics_socket(void)
 	/* an idle client is dropped after METRICS_TIMEOUT_MS */
 	fd = connect_local(port);
 	exchange(fd, "GET /metrics HTTP/1.1\r\n", resp, sizeof(resp), 3);
-	usleep((METRICS_TIMEOUT_MS + 100) * 1000);
+	nap.tv_sec = (METRICS_TIMEOUT_MS + 100) / 1000;
+	nap.tv_nsec = (METRICS_TIMEOUT_MS + 100) % 1000 * 1000000L;
+	nanosleep(&nap, NULL);
 	CHECK(exchange(fd, NULL, resp, sizeof(resp), 10) == 0);
 	close(fd);
 	/* a source outside allowed_sources: closed without an answer */

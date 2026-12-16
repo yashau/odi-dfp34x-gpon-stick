@@ -2,8 +2,8 @@
 # Interop: Prometheus (pinned image) against odi-host's /metrics on the
 # fake backend. promtool checks the exposition text; a Prometheus server
 # scrapes the daemon and its query API must return the samples; curl
-# checks the error answers and the source list. Needs Docker and curl;
-# host-side only.
+# checks the error answers and the source list. Needs Docker, curl and
+# python3; host-side only.
 # usage: sh tests/metrics-interop.sh ./odi-host
 set -u
 [ $# -eq 1 ] && [ -x "$1" ] || { echo "usage: $0 path/to/odi-host" >&2; exit 2; }
@@ -68,7 +68,7 @@ scrape_configs:
 EOF
 chmod 644 "$T/prom.yml"
 prom=$(docker run -d --network host -v "$T/prom.yml:/etc/prometheus/prometheus.yml:ro" "$IMAGE" \
-	--config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/tmp/data \
+	--config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus \
 	--web.listen-address="127.0.0.1:$PPORT") || bad "prometheus did not start"
 q() { curl -s "http://127.0.0.1:$PPORT/api/v1/query" --data-urlencode "query=$1"; }
 for _ in $(seq 1 30); do
@@ -89,7 +89,16 @@ code 404 "http://127.0.0.1:$PORT/"
 code 404 "http://127.0.0.1:$PORT/metrics?x=1"
 code 405 -X POST "http://127.0.0.1:$PORT/metrics"
 code 400 -H 'Transfer-Encoding: chunked' "http://127.0.0.1:$PORT/metrics"
-code 505 --http2-prior-knowledge "http://127.0.0.1:$PORT/metrics"
+# curl can't send another version on HTTP/1 framing: a raw request
+# (the CR LFs are added here: $(...) would strip a trailing newline)
+raw() { # request line -> status code of the answer
+	python3 -c 'import socket,sys
+s=socket.create_connection(("127.0.0.1",int(sys.argv[1])),5)
+s.sendall(sys.argv[2].encode()+b"\r\n\r\n")
+print(s.recv(64).split(b" ")[1].decode())' "$PORT" "$1" 2>/dev/null
+}
+got=$(raw 'GET /metrics HTTP/2.0')
+if [ "$got" = 505 ]; then ok; else bad "HTTP/2.0 request line: $got, want 505"; fi
 
 # a source outside allowed_sources: closed, no answer
 start 'allowed_sources = ["10.0.0.0/8"]
