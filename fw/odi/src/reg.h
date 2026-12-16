@@ -20,6 +20,7 @@ enum backend {
 	BK_SSHKEYS,  /* authorized_keys file */
 	BK_DAEMON,   /* read by `odi daemon` on its next pass */
 	BK_BOOT,     /* read only at boot */
+	BK_PORT,     /* rtdrv MAC force on the host port */
 	BK_COUNT
 };
 
@@ -77,6 +78,7 @@ extern const char *const en_vlan_mode[];
 extern const char *const en_sds_mode[];
 extern const char *const en_storm_unit[];
 extern const char *const en_feature_module[]; /* omci_custom_opt.conf modules 0..3 */
+extern const char *const en_host_speed[], *const en_host_duplex[], *const en_host_fc[];
 
 /* host.sds_mode name -> LAN_SDS_MODE number. */
 int sds_mode_value(const char *name);
