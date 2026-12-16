@@ -14,16 +14,26 @@ const char *odi_path(int which)
 {
 	static char p[P_NPATHS][128];
 	static const char *const name[P_NPATHS] = {
-		[P_STARTUP] = "odi.toml", [P_STARTUP_PREV] = "odi.toml.prev",
-		[P_MARKER] = "odi.confirm", [P_APPLIED] = "applied.toml",
-		[P_PENDING] = "pending.toml", [P_ROLLBACK] = "rollback.toml",
-		[P_STATE] = "confirm", [P_LOCK] = "lock",
-		[P_AUTHKEYS] = "authorized_keys", [P_REBOOTREQ] = "reboot-required",
-		[P_XML_HS] = "lastgood_hs.xml", [P_XML_CS] = "lastgood.xml",
-		[P_STARTUP_RST] = "odi.toml.rst2dfl", [P_HOSTKEY] = "dropbear_ed25519_host_key",
-		[P_OMCI_MIB] = "omci_mib.cfg", [P_OMCI_OPT] = "omci_custom_opt.conf",
-		[P_DAEMONPID] = "daemon.pid", [P_FLASHSET] = "flash-set",
-		[P_CFGFAIL] = "config-unmounted", [P_GUARD] = "trial-guard",
+		[P_STARTUP] = "odi.toml",
+		[P_STARTUP_PREV] = "odi.toml.prev",
+		[P_MARKER] = "odi.confirm",
+		[P_APPLIED] = "applied.toml",
+		[P_PENDING] = "pending.toml",
+		[P_ROLLBACK] = "rollback.toml",
+		[P_STATE] = "confirm",
+		[P_LOCK] = "lock",
+		[P_AUTHKEYS] = "authorized_keys",
+		[P_REBOOTREQ] = "reboot-required",
+		[P_XML_HS] = "lastgood_hs.xml",
+		[P_XML_CS] = "lastgood.xml",
+		[P_STARTUP_RST] = "odi.toml.rst2dfl",
+		[P_HOSTKEY] = "dropbear_ed25519_host_key",
+		[P_OMCI_MIB] = "omci_mib.cfg",
+		[P_OMCI_OPT] = "omci_custom_opt.conf",
+		[P_DAEMONPID] = "daemon.pid",
+		[P_FLASHSET] = "flash-set",
+		[P_CFGFAIL] = "config-unmounted",
+		[P_GUARD] = "trial-guard",
 		[P_INITDONE] = "init-done",
 	};
 	const char *dir;
@@ -35,9 +45,9 @@ const char *odi_path(int which)
 		snprintf(p[which], sizeof(p[which]), "%s", dir ? dir : "/etc/odi/authorized_keys");
 		return p[which];
 	}
-	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV || which == P_MARKER ||
-	    which == P_XML_HS || which == P_XML_CS || which == P_STARTUP_RST || which == P_HOSTKEY ||
-	    which == P_OMCI_MIB || which == P_OMCI_OPT) {
+	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV ||
+	    which == P_MARKER || which == P_XML_HS || which == P_XML_CS || which == P_STARTUP_RST ||
+	    which == P_HOSTKEY || which == P_OMCI_MIB || which == P_OMCI_OPT) {
 		dir = getenv("ODI_CONFIG_DIR");
 		if (!dir)
 			dir = "/var/config";
@@ -124,6 +134,40 @@ fail:
 	unlink(tmp);
 	errno = e;
 	return -1;
+}
+
+long long str_num(const char *s, long long lo, long long hi)
+{
+	long long v;
+
+	errno = 0;
+	v = strtoll(s, NULL, 10);
+	if (errno == ERANGE)
+		v = v < 0 ? lo : hi;
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+int mtd_line(const char *line, int *idx, unsigned long *size, const char **name)
+{
+	const char *p = line + 3;
+	char *end;
+	long n;
+
+	if (strncmp(line, "mtd", 3) || *p < '0' || *p > '9')
+		return -1;
+	errno = 0;
+	n = strtol(p, &end, 10);
+	if (errno || n > 4096 || *end != ':')
+		return -1;
+	p = end + 1;
+	while (*p == ' ')
+		p++;
+	errno = 0;
+	*size = strtoul(p, &end, 16);
+	if (errno || end == p || !(*name = strchr(end, '"')))
+		return -1;
+	*idx = (int)n; /* 0..4096 */
+	return 0;
 }
 
 int ensure_dir(const char *path)

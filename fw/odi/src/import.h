@@ -18,12 +18,40 @@
 
 /* The stock names import and the flash shim care about. */
 enum {
-	X_GPON_SN, X_PLOAM, X_LOID, X_LOID_PW, X_LOID_OLD, X_LOID_PW_OLD,
-	X_VENDOR_ID, X_HW_SERIAL, X_ONU_MODEL, X_HWVER, X_PRODUCT_CODE,
-	X_MAC, X_MAC_KEY, X_OLT_MODE, X_SW_VER1, X_SW_VER2, X_OMCC_VER, X_TM_OPT,
-	X_BDP, X_RDP, X_MCAST, X_ME, X_VEIP, X_LOGFILE, X_LOGMASK, X_DBGLVL,
-	X_VLAN_TYPE, X_VLAN_MODE, X_VLAN_VID, X_VLAN_PRI, X_SDS_MODE,
-	X_LAN_IP, X_LAN_MASK, X_NVALS
+	X_GPON_SN,
+	X_PLOAM,
+	X_LOID,
+	X_LOID_PW,
+	X_LOID_OLD,
+	X_LOID_PW_OLD,
+	X_VENDOR_ID,
+	X_HW_SERIAL,
+	X_ONU_MODEL,
+	X_HWVER,
+	X_PRODUCT_CODE,
+	X_MAC,
+	X_MAC_KEY,
+	X_OLT_MODE,
+	X_SW_VER1,
+	X_SW_VER2,
+	X_OMCC_VER,
+	X_TM_OPT,
+	X_BDP,
+	X_RDP,
+	X_MCAST,
+	X_ME,
+	X_VEIP,
+	X_LOGFILE,
+	X_LOGMASK,
+	X_DBGLVL,
+	X_VLAN_TYPE,
+	X_VLAN_MODE,
+	X_VLAN_VID,
+	X_VLAN_PRI,
+	X_SDS_MODE,
+	X_LAN_IP,
+	X_LAN_MASK,
+	X_NVALS
 };
 
 struct xmlvals {
@@ -47,9 +75,9 @@ int xml_read_file(const char *path, struct xmlvals *out, char *err, size_t cap);
 
 /* Turn the stock values into config keys on c. Values that don't map
  * (an unknown SerDes mode, a VLAN manual mode odi doesn't have, a
- * non-contiguous netmask ...) are reported on warn and left at the
+ * non-contiguous netmask ...) are reported on warnf and left at the
  * default. Returns the number of keys set. */
-int import_map(const struct xmlvals *x, struct cfg *c, FILE *warn);
+int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf);
 
 /* "001122aabbcc" -> "00:11:22:aa:bb:cc"; 0 or -1. */
 int mac_from_hex12(const char *hex, char *out, size_t cap);
