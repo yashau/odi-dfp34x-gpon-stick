@@ -729,7 +729,11 @@ static int cmd_backup(int argc, char **argv)
 		    !(out = fdopen(fd, "w")))
 			return err1("%s: %s", argv[0], strerror(errno));
 	}
-	fmt_time((long long)time(NULL), TF_ISO, t, sizeof(t));
+	{
+		const struct hw *h = odi_hw();
+
+		fmt_time(h->clock_now(h->ctx) / 1000000, TF_ISO, t, sizeof(t));
+	}
 	snprintf(created, sizeof(created), "%sZ odi %s", t, ODI_VERSION);
 	if (lock_run() || bk_write(out, created, e, sizeof(e))) {
 		if (argc) {
