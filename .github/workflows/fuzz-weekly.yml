@@ -1,0 +1,61 @@
+name: Fuzz (weekly)
+
+# Every libFuzzer harness for 30 minutes, once a week and on demand; the
+# 60-second run on every PR is in ci.yml. Not run on pull requests.
+on:
+  schedule:
+    - cron: "17 21 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-weekly
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    # 12 harnesses x 30 min, nproc at once, plus the lint image
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lint image tag
+        id: image
+        run: echo "tag=$(sh fw/lint.sh tag)" >> "$GITHUB_OUTPUT"
+      - name: Restore lint image
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint.tar.zst
+          key: ${{ steps.image.outputs.tag }}
+      - name: Load or build lint image
+        env:
+          HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = true ]; then
+            zstd -dc "$RUNNER_TEMP/lint.tar.zst" | docker load
+          else
+            sh fw/lint.sh image
+          fi
+      - name: make fuzz-ci FUZZ_TIME=1800
+        run: sh fw/lint.sh -j"$(nproc)" fuzz-ci FUZZ_TIME=1800
+      - name: Summary
+        if: always()
+        run: |
+          f=fw/odi/build/fuzz/summary.txt
+          [ -f "$f" ] && { echo '```'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - name: Upload fuzz logs and crashes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: odi-fuzz-weekly
+          path: |
+            fw/odi/build/fuzz/*.log
+            fw/odi/build/fuzz/summary.txt
+            fw/odi/build/fuzz/crash-*
+            fw/odi/build/fuzz/leak-*
+            fw/odi/build/fuzz/timeout-*
+            fw/odi/build/fuzz/oom-*
