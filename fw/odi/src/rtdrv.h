@@ -83,6 +83,7 @@ enum rt_call {
 	RT_MACFORCE_SET,
 	RT_MACFORCE_ST_SET,
 	RT_GPIO_DATA_SET,
+	RT_L2_LMISS_SET,
 	RT_NCALLS
 };
 
@@ -97,6 +98,12 @@ extern const struct rtcall rt_calls[RT_NCALLS];
 
 /* Switch ports (docs/custom-firmware.md): 0 LAN, 2 PON, 3 CPU. */
 enum { RT_PORT_LAN = 0, RT_PORT_PON = 2, RT_PORT_CPU = 3 };
+
+/* Lookup-miss type and rtk_action_t, from both diags: their parser
+ * (2IY3 4ed9b8) maps ip-mcast to type 0, and their action names table
+ * starts Forward, Drop, Trap to CPU. */
+enum { RT_LMISS_IPMC = 0 };
+enum { RT_ACTION_FORWARD = 0 };
 
 /* rtk_rate_storm_group_t, from diag's parser. */
 enum {
@@ -205,6 +212,7 @@ void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count);
 void rt_enc_l2_limact_set(uint8_t *buf, int port, int action);
 void rt_enc_l2_flush_set(uint8_t *buf, int enable);
 void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value);
+void rt_enc_l2_lmiss_set(uint8_t *buf, int port, int type, int action);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);
