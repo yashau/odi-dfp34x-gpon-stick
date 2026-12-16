@@ -34,8 +34,8 @@ static int addn(struct omci_argv *a, long long v)
 	return add(a, num);
 }
 
-void omci_versions(const struct cfg *c, const char *const env_ver[2],
-		   const char *etc_version, struct omci_vers *v)
+void omci_versions(const struct cfg *c, const char *const env_ver[2], const char *etc_version,
+		   struct omci_vers *v)
 {
 	static const char *const sw_def[] = { NULL, "V1R007C00S001", "V1.7.1", "V1.7.1" };
 	static const int omcc_def[] = { 0x80, 0x86, 0xa0, 0x80 };
@@ -58,7 +58,7 @@ void omci_versions(const struct cfg *c, const char *const env_ver[2],
 		snprintf(v->sw[i], sizeof(v->sw[i]), "%s", s);
 	}
 	v->omcc = cfg_int(c, K("omci.omcc_version")) ? (int)cfg_int(c, K("omci.omcc_version"))
-						      : omcc_def[mode];
+						     : omcc_def[mode];
 }
 
 static size_t cat(char *buf, size_t cap, size_t o, const char *s, size_t n)
@@ -72,8 +72,9 @@ static size_t cat(char *buf, size_t cap, size_t o, const char *s, size_t n)
 
 size_t omci_render_opt(const struct cfg *c, char *buf, size_t cap)
 {
-	static const char hdr[] = "# written by odi from omci.feature_options in odi.toml\n"
-				  "# CUSTOM_MODULE CUSTOM_NUMBER OPTION(HEX); 0 BDP, 1 RDP, 2 MC, 3 ME\n";
+	static const char hdr[] =
+	    "# written by odi from omci.feature_options in odi.toml\n"
+	    "# CUSTOM_MODULE CUSTOM_NUMBER OPTION(HEX); 0 BDP, 1 RDP, 2 MC, 3 ME\n";
 	int k = K("omci.feature_options");
 	size_t o = cat(buf, cap, 0, hdr, sizeof(hdr) - 1);
 	unsigned i;

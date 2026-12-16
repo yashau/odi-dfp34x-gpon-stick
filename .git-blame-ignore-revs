@@ -1,0 +1,6 @@
+# Formatting-only commits, skipped by GitHub's blame view and by
+# git blame --ignore-revs-file .git-blame-ignore-revs
+# (or git config blame.ignoreRevsFile .git-blame-ignore-revs).
+
+# odi: clang-format the tree
+0b683865da40b2cb452a642f5003f929c429326e

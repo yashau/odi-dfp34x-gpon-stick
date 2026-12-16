@@ -42,8 +42,8 @@ struct omci_vers {
 	int omcc;
 };
 
-void omci_versions(const struct cfg *c, const char *const env_ver[2],
-		   const char *etc_version, struct omci_vers *v);
+void omci_versions(const struct cfg *c, const char *const env_ver[2], const char *etc_version,
+		   struct omci_vers *v);
 
 /* The two files omci_app reads from /var/config at start.
  *

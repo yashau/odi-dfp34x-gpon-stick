@@ -3,6 +3,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,12 +15,23 @@
 
 /* The 13 keys omci_app reads (MAC_KEY .. OMCI_SW_VER2), then the three
  * the hsq plugin adds. */
-const char *const flash_keys[] = {
-	"MAC_KEY", "ELAN_MAC_ADDR", "PORT_REMAPPING", "OMCI_WAN_QOS_QUEUE_NUM", "OMCI_FAKE_OK",
-	"HW_HWVER", "PON_VENDOR_ID", "OMCI_TM_OPT", "OMCC_VER", "GPON_ONU_MODEL",
-	"OMCI_VENDOR_PRODUCT_CODE", "OMCI_SW_VER1", "OMCI_SW_VER2",
-	"GPON_SN", "HW_SERIAL_NO", "HW_CWMP_MANUFACTURER", NULL
-};
+const char *const flash_keys[] = { "MAC_KEY",
+				   "ELAN_MAC_ADDR",
+				   "PORT_REMAPPING",
+				   "OMCI_WAN_QOS_QUEUE_NUM",
+				   "OMCI_FAKE_OK",
+				   "HW_HWVER",
+				   "PON_VENDOR_ID",
+				   "OMCI_TM_OPT",
+				   "OMCC_VER",
+				   "GPON_ONU_MODEL",
+				   "OMCI_VENDOR_PRODUCT_CODE",
+				   "OMCI_SW_VER1",
+				   "OMCI_SW_VER2",
+				   "GPON_SN",
+				   "HW_SERIAL_NO",
+				   "HW_CWMP_MANUFACTURER",
+				   NULL };
 
 /* omci_app's built-in ELAN MAC, the Realtek SDK placeholder (also the
  * configd default). mac_check() accepts it without a MAC_KEY, so it is
@@ -78,12 +90,12 @@ int flash_get(const char *key, const struct cfg *c, const struct omci_vers *v,
 	if (!strcmp(key, "OMCC_VER"))
 		return puti(out, cap, key, v->omcc);
 	if (!strcmp(key, "OMCI_SW_VER1") || !strcmp(key, "OMCI_SW_VER2")) {
-		s = v->sw[key[11] == '2'];
+		s = v->sw[!strcmp(key, "OMCI_SW_VER2")];
 		return *s ? put(out, cap, key, s) : -1;
 	}
 	if (!strcmp(key, "ELAN_MAC_ADDR")) {
 		char hex[13];
-		int k;
+		size_t k;
 
 		s = cfg_str(c, K("identity.mac"));
 		if (!strcmp(s, "auto"))
@@ -112,13 +124,18 @@ int flash_get(const char *key, const struct cfg *c, const struct omci_vers *v,
 	return -1;
 }
 
-static void kmsg(const char *fmt, const char *a, const char *b)
+static void kmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static void kmsg(const char *fmt, ...)
 {
 	FILE *f = fopen("/dev/kmsg", "w");
+	va_list ap;
 
 	if (f) {
 		fputs("odi: ", f);
-		fprintf(f, fmt, a, b);
+		va_start(ap, fmt);
+		vfprintf(f, fmt, ap);
+		va_end(ap);
 		fputc('\n', f);
 		fclose(f);
 	}
@@ -237,7 +254,7 @@ static int flash_set(int argc, char **argv)
 	snprintf(line, sizeof(line), "%s=%s", argv[2], val);
 	fprintf(f, "%s\n", line);
 	fclose(f);
-	kmsg("flash set %s (RAM only, not saved)%s", line, "");
+	kmsg("flash set %s (RAM only, not saved)", line);
 	printf("%s\n", line);
 	return 0;
 }
@@ -255,7 +272,7 @@ int flash_main(int argc, char **argv)
 	if (argc >= 2 && (!strcmp(argv[1], "set") || !strcmp(argv[1], "sethw")))
 		return flash_set(argc, argv);
 	if (argc >= 2 && !strcmp(argv[1], "default")) {
-		kmsg("refused flash default %s%s", argc > 2 ? argv[2] : "", "");
+		kmsg("refused flash default %s", argc > 2 ? argv[2] : "");
 		fprintf(stderr, "flash: default is refused: odi.toml is the only settings store\n");
 		return 1;
 	}
