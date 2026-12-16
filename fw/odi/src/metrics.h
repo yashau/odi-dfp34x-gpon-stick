@@ -4,14 +4,14 @@
  *
  * http_parse() and metrics_render() are pure functions over buffers
  * (host tests, fuzzing); the rest is the socket, driven by
- * agent_wait()'s select. */
+ * agent_wait()'s poll. */
 #ifndef ODI_METRICS_H
 #define ODI_METRICS_H
 
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <sys/select.h>
+#include <poll.h>
 
 #include "events.h"
 
@@ -26,8 +26,13 @@
  * answer with. 200 only for GET /metrics with HTTP/1.0 or 1.1 and
  * well-formed headers; no body allowed. */
 enum {
-	HTTP_MORE = 0, HTTP_OK = 200, HTTP_BAD = 400, HTTP_NOT_FOUND = 404, HTTP_METHOD = 405,
-	HTTP_TOO_BIG = 431, HTTP_VERSION = 505
+	HTTP_MORE = 0,
+	HTTP_OK = 200,
+	HTTP_BAD = 400,
+	HTTP_NOT_FOUND = 404,
+	HTTP_METHOD = 405,
+	HTTP_TOO_BIG = 431,
+	HTTP_VERSION = 505
 };
 int http_parse(const char *buf, size_t len);
 
@@ -42,18 +47,18 @@ struct metrics_in {
 
 /* The exposition text (format 0.0.4); its length, or 0 if it did not
  * fit in cap. Unreadable values are left out, as SNMP leaves them. */
-size_t metrics_render(char *out, size_t cap, const struct metrics_in *m);
+size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m);
 
 /* A full response for status (body only with 200); its length. */
 size_t http_response(char *out, size_t cap, int status, const char *body, size_t blen);
 
 /* Daemon glue. sync: (re)open or close the listener from the applied
- * config; m stays referenced. fds: add our descriptors to the select
- * sets, returns the new max fd. io: serve what select reported (and
- * close a connection past its time). stop: close everything. */
+ * config; m stays referenced. pollfd: fill p with the one descriptor
+ * to wait on (fd -1 when none, and close a connection past its time).
+ * io: serve what poll reported in p. stop: close everything. */
 void metrics_sync(FILE *o, const struct metrics_in *m);
-int metrics_fds(fd_set *rf, fd_set *wf, int maxfd);
-void metrics_io(const fd_set *rf, const fd_set *wf);
+void metrics_pollfd(struct pollfd *p);
+void metrics_io(const struct pollfd *p);
 void metrics_stop(void);
 
 #endif

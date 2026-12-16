@@ -107,7 +107,7 @@ int http_parse(const char *buf, size_t len)
 
 			while (v < eol && (*v == ' ' || *v == '\t'))
 				v++;
-			if (eol - v != 1 || *v != '0')
+			if (v + 1 != eol || *v != '0')
 				return HTTP_BAD;
 		}
 	}
@@ -189,8 +189,8 @@ static void sample(struct out *o, const char *name, const char *label, long long
 	put(o, "\n");
 }
 
-static void metric(struct out *o, const char *name, const char *type, const char *help,
-		   long long v, int dec)
+static void metric(struct out *o, const char *name, const char *type, const char *help, long long v,
+		   int dec)
 {
 	head(o, name, type, help);
 	sample(o, name, "", v, dec);
@@ -206,19 +206,23 @@ static void label_value(struct out *o, const char *s)
 
 		if (c < 0x20 || c >= 0x7f)
 			continue;
-		b[0] = c == '\\' || c == '"' ? '\\' : (char)c;
-		b[1] = c == '\\' || c == '"' ? (char)c : 0;
-		b[2] = 0;
+		if (c == '\\' || c == '"') {
+			b[0] = '\\';
+			b[1] = *s;
+		} else {
+			b[0] = *s;
+			b[1] = 0;
+		}
 		put(o, b);
 	}
 }
 
 size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m)
 {
-	static const char *const alarms[8] = { "", "los", "lof", "lom", "sf", "sd", "tx_too_long",
-					       "tx_mismatch" };
-	static const char *const rstates[6] = { "", "idle", "stalled", "recovering", "blocked",
-						"disabled" };
+	static const char *const alarms[8] = { "",   "los", "lof",         "lom",
+					       "sf", "sd",  "tx_too_long", "tx_mismatch" };
+	static const char *const rstates[6] = { "",           "idle",    "stalled",
+						"recovering", "blocked", "disabled" };
 	const struct odi_stat *s = m->st;
 	struct out o = { buf, 0, cap, 0 };
 	char lab[48];
@@ -251,25 +255,27 @@ size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m)
 		}
 	}
 	if (s->link_rc == 0) {
-		metric(&o, "odi_gpon_signal_detect", "gauge", "Optical signal detected.", s->sd != 0, 0);
+		metric(&o, "odi_gpon_signal_detect", "gauge", "Optical signal detected.",
+		       s->sd != 0, 0);
 		metric(&o, "odi_gpon_sync", "gauge", "Downstream sync.", s->sync != 0, 0);
 	}
 	if (m->octets && !m->octets(m->octx, 0, &u))
 		metric(&o, "odi_gpon_receive_bytes_total", "counter",
 		       "Octets received on the PON port.", (long long)u, 0);
 	if (m->octets && !m->octets(m->octx, 1, &u))
-		metric(&o, "odi_gpon_transmit_bytes_total", "counter", "Octets sent on the PON port.",
-		       (long long)u, 0);
+		metric(&o, "odi_gpon_transmit_bytes_total", "counter",
+		       "Octets sent on the PON port.", (long long)u, 0);
 	if (s->rec_state > 0 && s->rec_state < 6) {
-		head(&o, "odi_gpon_recovery_state", "gauge", "PON stall recovery state (pon.recovery).");
+		head(&o, "odi_gpon_recovery_state", "gauge",
+		     "PON stall recovery state (pon.recovery).");
 		for (t = 1; t < 6; t++) {
 			snprintf(lab, sizeof(lab), "{state=\"%s\"}", rstates[t]);
 			sample(&o, "odi_gpon_recovery_state", lab, s->rec_state == t, 0);
 		}
 	}
 	metric(&o, "odi_gpon_recovery_actions_total", "counter",
-	       "PON stall recovery actions (omci_app restarts, PON re-activations).", s->rec_actions,
-	       0);
+	       "PON stall recovery actions (omci_app restarts, PON re-activations).",
+	       s->rec_actions, 0);
 
 	if (s->optics_rc == 0) {
 		metric(&o, "odi_optics_temperature_celsius", "gauge", "Transceiver temperature.",
@@ -287,8 +293,8 @@ size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m)
 	       "omci_app restarts by odi daemon's supervision.", s->omci_restarts, 0);
 	metric(&o, "odi_config_rollbacks_total", "counter", "Config applies rolled back.",
 	       s->cfg_rollbacks, 0);
-	metric(&o, "odi_host_link_dropped", "gauge", "odi took the SFP host link down (pon.link_drop).",
-	       s->link_dropped != 0, 0);
+	metric(&o, "odi_host_link_dropped", "gauge",
+	       "odi took the SFP host link down (pon.link_drop).", s->link_dropped != 0, 0);
 	if (s->bank_running >= 0 || s->bank_committed >= 0) {
 		head(&o, "odi_firmware_bank", "gauge", "Firmware bank, running and committed.");
 		if (s->bank_running >= 0)
@@ -301,19 +307,23 @@ size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m)
 
 size_t http_response(char *out, size_t cap, int status, const char *body, size_t blen)
 {
-	const char *reason = status == HTTP_OK ? "OK" : status == HTTP_NOT_FOUND ? "Not Found" :
-			     status == HTTP_METHOD ? "Method Not Allowed" :
-			     status == HTTP_TOO_BIG ? "Request Header Fields Too Large" :
-			     status == HTTP_VERSION ? "HTTP Version Not Supported" :
-			     status == 500 ? "Internal Server Error" : "Bad Request";
+	const char *reason = status == HTTP_OK          ? "OK"
+			     : status == HTTP_NOT_FOUND ? "Not Found"
+			     : status == HTTP_METHOD    ? "Method Not Allowed"
+			     : status == HTTP_TOO_BIG   ? "Request Header Fields Too Large"
+			     : status == HTTP_VERSION   ? "HTTP Version Not Supported"
+			     : status == 500            ? "Internal Server Error"
+							: "Bad Request";
 	int n;
 
 	if (status != HTTP_OK)
 		blen = 0;
 	n = snprintf(out, cap,
-		     "HTTP/1.1 %d %s\r\n%sContent-Length: %lu\r\nConnection: close\r\n%s\r\n", status,
-		     reason, status == HTTP_OK ? "Content-Type: text/plain; version=0.0.4; "
-						 "charset=utf-8\r\n" : "",
+		     "HTTP/1.1 %d %s\r\n%sContent-Length: %lu\r\nConnection: close\r\n%s\r\n",
+		     status, reason,
+		     status == HTTP_OK ? "Content-Type: text/plain; version=0.0.4; "
+					 "charset=utf-8\r\n"
+				       : "",
 		     (unsigned long)blen, status == HTTP_METHOD ? "Allow: GET\r\n" : "");
 	if (n < 0 || (size_t)n + blen > cap)
 		return 0;
@@ -419,28 +429,23 @@ static int allowed(uint32_t src)
 	return n == 0;
 }
 
-int metrics_fds(fd_set *rf, fd_set *wf, int maxfd)
+void metrics_pollfd(struct pollfd *p)
 {
 	if (cfd >= 0 && ms() >= deadline)
 		client_close();
-	if (cfd >= 0) {
-		FD_SET(cfd, writing ? wf : rf);
-		return cfd > maxfd ? cfd : maxfd;
-	}
-	if (lfd >= 0) {
-		FD_SET(lfd, rf);
-		return lfd > maxfd ? lfd : maxfd;
-	}
-	return maxfd;
+	p->fd = cfd >= 0 ? cfd : lfd;
+	p->events = cfd >= 0 && writing ? POLLOUT : POLLIN;
+	p->revents = 0;
 }
 
+/* EAGAIN only: on Linux EWOULDBLOCK is the same number. */
 static void flush_out(void)
 {
 	while (opos < olen) {
 		ssize_t n = send(cfd, out + opos, olen - opos, MSG_DONTWAIT | MSG_NOSIGNAL);
 
 		if (n < 0) {
-			if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+			if (errno != EAGAIN && errno != EINTR)
 				client_close();
 			return;
 		}
@@ -464,13 +469,16 @@ static void answer(int status)
 		flush_out();
 }
 
-void metrics_io(const fd_set *rf, const fd_set *wf)
+void metrics_io(const struct pollfd *p)
 {
+	/* POLLERR/POLLHUP: let recv or send find out what happened */
+	int ready = p->fd >= 0 && (p->revents & (p->events | POLLERR | POLLHUP));
+
 	if (cfd < 0) {
-		struct sockaddr_in from;
+		struct sockaddr_in from = { 0 };
 		socklen_t fl = sizeof(from);
 
-		if (lfd < 0 || !FD_ISSET(lfd, rf))
+		if (lfd < 0 || p->fd != lfd || !ready)
 			return;
 		cfd = accept4(lfd, (struct sockaddr *)&from, &fl, SOCK_NONBLOCK | SOCK_CLOEXEC);
 		if (cfd < 0)
@@ -486,15 +494,15 @@ void metrics_io(const fd_set *rf, const fd_set *wf)
 		return; /* its request arrives on a later wake-up */
 	}
 	if (writing) {
-		if (FD_ISSET(cfd, wf))
+		if (p->fd == cfd && ready)
 			flush_out();
 		return;
 	}
-	if (FD_ISSET(cfd, rf)) {
+	if (p->fd == cfd && ready) {
 		ssize_t n = recv(cfd, req + rlen, sizeof(req) - rlen, MSG_DONTWAIT);
 		int st;
 
-		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
 			client_close();
 			return;
 		}

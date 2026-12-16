@@ -20,9 +20,11 @@ odiMIB MODULE-IDENTITY
         firmware: the GPON state and alarms, the optics (DOM), and odi
         itself, with notifications for every failure.
 
-        The enterprise number 32473 is IANA's Private Enterprise Number
-        reserved for documentation (RFC 5612). It is a placeholder, not
-        a registration: change it here and in ODI_PEN
+        The enterprise number 1187710599 is an unregistered private
+        number, not an IANA Private Enterprise Number: a random value
+        far above the assigned range, chosen so that a collision is
+        practically impossible, and below 2^31 because net-snmp's MIB
+        parser misreads larger sub-identifiers. Change it here and in ODI_PEN
         (fw/odi/src/snmp_mib.h) together.
 
         Values read through the Realtek RTDRV interface are unverified
@@ -36,7 +38,7 @@ odiMIB MODULE-IDENTITY
     REVISION "202612150000Z"
     DESCRIPTION
         "First version."
-    ::= { enterprises 32473 }
+    ::= { enterprises 1187710599 }
 
 odiObjects       OBJECT IDENTIFIER ::= { odiMIB 1 }
 odiNotifications OBJECT IDENTIFIER ::= { odiMIB 2 }
