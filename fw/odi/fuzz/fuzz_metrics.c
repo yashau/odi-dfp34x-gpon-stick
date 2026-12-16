@@ -48,7 +48,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	FUZZ_ASSERT(known(st));
 	if (st == HTTP_OK)
 		FUZZ_ASSERT(len > 21 && !memcmp(req, "GET /metrics HTTP/1.", 20));
-	n = http_response(out, sizeof(out), st, "x\n", 2);
+	memcpy(out + HTTP_HEAD_MAX, "x\n", 2);
+	n = http_response(out, sizeof(out), st, 2);
 	FUZZ_ASSERT(n > 12 && n <= sizeof(out) && !memcmp(out, "HTTP/1.1 ", 9));
 	free(req);
 	return 0;
