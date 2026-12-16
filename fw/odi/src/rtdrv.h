@@ -39,10 +39,11 @@ enum rt_call {
 	RT_STAT_GET, RT_PVID_GET, RT_METER_GET, RT_METER_MODE_GET,
 	RT_STORM_PORT_GET, RT_STORM_IDX_GET, RT_STORM_EN_GET, RT_MAXPKT_GET,
 	RT_DEVINFO, RT_RG_INIT_GET, RT_RG_INTF_FIND, RT_PORT_ADMIN_GET,
+	RT_MACFORCE_GET, RT_MACFORCE_ST_GET,
 	/* sets */
 	RT_CDR_RESET, RT_STAT_RESET, RT_METER_SET, RT_METER_MODE_SET,
 	RT_STORM_PORT_SET, RT_STORM_IDX_SET, RT_STORM_EN_SET, RT_MAXPKT_SET,
-	RT_PORT_ADMIN_SET,
+	RT_PORT_ADMIN_SET, RT_MACFORCE_SET, RT_MACFORCE_ST_SET,
 	RT_NCALLS
 };
 
@@ -96,6 +97,21 @@ void rt_enc_storm_port_set(uint8_t *buf, int port, int type, int enable);
 void rt_enc_storm_idx_set(uint8_t *buf, int port, int type, int idx);
 void rt_enc_storm_en_set(uint8_t *buf, const uint8_t en[RT_STORM_NTYPES]);
 void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len);
+/* rtk_port_macAbility_t: 11 words, indexed by RT_MA_*. */
+enum { RT_MA_SPEED, RT_MA_DUPLEX, RT_MA_FIBER, RT_MA_LINK, RT_MA_TXFC, RT_MA_RXFC,
+       RT_MA_NWAY, RT_MA_MASTER, RT_MA_FAULT, RT_MA_LPI100, RT_MA_LPIGIGA, RT_MACAB_WORDS };
+struct rt_macab {
+	uint32_t w[RT_MACAB_WORDS];
+};
+/* speed codes, from the 2C3 diag's mac-force parser */
+enum { RT_SPEED_10, RT_SPEED_100, RT_SPEED_1000, RT_SPEED_500, RT_SPEED_10G,
+       RT_SPEED_2500, RT_SPEED_5G, RT_SPEED_2500L, RT_SPEED_5GL };
+void rt_enc_macforce_get(uint8_t *buf, int port);
+void rt_dec_macforce(const uint8_t *buf, struct rt_macab *m);
+void rt_enc_macforce_set(uint8_t *buf, int port, const struct rt_macab *m);
+void rt_enc_macforce_st_get(uint8_t *buf, int port);
+uint32_t rt_dec_macforce_st(const uint8_t *buf);
+void rt_enc_macforce_st_set(uint8_t *buf, int port, int enable);
 void rt_enc_port_admin_get(uint8_t *buf, int port);
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
 

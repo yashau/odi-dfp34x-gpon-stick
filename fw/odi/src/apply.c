@@ -176,6 +176,55 @@ int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 	return 0;
 }
 
+int port_forced(const struct cfg *c)
+{
+	return strcmp(cfg_str(c, K("host.speed")), "auto") ||
+	       strcmp(cfg_str(c, K("host.duplex")), "auto") ||
+	       strcmp(cfg_str(c, K("host.flow_control")), "auto");
+}
+
+/* host.speed/duplex/flow_control: all auto = the MAC is not forced
+ * (stock never forces it); otherwise read-modify-write of the forced
+ * ability (as the 2C3 diag's `port set mac-force` does), link up and
+ * no N-way, then force on. */
+int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
+{
+	static const uint32_t speeds[] = { RT_SPEED_1000, RT_SPEED_1000, RT_SPEED_100, RT_SPEED_10 };
+	const char *fc = cfg_str(c, K("host.flow_control"));
+	uint8_t buf[RT_BUF_MAX];
+	struct rt_macab m;
+	int rc, sp;
+
+	if (!port_forced(c)) {
+		rt_enc_macforce_st_set(buf, RT_PORT_LAN, 0);
+		if ((rc = rt_do_set(rt, RT_MACFORCE_ST_SET, buf)))
+			return rtfail(out, "rtk_port_macForceAbilityState_set", rc);
+		fprintf(out, "  host port not forced (auto)\n");
+		return 0;
+	}
+	rt_enc_macforce_get(buf, RT_PORT_LAN);
+	if ((rc = rt_do_get(&rt->ro, RT_MACFORCE_GET, buf)))
+		return rtfail(out, "rtk_port_macForceAbility_get", rc);
+	rt_dec_macforce(buf, &m);
+	sp = enum_index(en_host_speed, cfg_str(c, K("host.speed")));
+	m.w[RT_MA_SPEED] = speeds[sp < 0 ? 0 : sp];
+	m.w[RT_MA_DUPLEX] = strcmp(cfg_str(c, K("host.duplex")), "half") != 0;
+	if (strcmp(fc, "auto"))
+		m.w[RT_MA_TXFC] = m.w[RT_MA_RXFC] = !strcmp(fc, "on");
+	m.w[RT_MA_LINK] = 1;
+	m.w[RT_MA_NWAY] = 0;
+	rt_enc_macforce_set(buf, RT_PORT_LAN, &m);
+	if ((rc = rt_do_set(rt, RT_MACFORCE_SET, buf)))
+		return rtfail(out, "rtk_port_macForceAbility_set", rc);
+	rt_enc_macforce_st_set(buf, RT_PORT_LAN, 1);
+	if ((rc = rt_do_set(rt, RT_MACFORCE_ST_SET, buf)))
+		return rtfail(out, "rtk_port_macForceAbilityState_set", rc);
+	fprintf(out, "  host port forced: %s Mb/s %s duplex, pause %s (ABI unverified)\n",
+		sp <= 1 ? "1000" : en_host_speed[sp], m.w[RT_MA_DUPLEX] ? "full" : "half",
+		m.w[RT_MA_TXFC] ? "on" : "off");
+	return 0;
+}
+
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out)
 {
 	struct mgmt m;
@@ -261,6 +310,8 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		bad += apply_storm(to, &hw->rt, out) != 0;
 	if (HAS(BK_MAXFRAME))
 		bad += apply_maxframe(to, &hw->rt, out) != 0;
+	if (HAS(BK_PORT))
+		bad += apply_port(to, &hw->rt, out) != 0;
 	if (HAS(BK_SSHKEYS))
 		bad += apply_sshkeys(to, out) != 0;
 	if (HAS(BK_MGMT))

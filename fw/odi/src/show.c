@@ -207,6 +207,35 @@ static void reboot_line(FILE *out)
 	fprintf(out, "%-12sneeded for: %s\n", "reboot", buf);
 }
 
+/* The host port MAC: forced or not, and the forced ability. */
+static void host_port_line(const struct hw_ro *h, FILE *out)
+{
+	static const char *const speed[] = { "10", "100", "1000", "500", "10000", "2500" };
+	uint8_t b[RT_BUF_MAX];
+	struct rt_macab m;
+	int rc;
+
+	rt_enc_macforce_st_get(b, RT_PORT_LAN);
+	if ((rc = rt_do_get(&h->rt, RT_MACFORCE_ST_GET, b))) {
+		fprintf(out, "%-12s(%s)\n", "host port", rterr(rc));
+		return;
+	}
+	if (!rt_dec_macforce_st(b)) {
+		fprintf(out, "%-12snot forced%s\n", "host port", UNV(RT_MACFORCE_ST_GET));
+		return;
+	}
+	rt_enc_macforce_get(b, RT_PORT_LAN);
+	if ((rc = rt_do_get(&h->rt, RT_MACFORCE_GET, b))) {
+		fprintf(out, "%-12sforced (%s)\n", "host port", rterr(rc));
+		return;
+	}
+	rt_dec_macforce(b, &m);
+	fprintf(out, "%-12sforced %s Mb/s %s duplex, pause tx %s rx %s, link %s%s\n", "host port",
+		m.w[RT_MA_SPEED] < 6 ? speed[m.w[RT_MA_SPEED]] : "?",
+		m.w[RT_MA_DUPLEX] ? "full" : "half", m.w[RT_MA_TXFC] ? "on" : "off",
+		m.w[RT_MA_RXFC] ? "on" : "off", m.w[RT_MA_LINK] ? "up" : "down", UNV(RT_MACFORCE_GET));
+}
+
 int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 {
 	char buf[128];
@@ -219,6 +248,7 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 		snprintf(buf, sizeof(buf), "(not readable)");
 	fprintf(out, "%-12s%s (configured %s)\n", "host serdes", buf,
 		cfg_str(applied, K("host.sds_mode")));
+	host_port_line(h, out);
 	fprintf(out, "%-12s%s", "management", cfg_str(applied, K("management.address")));
 	if (cfg_int(applied, K("management.vlan")))
 		fprintf(out, " on br0.%lld\n", cfg_int(applied, K("management.vlan")));
@@ -453,6 +483,20 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 		snprintf(diag, sizeof(diag), "diag switch get max-pkt-len port %d", port);
 		if (!pcall(h, RT_MAXPKT_GET, b, args, diag, verbose, out))
 			fprintf(out, "    value len=%u (@0x24c)\n", rt_dec_maxpkt(b));
+	}
+	rt_enc_macforce_st_get(b, RT_PORT_LAN);
+	if (!pcall(h, RT_MACFORCE_ST_GET, b, "port 0", "diag port get mac-force port 0 (2C3: Force)",
+		   verbose, out))
+		fprintf(out, "    value state=%u (@0x18)\n", rt_dec_macforce_st(b));
+	rt_enc_macforce_get(b, RT_PORT_LAN);
+	if (!pcall(h, RT_MACFORCE_GET, b, "port 0", "diag port get mac-force port 0 (2C3)", verbose,
+		   out)) {
+		struct rt_macab m;
+
+		rt_dec_macforce(b, &m);
+		fprintf(out, "    value speed=%u duplex=%u fiber=%u link=%u txfc=%u rxfc=%u nway=%u "
+			     "(@0xcc..)\n", m.w[RT_MA_SPEED], m.w[RT_MA_DUPLEX], m.w[RT_MA_FIBER],
+			m.w[RT_MA_LINK], m.w[RT_MA_TXFC], m.w[RT_MA_RXFC], m.w[RT_MA_NWAY]);
 	}
 	rt_enc(b, RT_DEVINFO);
 	if (!pcall(h, RT_DEVINFO, b, "", NULL, verbose, out))
