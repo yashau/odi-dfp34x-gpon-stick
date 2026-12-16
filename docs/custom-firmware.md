@@ -884,9 +884,13 @@ definite lengths of at most 2 bytes, integers that fit their type, OIDs of
 at most 32 arcs, at most 16 varbinds, nothing after the message;
 GetBulk max-repetitions is capped at 64 and the response at 1472 bytes.
 
-The enterprise arc is **1.3.6.1.4.1.32473**, IANA's Private Enterprise
-Number for documentation (RFC 5612): a placeholder, not a registration
-(one constant, `ODI_PEN` in `fw/odi/src/snmp_mib.h`, and the MIB).
+The enterprise arc is **1.3.6.1.4.1.1187710599**. It is an unregistered
+private number, not an IANA Private Enterprise Number: a random value far
+above the assigned range, chosen so that a collision is practically
+impossible. It is below 2^31 because net-snmp's MIB parser (5.9.4)
+sign-extends larger sub-identifiers, so `snmpwalk`, `snmptrapd` and tools
+built on net-snmp could not resolve ODI-MIB names. One constant, `ODI_PEN`
+in `fw/odi/src/snmp_mib.h`, and the MIB.
 
 Cost: 29 KB of MIPS code (the stripped binary grows from 220,000 to
 249,560 bytes: text +27 KB, `.data` +0.9 KB) and 7 KB of `.bss`: 1.5 KB of
@@ -1452,18 +1456,27 @@ Settled by the owner:
    must be enough on its own.
 9. **Built images are never published.** The repository ships the sources and
    the build script only.
+10. **The SNMP enterprise number is 1187710599**, an unregistered private
+    number, not an IANA Private Enterprise Number: a random value far above
+    the assigned range, so a collision is practically impossible. No IANA
+    registration. It is the first pick, 3335194247, with the top bit cleared:
+    net-snmp's MIB parser sign-extends sub-identifiers of 2^31 and over,
+    so net-snmp tools could not resolve ODI-MIB names
+    ([SNMP and events](#snmp-and-events)).
+11. **The host link drop stays off by default**, with a 10 s grace and a
+    30 s hold-down when enabled ([Host link drop](#host-link-drop)).
 
 Settled by the coordinator (technical):
 
-10. **`host.sds_mode` defaults to `sgmii-mac`** (3), what the stock 2IY3 XML
+12. **`host.sds_mode` defaults to `sgmii-mac`** (3), what the stock 2IY3 XML
     ships and what the owner's stick links with in a MikroTik cage.
     `odi import` takes the stick's own `LAN_SDS_MODE` over any default.
-11. **SerDes modes 4–6 stay as `mode4`..`mode6`** until a stick shows what
+13. **SerDes modes 4–6 stay as `mode4`..`mode6`** until a stick shows what
     they do.
-12. **Management is on `br0` only** for now. The RG LAN interface update
+14. **Management is on `br0` only** for now. The RG LAN interface update
     comes once its layout is verified on a stick (Todo above; `odi probe`
     captures it).
-13. **Storm control covers the LAN and PON ports only.**
+15. **Storm control covers the LAN and PON ports only.**
 
 ## Building
 
