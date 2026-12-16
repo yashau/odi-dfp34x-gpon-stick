@@ -366,8 +366,14 @@ static int init_steps(const struct hw *h, FILE *o)
 }
 
 /* odi init's output goes to the console and, line by line, to the
- * kernel log, where odi daemon finds it (the daemon starts after). */
+ * kernel log, where odi daemon finds it (the daemon starts after).
+ * The stream's buffer is ours (tee_io): glibc formats into it and hands
+ * tee_write exactly the bytes it wrote. With glibc's own malloc'd
+ * buffer MemorySanitizer cannot see those writes (libc is not
+ * instrumented) and reports every byte as uninitialised; the format
+ * arguments are still checked by its printf interceptors. */
 static FILE *tee_out;
+static char tee_io[1024];
 static char tee_buf[480];
 static size_t tee_n;
 
@@ -403,7 +409,7 @@ int odi_init(const struct hw *h, FILE *out)
 	if (!(o = fopencookie(NULL, "w", io)))
 		o = out;
 	else
-		setvbuf(o, NULL, _IOLBF, 0);
+		setvbuf(o, tee_io, _IOLBF, sizeof(tee_io));
 	rc = init_steps(h, o);
 	/* The guard reboots a trial boot at once for anything but 0. */
 	fflush(o);
