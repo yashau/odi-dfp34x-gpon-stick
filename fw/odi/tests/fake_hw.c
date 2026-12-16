@@ -163,6 +163,12 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 	if (k == RT_PORT_ADMIN_SET && rt_be32((const uint8_t *)buf) == RT_PORT_LAN)
 		fake.port_down = !rt_be32((const uint8_t *)buf + 0x18);
 	logf_("set %d len %u", opt, len);
+	if (k == RT_GPIO_DATA_SET) {
+		logf_("gpio pin %u databit %u", rt_be32((const uint8_t *)buf),
+		      rt_be32((const uint8_t *)buf + 12));
+		if (getenv("FAKE_GPIO_FAIL"))
+			return 3; /* an RT_ERR code */
+	}
 	return fake.set_rc;
 }
 
