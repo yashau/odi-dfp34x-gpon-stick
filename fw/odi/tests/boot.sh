@@ -109,6 +109,10 @@ has 'bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01' "$T/log"
 has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p pl&m -l user1 .*-iot_vid 100 ' "$T/log"
 has 'omci_app started' "$T/out"
 has 'done, 0 failures' "$T/out"
+# stock startup's laser pin writes: TX power (0), then TX disable (13),
+# both cleared, after omci_app starts (boot.c)
+order=$(grep -n 'omci_restart\|gpio pin' "$T/log" | cut -d: -f2- | sed 's/^omci_restart .*/omci/' | tr '\n' ,)
+if [ "$order" = "omci,gpio pin 0 databit 0,gpio pin 13 databit 0," ]; then ok; else bad "laser pins: $order"; fi
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
 has '^0 00000080 3$' "$T/cfg/omci_custom_opt.conf"
 has '^3 00100000 c$' "$T/cfg/omci_custom_opt.conf"
@@ -508,6 +512,13 @@ has 'failed' "$T/out"
 ln -s "$ODI" "$T/nv"
 "$T/nv" setenv sw_tryactive 0 >"$T/out" 2>&1
 if [ $? = 1 ]; then ok; else bad "nv setenv sw_tryactive not refused"; fi
+
+# -- a laser pin write that fails is critical: console, kernel log, exit 1
+reboot
+FAKE_GPIO_FAIL=1 run 1 init
+has 'CRIT: rtk_gpio_databit_set pin 0' "$T/out"
+has 'CRIT: rtk_gpio_databit_set pin 13' "$T/out"
+has 'write /dev/kmsg <2>odi: rtk_gpio_databit_set pin 13' "$T/log"
 
 echo "boot: $n checks, $fails failed"
 [ "$fails" = 0 ]

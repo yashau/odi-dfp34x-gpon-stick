@@ -81,6 +81,7 @@ enum rt_call {
 	RT_L2_FLUSH_SET,
 	RT_MACFORCE_SET,
 	RT_MACFORCE_ST_SET,
+	RT_GPIO_DATA_SET,
 	RT_NCALLS
 };
 
@@ -201,6 +202,7 @@ void rt_enc_l2_limit_get(uint8_t *buf, enum rt_call c, int port); /* LIMIT_GET, 
 void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count);
 void rt_enc_l2_limact_set(uint8_t *buf, int port, int action);
 void rt_enc_l2_flush_set(uint8_t *buf, int enable);
+void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);
