@@ -77,7 +77,7 @@ static void test_ring(void)
 	CHECK(ring_get(&r, &pos, &b, NULL) == 0);
 	rec(&a, 7, 3);
 	strcpy(a.msgid, "gpon");
-	strcpy(a.sd, "[gpon state=\"O5\" prev=\"O4\"]");
+	strcpy(a.sd, "[gpon@1187710599 state=\"O5\" prev=\"O4\"]");
 	ring_put(&r, &a);
 	CHECK(ring_get(&r, &pos, &b, NULL) == 1);
 	CHECK(b.pri == a.pri && b.tq == a.tq && b.real_us == a.real_us && b.mono_ms == 7);
@@ -225,7 +225,7 @@ static void ev(struct lrec *r, int tq)
 	strcpy(r->app, "odi");
 	strcpy(r->procid, "321");
 	strcpy(r->msgid, "gpon");
-	strcpy(r->sd, "[gpon state=\"O2\" prev=\"O5\"]");
+	strcpy(r->sd, "[gpon@1187710599 state=\"O2\" prev=\"O5\"]");
 	strcpy(r->msg, "PON state O5 operation -> O2 standby");
 }
 
@@ -236,35 +236,38 @@ static void test_fmt(void)
 
 	ev(&r, LT_SYNCED);
 	log_fmt5424(&r, "stick1", out, sizeof(out));
-	CHECK_STR(out, "<29>1 2025-12-16T10:00:00.123456Z stick1 odi 321 gpon "
-		       "[gpon state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
+	CHECK_STR(
+	    out, "<29>1 2025-12-16T10:00:00.123456Z stick1 odi 321 gpon "
+		 "[gpon@1187710599 state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
 	log_fmt3164(&r, "stick1", out, sizeof(out));
 	CHECK_STR(out, "<29>Dec 16 10:00:00 stick1 odi[321]: PON state O5 operation -> O2 standby "
-		       "[gpon state=\"O2\" prev=\"O5\"]");
+		       "[gpon@1187710599 state=\"O2\" prev=\"O5\"]");
 	log_fmt_local(&r, out, sizeof(out));
-	CHECK_STR(out, "2025-12-16 10:00:00 daemon.notice odi[321]: [gpon state=\"O2\" "
+	CHECK_STR(out, "2025-12-16 10:00:00 daemon.notice odi[321]: [gpon@1187710599 state=\"O2\" "
 		       "prev=\"O5\"] "
 		       "PON state O5 operation -> O2 standby");
 
 	/* before the first sync: nil timestamp, uptime */
 	ev(&r, 0);
 	log_fmt5424(&r, "stick1", out, sizeof(out));
-	CHECK_STR(out, "<29>1 - stick1 odi 321 gpon [gpon state=\"O2\" prev=\"O5\"]"
+	CHECK_STR(out, "<29>1 - stick1 odi 321 gpon [gpon@1187710599 state=\"O2\" prev=\"O5\"]"
 		       "[timeQuality tzKnown=\"1\" isSynced=\"0\"][meta sysUpTime=\"1234\"] "
 		       "PON state O5 operation -> O2 standby");
 	log_fmt3164(&r, "stick1", out, sizeof(out));
 	CHECK_STR(out, "<29>Jan  1 00:00:12 stick1 odi[321]: [12.345] PON state O5 operation -> "
-		       "O2 standby [gpon state=\"O2\" prev=\"O5\"]");
+		       "O2 standby [gpon@1187710599 state=\"O2\" prev=\"O5\"]");
 	log_fmt_local(&r, out, sizeof(out));
-	CHECK_STR(out, "[   12.345] daemon.notice odi[321]: [gpon state=\"O2\" prev=\"O5\"] "
-		       "PON state O5 operation -> O2 standby");
+	CHECK_STR(out,
+		  "[   12.345] daemon.notice odi[321]: [gpon@1187710599 state=\"O2\" prev=\"O5\"] "
+		  "PON state O5 operation -> O2 standby");
 	/* restored from the fake-hwclock: an estimate, still unsynced */
 	ev(&r, LT_RESTORED);
 	log_fmt5424(&r, "stick1", out, sizeof(out));
 	CHECK(!strncmp(out, "<29>1 - stick1 odi 321 gpon ", 28));
 	log_fmt_local(&r, out, sizeof(out));
-	CHECK_STR(out, "~2025-12-16 10:00:00 [   12.345] daemon.notice odi[321]: "
-		       "[gpon state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
+	CHECK_STR(
+	    out, "~2025-12-16 10:00:00 [   12.345] daemon.notice odi[321]: "
+		 "[gpon@1187710599 state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
 
 	/* a kernel line: nil fields, no SD */
 	memset(&r, 0, sizeof(r));
@@ -352,12 +355,13 @@ static void test_parse(void)
 	log_parse_local("<13>x[12: y", 11, &r); /* no closing bracket: all text */
 	CHECK(!r.app[0]);
 	/* RFC 5424, as odi_log() sends it */
-	log_parse_local("<29>1 - - odi 77 ntp [ntp offset=\"+0.1\" x=\"a\\]b\"] synced", 56, &r);
+	log_parse_local("<29>1 - - odi 77 ntp [ntp@1187710599 offset=\"+0.1\" x=\"a\\]b\"] synced",
+			67, &r);
 	CHECK(r.pri == 29);
 	CHECK_STR(r.app, "odi");
 	CHECK_STR(r.procid, "77");
 	CHECK_STR(r.msgid, "ntp");
-	CHECK_STR(r.sd, "[ntp offset=\"+0.1\" x=\"a\\]b\"]");
+	CHECK_STR(r.sd, "[ntp@1187710599 offset=\"+0.1\" x=\"a\\]b\"]");
 	CHECK_STR(r.msg, "synced");
 	log_parse_local("<29>1 2025-12-16T10:00:00Z h app - - - \xef\xbb\xbfhi", 45, &r);
 	CHECK_STR(r.app, "app");
@@ -381,12 +385,12 @@ static void test_parse(void)
 		log_parse_kmsg(b, &r, &kts);
 	}
 
-	/* SD-IDs are name; SD values are escaped */
+	/* SD-IDs are name@1187710599; SD values are escaped */
 	sd[0] = 0;
 	log_sd(sd, sizeof(sd), "x", "k", "a\"b\\c]d", "n", "1", NULL);
-	CHECK_STR(sd, "[x k=\"a\\\"b\\\\c\\]d\" n=\"1\"]");
-	/* SD values are escaped */
-	CHECK_STR(sd, "[x k=\"a\\\"b\\\\c\\]d\" n=\"1\"]"); /* did not fit: unchanged */
+	CHECK_STR(sd, "[x@1187710599 k=\"a\\\"b\\\\c\\]d\" n=\"1\"]");
+	log_sd(sd, sizeof(sd), "y", "long", "0123456789012345678901234567890123456789", NULL);
+	CHECK_STR(sd, "[x@1187710599 k=\"a\\\"b\\\\c\\]d\" n=\"1\"]"); /* did not fit: unchanged */
 }
 
 static struct lrec sunk;
@@ -414,7 +418,7 @@ static void test_odi_log(void)
 	CHECK(nsunk == 1);
 	CHECK(sunk.pri == (LF_DAEMON << 3 | LS_NOTICE));
 	CHECK_STR(sunk.msgid, "gpon");
-	CHECK_STR(sunk.sd, "[gpon state=\"O5\"]");
+	CHECK_STR(sunk.sd, "[gpon@1187710599 state=\"O5\"]");
 	CHECK_STR(sunk.msg, "state 5");
 	odi_log(LS_INFO, NULL, "[not sd", "x");
 	CHECK(!sunk.sd[0]); /* malformed SD is dropped, the line kept */
@@ -440,7 +444,7 @@ static void test_odi_log(void)
 		CHECK_STR(r.app, "odi");
 		CHECK(atoi(r.procid) == (int)getpid());
 		CHECK_STR(r.msgid, "ntp");
-		CHECK_STR(r.sd, "[gpon state=\"O5\"]");
+		CHECK_STR(r.sd, "[gpon@1187710599 state=\"O5\"]");
 		CHECK_STR(r.msg, "no reply from x.example");
 	}
 	close(fd);
@@ -683,7 +687,7 @@ static void test_dns_client(void)
 	CHECK(dns_get(&d, "short.example.org", &a, 500000, &why) == 1);
 	n = fake_query(srv, q, &from);
 	m = answer(b, q, (size_t)(n > 0 ? n : 0), 0);
-	b[n + 9] = 5;  /* CNAME TTL 600 -> 5 */
+	b[n + 9] = 5; /* CNAME TTL 600 -> 5 */
 	b[n + 8] = 0;
 	sendto(srv, b, m, 0, (struct sockaddr *)&from, sizeof(from));
 	client_input(&d, 500000);
@@ -728,8 +732,8 @@ static void reply(unsigned char *p, const unsigned char orig[8], long long t2, l
 	memset(p, 0, NTP_PACKET);
 	p[0] = 0 << 6 | 4 << 3 | 4;
 	p[1] = 2;
-	put32(p + 4, 0x00000800);  /* root delay 1/32 s */
-	put32(p + 8, 0x00000400);  /* root dispersion */
+	put32(p + 4, 0x00000800); /* root delay 1/32 s */
+	put32(p + 8, 0x00000400); /* root dispersion */
 	memcpy(p + 12, "\xc0\x00\x02\x01", 4);
 	memcpy(p + 24, orig, 8);
 	us_to_ntp(t2, &s, &f);
@@ -860,7 +864,7 @@ void test_clock(void)
 	CHECK(clock_should_save(TS_SYNCED, 1765879200, 1765879200 + 3600, 1)); /* file ahead */
 	CHECK(!clock_should_save(TS_RESTORED, 1765879200, 1765879200 + 3600, 1));
 	CHECK(clock_should_save(TS_RESTORED, 1765879200, 1765879200 - 5, 0)); /* a reboot */
-	CHECK(!clock_should_save(TS_SYNCED, 1765879200, 1765879200, 0));      /* the same value */
+	CHECK(!clock_should_save(TS_SYNCED, 1765879200, 1765879200, 0)); /* the same value */
 	CHECK(!clock_should_save(TS_SYNCED, 100, -1, 0)); /* 1970 is never saved */
 
 	tmpdir(dir, sizeof(dir), "odi-clock");

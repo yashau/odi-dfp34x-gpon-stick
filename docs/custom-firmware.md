@@ -559,7 +559,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 |---|---|
 | always | log lines in from `/dev/log`, `/proc/kmsg` and `omci_app`'s FIFO, out to `log.targets`; DNS and NTP replies |
 | 1 s | an NTP query that is due, DNS timeouts |
-| 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode; a PON state change is logged with `[gpon state=... prev=...]` |
+| 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode; a PON state change is logged with `[gpon@1187710599 state=... prev=...]` |
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 10 s | storm-control port enables differ from the config → re-asserted (`switch.enforce_storm_control`) |
@@ -628,7 +628,7 @@ following. The time column says how far to trust the clock:
 ```
 [    1.500] kern.err kernel: eth0: link down
 ~2026-12-15 09:58:02 [   21.034] daemon.info odi[412]: odi daemon: started
-2026-12-16 10:00:00 daemon.notice odi[412]: [ntp server="ntp.example:123" addr="192.0.2.1" offset="+0.003125" delay="0.001020" stratum="2" action="step"] first sync: clock stepped by +0.003125 s (ntp.example:123)
+2026-12-16 10:00:00 daemon.notice odi[412]: [ntp@1187710599 server="ntp.example:123" addr="192.0.2.1" offset="+0.003125" delay="0.001020" stratum="2" action="step"] first sync: clock stepped by +0.003125 s (ntp.example:123)
 ```
 
 Uptime only (`[seconds]`): the clock is still 1970. `~` and uptime: the clock
@@ -645,9 +645,9 @@ is the least severe level sent (default `info`; the ring keeps everything).
 `odi`). All are live.
 
 ```
-<29>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gpon [gpon state="O2" prev="O5"] PON state O5 operation -> O2 standby
+<29>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gpon [gpon@1187710599 state="O2" prev="O5"] PON state O5 operation -> O2 standby
 <3>1 - ODI01234567 kernel - - [timeQuality tzKnown="1" isSynced="0"][meta sysUpTime="150"] eth0: link down
-<29>Dec 16 10:00:00 ODI01234567 odi[412]: PON state O5 operation -> O2 standby [gpon state="O2" prev="O5"]
+<29>Dec 16 10:00:00 ODI01234567 odi[412]: PON state O5 operation -> O2 standby [gpon@1187710599 state="O2" prev="O5"]
 ```
 
 - **Before the first sync** an RFC 5424 line has the nil TIMESTAMP `-` and
@@ -655,10 +655,12 @@ is the least severe level sent (default `info`; the ring keeps everything).
   s>"]` (RFC 5424 7.1 and 7.3.2), also when the clock was restored: a
   restored time is a guess. RFC 3164 has no nil timestamp, so the clock's
   value goes out and the message starts with `[<uptime>]`.
-- **odi's events** carry structured data: `[gpon state prev]` for each PON
-  state change (notice when O5 is entered or left, else info), `[ntp server
-  addr offset delay stratum action]` for each sync, `[ntp error]` for a round
-  in which no server answered (warning). Other daemon lines are plain.
+- **odi's events** carry structured data, each SD-ID `<name>@1187710599`
+  ([Decisions](#decisions)): `[gpon@1187710599 state prev]` for each PON
+  state change (notice when O5 is entered or left, else info),
+  `[ntp@1187710599 server addr offset delay stratum action]` for each sync,
+  `[ntp@1187710599 error]` for a round in which no server answered
+  (warning). Other daemon lines are plain.
   `odi_log(severity, msgid, sd, fmt, ...)` is the call; outside the daemon it
   sends the line to `/dev/log`.
 - **Each target has its own place in the ring** and is sent what follows it,
@@ -1055,9 +1057,10 @@ TX too long is the rogue symptom the alarm call has.
 Every event is one log line ([Logging and time](#logging-and-time);
 facility daemon, severity crit for a failure, err for an alarm, notice for
 a recovery) through `odi_log`: in the log ring and sent to `log.targets`,
-with the event's name as MSGID and SD-ID and its data as SD parameters,
+with the event's name as MSGID, `<name>@1187710599` as SD-ID and its data
+as SD parameters,
 e.g. `<26>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gponDown
-[gponDown state="1" since="0"] GPON down: the ONU is in O1, not O5`.
+[gponDown@1187710599 state="1" since="0"] GPON down: the ONU is in O1, not O5`.
 
 **Todo**: a trial boot the [trial guard](#the-trial-guard) rolls back reboots
 into the committed bank before anything can be sent, and its state is in
@@ -1602,7 +1605,7 @@ NTP synced. A collector that parses RFC 5424 shows hostname, app and pid in
 their own fields. `odi set log.format rfc3164` and apply: `<13>Dec 16
 10:00:00 <hostname> probe[<pid>]: ...`. Report the collector's view of one
 line of each. Pull the stick's fibre and plug it back: two `gpon` lines with
-`[gpon state="O1" prev="O5"]` and back.
+`[gpon@1187710599 state="O1" prev="O5"]` and back.
 
 **4. NTP.**
 
@@ -1696,7 +1699,7 @@ los(1)` (perhaps `lof` too) and `odiRxPowerLow`; after putting it back and
 ranging: `odiAlarmCleared`, `odiRxPowerNormal`, `odiGponUp`. On the stick,
 `cat /proc/kmsg` in the background (see
 [diagnostics](diagnostics.md)) shows the same events as lines like
-`GPON down: the ONU is in O1, not O5 [gponDown state="1" since="0"]`.
+`GPON down: the ONU is in O1, not O5 [gponDown@1187710599 state="1" since="0"]`.
 Report what arrived and how many seconds after the pull.
 
 **5. The host link drop.** Only with someone at the router, and the user's
@@ -1780,6 +1783,18 @@ Settled by the coordinator (technical):
     guard reboots to the committed bank ([The trial guard](#the-trial-guard)).
 18. **Keeping a bank stays a deliberate `odi system firmware install
     --commit`**: a healthy trial is never committed on its own.
+19. **odi's SD-IDs are `<name>@1187710599`** (`[gponDown@1187710599 ...]`,
+    `[ntp@1187710599 ...]`): RFC 5424 6.3.2 reserves an SD-ID without an
+    `@` for names IANA registers (`timeQuality`, `meta`), so a private one
+    takes the form `name@<private enterprise number>`, and 1187710599 is
+    odi's enterprise number (decision 10, the ODI-MIB's root): the trap and
+    the log line name an event in the same space.
+20. **NTP is off until a server is set**: `ntp.servers` is empty by
+    default. No public pool is baked in; the clock is the fake-hwclock until
+    the owner names a server ([Logging and time](#logging-and-time)).
+21. **Syslog goes over UDP only**, no TCP (RFC 6587): the log ring already
+    covers a receiver that is away for a while, and TCP would need a send
+    queue per target and connection handling in RAM.
 
 ## Building
 
