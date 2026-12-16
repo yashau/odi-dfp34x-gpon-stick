@@ -4,6 +4,7 @@
 #include <poll.h>
 #include <time.h>
 
+#include "../src/boot.h"
 #include "../src/metrics.h"
 
 /* "1.3.6.1.4.1.<ODI_PEN>" + rest */
@@ -22,6 +23,36 @@ static const char *pen(const char *rest)
 static int prs(struct prec *p, uint32_t pon, long long t)
 {
 	return pr_step(p, 1, 1, pon, 1, 0, t, 300, 1000);
+}
+
+/* What keeps recovery's hands off, as odi daemon composes it. */
+static void test_recovery_blocked(void)
+{
+	struct cstate s;
+	struct gstate g;
+
+	memset(&s, 0, sizeof(s));
+	memset(&g, 0, sizeof(g));
+	s.st = CS_IDLE;
+	CHECK(!rec_blocked("ABCD00000001", &s, NULL));
+	CHECK(rec_blocked("", &s, NULL));
+	CHECK(rec_blocked(NULL, &s, NULL));
+	/* a MAC trial, not any trial */
+	s.st = CS_TRIAL;
+	CHECK(!rec_blocked("ABCD00000001", &s, NULL));
+	s.mac = 1;
+	CHECK(rec_blocked("ABCD00000001", &s, NULL));
+	s.st = CS_ARMED;
+	CHECK(!rec_blocked("ABCD00000001", &s, NULL));
+	/* the trial guard: only while armed */
+	s.st = CS_IDLE;
+	s.mac = 0;
+	g.st = G_ARMED;
+	CHECK(rec_blocked("ABCD00000001", &s, &g));
+	g.st = G_HEALTHY;
+	CHECK(!rec_blocked("ABCD00000001", &s, &g));
+	g.st = G_COMMITTED;
+	CHECK(!rec_blocked("ABCD00000001", &s, &g));
 }
 
 static void test_recovery(void)
@@ -550,6 +581,7 @@ static void test_metrics_socket(void)
 static void test_health(void)
 {
 	test_recovery();
+	test_recovery_blocked();
 	test_recovery_events();
 	test_rt_gpon();
 	test_http_parse();

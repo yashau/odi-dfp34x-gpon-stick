@@ -140,20 +140,18 @@ static void rec_publish(struct dstate *d)
 	}
 }
 
-/* A trial-guard window: a new bank is proving itself; do not disturb. */
-static int guard_window(void)
+int rec_blocked(const char *gpon_sn, const struct cstate *s, const struct gstate *g)
 {
-	struct gstate g;
-
-	return guard_load(&g) == 0 && g.st == G_ARMED;
+	return !gpon_sn || !*gpon_sn || (s->st == CS_TRIAL && s->mac) || (g && g->st == G_ARMED);
 }
 
 static void pass_recovery(const struct hw *h, struct dstate *d, const struct cstate *s, FILE *o)
 {
 	uint8_t b[RT_BUF_MAX];
 	unsigned before = d->rec.attempt;
-	int blocked = !*cfg_str(&ca, K("identity.gpon_sn")) || (s->st == CS_TRIAL && s->mac) ||
-		      guard_window();
+	struct gstate g;
+	int blocked = rec_blocked(cfg_str(&ca, K("identity.gpon_sn")), s,
+				  guard_load(&g) == 0 ? &g : NULL);
 	int act = pr_step(&d->rec, (int)cfg_int(&ca, K("pon.recovery.enable")),
 			  ev_stat.pon_rc == 0 && ev_stat.pon_known, ev_stat.pon, ev_stat.omci_pid > 0,
 			  blocked, mono_now(), (unsigned)cfg_int(&ca, K("pon.recovery.stall")),
