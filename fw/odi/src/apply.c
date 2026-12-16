@@ -2,6 +2,7 @@
 #include "apply.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "omci.h"
@@ -193,10 +194,15 @@ static int l2_differs(const struct cfg *from, const struct cfg *to, const char *
 static int l2_chip(uint32_t *aging, uint32_t *flush, FILE *out)
 {
 	FILE *f = fopen(odi_path(P_L2CHIP), "r");
+	char line[32], *p = NULL, *e = NULL;
 	int n = 0;
 
 	if (f) {
-		n = fscanf(f, "%u %u", aging, flush);
+		if (fgets(line, sizeof(line), f)) {
+			*aging = (uint32_t)strtoul(line, &p, 10);
+			*flush = (uint32_t)strtoul(p, &e, 10);
+			n = p != line && e != p && *e == '\n' ? 2 : 0;
+		}
 		fclose(f);
 	}
 	if (n != 2)
