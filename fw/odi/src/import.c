@@ -419,18 +419,12 @@ int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 		}
 	}
 
-	if ((v = num(x, X_SDS_MODE)) >= 0) {
-		int k;
-
-		for (k = 0; en_sds_mode[k]; k++)
-			if (sds_mode_value(en_sds_mode[k]) == v)
-				break;
-		if (en_sds_mode[k])
-			set_s(&ix, "host.sds_mode", en_sds_mode[k], X_SDS_MODE);
-		else
-			warn(&ix, "%s: unknown LAN_SDS_MODE %lld; kept the default",
-			     "host.sds_mode", v);
-	}
+	/* Stock boa searches 1, 3, 4, 7 from whatever LAN_SDS_MODE holds, so
+	 * a stock stick is in effect on auto. */
+	if ((v = num(x, X_SDS_MODE)) >= 1 && v <= 7)
+		set_s(&ix, "host.sds_mode", "auto", X_SDS_MODE);
+	else if (v >= 0)
+		warn(&ix, "%s: unknown LAN_SDS_MODE %lld; kept the default", "host.sds_mode", v);
 
 	if (x->found[X_LAN_IP] && x->found[X_LAN_MASK]) {
 		unsigned long ip, mask;

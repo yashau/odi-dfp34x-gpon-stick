@@ -240,6 +240,12 @@ run 0 config boot
 run 0 config confirm
 absent "$T/cfg/odi.confirm"
 has 'mac = "02:11:22:33:44:55"' "$T/cfg/odi.toml"
+# leaving host.sds_mode = auto (the default) can cut off the host link:
+# only with --confirm <time>, so the old mode comes back unless confirmed
+run 0 set host.sds_mode sgmii-mac
+run 1 config apply
+has 'apply them with --confirm' "$T/out"
+has '^  host.sds_mode$' "$T/out"
 # a trial nobody confirmed, power-cycled: old startup at the next boot
 run 0 set host.sds_mode 1000base-x
 run 0 config apply --confirm 5m

@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 177 | 48 | 217 | 1259 | 1701 |
-| 2c3 | 171 | 43 | 209 | 969 | 1392 |
-| either (rows) | 188 | 61 | 217 | 1284 | 1750 |
+| 2iy3 | 179 | 35 | 215 | 1271 | 1700 |
+| 2c3 | 173 | 38 | 208 | 973 | 1392 |
+| either (rows) | 190 | 47 | 215 | 1297 | 1749 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -25,18 +25,18 @@ do not edit. Method, SerDes tables, batches and decisions:
 | module-param | 2 | 0 | 0 | 19 |
 | igmp_gpon.conf | 2 | 4 | 0 | 4 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 35 | 15 | 0 | 150 |
+| mib-cs | 35 | 11 | 0 | 154 |
 | mib-hs | 10 | 1 | 0 | 51 |
-| mib-rs | 0 | 0 | 1 | 11 |
-| mib-chain | 3 | 1 | 0 | 18 |
-| proc | 3 | 8 | 18 | 50 |
+| mib-rs | 0 | 0 | 0 | 12 |
+| mib-chain | 3 | 0 | 0 | 19 |
+| proc | 3 | 6 | 18 | 52 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
-| daemon | 1 | 2 | 0 | 6 |
+| daemon | 1 | 1 | 0 | 7 |
 | odi | 20 | 0 | 0 | 0 |
-| serdes | 12 | 5 | 0 | 0 |
-| rtdrv | 35 | 20 | 191 | 944 |
+| serdes | 13 | 1 | 0 | 2 |
+| rtdrv | 36 | 18 | 190 | 946 |
 
 ### Class b: proposed keys, by batch
 
@@ -70,17 +70,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `system.timezone` | str | POSIX TZ | "" | /etc/TZ | live | both | mib-cs DST_ENABLED, mib-cs NTP_TIMEZONE_DB_INDEX, mib-cs POSIX_TZ_STRING |
 | `management.extra_addresses` | list | 0..4 CIDR, optional @vid | [] | br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2) | live+confirm | both | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, mib-cs LAN_VLAN_ID2 |
 
-#### loop-detect
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `loop_detect.recovery` | int | 10..1800 s | 300 | odi daemon; /proc/loopback_detect enableport | live | 2iy3 | mib-cs LBD_CANCEL_PERIOD |
-| `loop_detect.enable` | bool |  | true (stock LBD_ENABLE=1; owner decision) | odi daemon: LBD frames + /proc/loopback_detect | live | both | mib-cs LBD_ENABLE, proc /proc/loopback_detect, proc /proc/sys/loopback_detect/lan_port_remapping, daemon loopback (LBD) |
-| `loop_detect.ether_type` | int | 0x0600..0xffff | 0xfffa | odi daemon (frame EtherType) | live | 2iy3 | mib-cs LBD_ETHER_TYPE |
-| `loop_detect.interval` | int | 1..60 s | 5 | odi daemon | live | 2iy3 | mib-cs LBD_EXIST_PERIOD |
-| `loop_detect.vlans` | list | 0..8 VIDs, 0 = untagged | ["0"] | odi daemon | live | 2iy3 | mib-chain LBD_VLAN_TBL |
-| `loop_detect.hw_rldp` | bool |  | false | rtk_rldp_config_set/portConfig_set (if the kernel implements them) | live | both | rtdrv rtk_rldp_config_set, rtdrv rtk_rldp_portConfig_set |
-
 #### pon-optics
 
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
@@ -93,10 +82,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
 |---|---|---|---|---|---|---|---|
-| `host.sds_mode:mode2` | enum value | adds mode2 (LAN_SDS_MODE 2) | - | /proc/lan_sds/lan_sds_cfg | reboot+confirm | both | serdes LAN_SDS_MODE 2, serdes LAN_SDS_MODE 2 |
-| `host.sds_mode:2500-force` | enum value | renames mode4 on the 2IY3 (LAN_SDS_MODE 4) | - | /proc/lan_sds/lan_sds_cfg | reboot+confirm | 2iy3 | serdes LAN_SDS_MODE 4 (name) |
 | `host.sds_mode:mode0` | enum value | adds mode0 (LAN_SDS_MODE 0, 2C3 configd default; meaning unknown) | stock 2C3: LAN_SDS_MODE 0 (no hs override) | /proc/lan_sds/lan_sds_cfg | reboot+confirm | 2c3 | serdes LAN_SDS_MODE 0 |
-| `host.sds_mode:auto` | enum value | adds auto | stock behaviour: boa cycles 1, 3, 4, 7 while the host link is down | odi daemon: link down > 20 s -> next mode via /proc/lan_sds/lan_sds_cfg (live, no reboot) | live | both | serdes boa: host SerDes auto-detect |
 
 #### qos-rate
 
@@ -143,7 +129,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `omci.feature_options` | omci_custom_opt.conf 0 00000080 3, omci_custom_opt.conf 3 00100000 c, module-param me_00020000.ko customOpt, module-param me_00100000.ko customOpt |
 | `omci.mib_cfg` | omci_mib.cfg ME 277 lines (64, all "!"-prefixed) |
 | `management.address` | mib-cs LAN_IP_ADDR, mib-cs LAN_SUBNET, boot startup: LAN IP on br0, 2iy3 rtdrv rtk_rg_intfInfo_find, 2iy3 rtdrv rtk_rg_lanInterface_add |
-| `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 4, 2c3 serdes LAN_SDS_MODE 4, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7 |
+| `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 2, 2c3 serdes LAN_SDS_MODE 2, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7, serdes boa: host SerDes auto-detect, rtdrv rtk_port_link_get |
 | `management.vlan` | 2iy3 mib-cs LAN_VLAN_ID1 |
 | `ntp.servers` | 2iy3 mib-cs NTP_ENABLED, 2iy3 mib-cs NTP_SERVER_HOST1, 2iy3 mib-cs NTP_SERVER_HOST2, 2iy3 mib-cs NTP_SERVER_ID |
 | `omci.log` | mib-cs OMCI_LOGFILE |
@@ -190,7 +176,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | Source | Reason | Functions |
 |---|---|---|---|
-| 2iy3 | mib-rs | loop detection per-port state (runtime) | LBD_PORT_STATUS |
 | 2iy3 | proc | EEPROM/DDM dump for odi show optics | /proc/lan_sds/dump_eeprom |
 | both | proc | watchdog state | /proc/watchdog/registers |
 | both | proc | capabilities | /proc/realtek/sys_capability, /proc/realtek/uni_capability |
@@ -211,7 +196,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | MAC table / learning state (odi show mac-table) | rtk_l2_addr_get, rtk_l2_camState_get, rtk_l2_extMemberConfig_get, rtk_l2_extPortEgrFilterMask_get, rtk_l2_illegalPortMoveAction_get, rtk_l2_ip6mcReservedAddrEnable_get, rtk_l2_ipMcastAddr_get, rtk_l2_ipmcGroupExtMemberIdx_get, rtk_l2_ipmcGroupExtPortmask_get, rtk_l2_ipmcGroupLookupMissHash_get, rtk_l2_ipmcGroup_get, rtk_l2_ipmcMode_get, rtk_l2_ipmcSipFilter_get, rtk_l2_ipmcVlanMode_get, rtk_l2_ipv6mcMode_get, rtk_l2_learningCnt_get, rtk_l2_limitLearningCntAction_get, rtk_l2_limitLearningCnt_get, rtk_l2_limitLearningEntryAction_get, rtk_l2_limitLearningOverStatus_clear, rtk_l2_limitLearningOverStatus_get, rtk_l2_limitLearningPortMask_get, rtk_l2_lookupMissAction_get, rtk_l2_lookupMissFloodPortMask_get, rtk_l2_mcastAddr_get, rtk_l2_newMacOp_get, rtk_l2_nextValidAddrOnPort_get, rtk_l2_nextValidAddr_get, rtk_l2_nextValidEntry_get, rtk_l2_nextValidIpMcastAddr_get, rtk_l2_nextValidMcastAddr_get, rtk_l2_portAgingEnable_get, rtk_l2_portIpmcAction_get, rtk_l2_portLearningCnt_get, rtk_l2_portLimitLearningOverStatus_clear, rtk_l2_portLimitLearningOverStatus_get, rtk_l2_portLookupMissAction_get, rtk_l2_srcPortEgrFilterMask_get, rtk_l2_vidUnmatchAction_get |
 | both | rtdrv | PON MAC state (odi show pon/optics) | rtk_ponmac_bwThreshold_get, rtk_ponmac_egrBandwidthCtrlRate_get, rtk_ponmac_egrScheduleIdRate_get, rtk_ponmac_flow2Queue_get, rtk_ponmac_losState_get, rtk_ponmac_mode_get, rtk_ponmac_queue_get, rtk_ponmac_schedulingType_get, rtk_ponmac_sidValid_get, rtk_ponmac_txDisGpioId_get, rtk_ponmac_txPowerGpioId_get |
 | both | rtdrv | PON MAC state (odi show pon/optics, SNMP ODI-MIB odiGpon/odiOptics) | rtk_ponmac_linkState_get, rtk_ponmac_transceiver_get |
-| both | rtdrv | link state (odi show status) | rtk_port_cpuPortId_get, rtk_port_flowctrl_get, rtk_port_link_get, rtk_port_speedDuplex_get |
+| both | rtdrv | link state (odi show status) | rtk_port_cpuPortId_get, rtk_port_flowctrl_get, rtk_port_speedDuplex_get |
 | both | rtdrv | forced link state | rtk_port_macForceAbilityState_get, rtk_port_macForceAbility_get |
 | both | rtdrv | meter exceed flags | rtk_rate_shareMeterExceed_clear, rtk_rate_shareMeterExceed_get |
 | 2iy3 | rtdrv | state (duplicates direct calls) | rtk_rg_driverVersion_get, rtk_rg_interfaceMibCounter_get, rtk_rg_portMibInfo_get, rtk_rg_portStatus_get |
@@ -277,6 +262,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | mib-cs | RG LAN interface port mask: fixed port 0 + CPU | LAN_PORT_MASK1 |
 | 2iy3 | mib-cs | as LAN_PORT_MASK1 | LAN_PORT_MASK2 |
 | both | mib-hs | startup applies it only when PON_MODE=2 (EPON laser polarity) | LASER_POLARITY_TYPE |
+| 2iy3 | mib-cs | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | LBD_CANCEL_PERIOD, LBD_ENABLE, LBD_ETHER_TYPE, LBD_EXIST_PERIOD |
+| 2iy3 | mib-rs | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | LBD_PORT_STATUS |
 | 2iy3 | mib-cs | RG init param: part of the replay | MAC_BASED_TAG_DECISION |
 | both | mib-cs | size of the web UI log buffer | MAXLOGLEN |
 | both | mib-cs | router MAC access control | MIB_ETH_MAC_CTRL |
@@ -311,6 +298,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-chain | EPON only | EPON_LLID_TBL |
 | 2iy3 | mib-chain | routing: router | IPV6_ROUTE_TBL, IP_ROUTE_TBL |
 | 2iy3 | mib-chain | firewall: router | IP_PORT_FILTER_TBL, V6_IP_PORT_FILTER_TBL |
+| 2iy3 | mib-chain | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | LBD_VLAN_TBL |
 | 2iy3 | mib-chain | router MAC filter (OMCI MAC bridge port filter tables cover the bridge case) | MAC_FILTER_TBL |
 | 2iy3 | mib-chain | dynamic DNS: router | MIB_DDNS_TBL |
 | 2iy3 | mib-chain | router port binding | PORT_BINDING_TBL |
@@ -328,6 +316,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | proc | factory LED test | /proc/led_test |
 | both | proc | factory test | /proc/mptest |
 | both | proc | web UI upgrade state | /proc/fwupgrade_flag |
+| both | proc | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | /proc/loopback_detect |
+| 2iy3 | proc | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | /proc/sys/loopback_detect/lan_port_remapping |
 | both | proc | rldp_drv.ko is not in either image | /proc/rldp_drv/rldp_enable |
 | both | proc | libmib writes 1: CPU-path bridge acceleration for br0; management traffic only (verify) | /proc/fastbridge |
 | both | proc | router NAT fast path | /proc/FastPath |
@@ -379,10 +369,13 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | boot | odi init moves odi.toml aside instead (design); not a setting | reset_default.sh rst2dfl=1 |
 | both | daemon | GPON only | pondetect: GPON/EPON detection and reboot |
 | 2iy3 | daemon | remote factory-reset hook from the host side; dropped deliberately | sfpapp: in-band LOID set / flash default cs |
+| 2iy3 | daemon | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | loopback (LBD) |
 | 2c3 | daemon | must keep: the 2C3 laser driver and its calibration load this way; fixed, no key | rtkbosa -c (loads europa_drv.ko via insert_europa.sh) |
 | 2iy3 | daemon | no calibration file on the 2IY3: does nothing | rtkbosa -c |
 | both | daemon | settings store, router netlink, web UI, PPP, DHCP, DNS, telnet: replaced or router-only | configd, systemd, boa, spppd, udhcpd, dnsmasq, inetd/telnetd, login |
 | both | daemon | factory reset by fibre replug: gone deliberately | Fiber Reset (replug 5-6 times) |
+| 2iy3 | serdes | shelved: no 2.5G host; lockout risk (a forced mode the host does not take leaves no link and no management). The 2IY3 boa prints 2500Mbps for 4 (2.5G forced, AN off; 2500BASE-X or HSGMII unconfirmed); host.sds_mode = auto still passes through it, as stock does | LAN_SDS_MODE 4 |
+| 2c3 | serdes | shelved: lockout risk, as on the 2IY3; the 2C3 boa prints "change to sgmii force mode" for it and no 2500 speed; host.sds_mode = auto still passes through it, as stock does | LAN_SDS_MODE 4 |
 | both | rtdrv | internal plumbing of OMCI/RG rules; no user meaning | rtk_acl_dbgHitReason_get, rtk_acl_dbgInfo_get, rtk_acl_fieldSelect_get, rtk_acl_igrPermitState_get, rtk_acl_igrRuleEntry_get, rtk_acl_igrRuleMode_get, rtk_acl_igrState_get, rtk_acl_igrUnmatchAction_get, rtk_acl_ipRange_get, rtk_acl_packetLengthRange_get, rtk_acl_portRange_get, rtk_acl_template_get, rtk_acl_vidRange_get, rtk_classify_cfPri2Dscp_get, rtk_classify_cfSel_get, rtk_classify_cfgEntry_get, rtk_classify_defaultWanIf_get, rtk_classify_entryNumPattern1_get, rtk_classify_ipRange_get, rtk_classify_permit_sel_get, rtk_classify_portRange_get, rtk_classify_templateCfgPattern0_get, rtk_classify_trapPri_get, rtk_classify_unmatchAction_ds_get, rtk_classify_unmatchAction_get, rtk_classify_us1pRemarkPrior_get, rtk_cpu_awarePortMask_get, rtk_cpu_tagAwareByPort_get, rtk_cpu_tagAware_get, rtk_cpu_tagFormat_get, rtk_cpu_trapInsertTagByPort_get, rtk_cpu_trapInsertTag_get, rtk_qos_1pPriRemapGroup_get, rtk_qos_1pRemarkEnable_get, rtk_qos_1pRemarkGroup_get, rtk_qos_dscp2DscpRemarkGroup_get, rtk_qos_dscpPriRemapGroup_get, rtk_qos_dscpRemarkEnable_get, rtk_qos_dscpRemarkGroup_get, rtk_qos_fwd2CpuPriRemap_get, rtk_qos_portDot1pRemarkSrcSel_get, rtk_qos_portDscpRemarkSrcSel_get, rtk_qos_portPriMap_get, rtk_qos_portPriSelGroup_get, rtk_qos_portPri_get, rtk_qos_priMap_get, rtk_qos_priSelGroup_get, rtk_qos_schedulingQueue_get, rtk_qos_schedulingType_get, rtk_trap_cpuTrapHashMask_get, rtk_trap_cpuTrapHashPort_get, rtk_trap_cpuTrapHashState_get, rtk_trap_igmpCtrlPkt2CpuEnable_get, rtk_trap_ipMcastPkt2CpuEnable_get, rtk_trap_l2McastPkt2CpuEnable_get, rtk_trap_mldCtrlPkt2CpuEnable_get, rtk_trap_oamPduAction_get, rtk_trap_oamPduPri_get, rtk_trap_portIgmpMldCtrlPktAction_get, rtk_trap_portOamPduAction_get, rtk_trap_reasonTrapToCpuPriority_get, rtk_trap_rmaAction_get, rtk_trap_rmaPri_get, rtk_trap_uniTrapPriorityEnable_get, rtk_trap_uniTrapPriorityPriority_get |
 | both | rtdrv | programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows | rtk_acl_fieldSelect_set, rtk_acl_igrPermitState_set, rtk_acl_igrRuleEntry_add, rtk_acl_igrRuleEntry_del, rtk_acl_igrRuleEntry_delAll, rtk_acl_igrRuleMode_set, rtk_acl_igrState_set, rtk_acl_igrUnmatchAction_set, rtk_acl_init, rtk_acl_ipRange_set, rtk_acl_packetLengthRange_set, rtk_acl_portRange_set, rtk_acl_template_set, rtk_acl_vidRange_set, rtk_classify_cfPri2Dscp_set, rtk_classify_cfSel_set, rtk_classify_cfgEntry_add, rtk_classify_cfgEntry_del, rtk_classify_defaultWanIf_set, rtk_classify_entryNumPattern1_set, rtk_classify_init, rtk_classify_ipRange_set, rtk_classify_permit_sel_set, rtk_classify_portRange_set, rtk_classify_templateCfgPattern0_set, rtk_classify_trapPri_set, rtk_classify_unmatchAction_ds_set, rtk_classify_unmatchAction_set, rtk_classify_us1pRemarkPrior_set, rtk_cpu_awarePortMask_set, rtk_cpu_init, rtk_cpu_tagAwareByPort_set, rtk_cpu_tagAware_set, rtk_cpu_tagFormat_set, rtk_cpu_trapInsertTagByPort_set, rtk_cpu_trapInsertTag_set, rtk_qos_1pPriRemapGroup_set, rtk_qos_1pRemarkEnable_set, rtk_qos_1pRemarkGroup_set, rtk_qos_dscp2DscpRemarkGroup_set, rtk_qos_dscpPriRemapGroup_set, rtk_qos_dscpRemarkEnable_set, rtk_qos_dscpRemarkGroup_set, rtk_qos_fwd2CpuPriRemap_set, rtk_qos_init, rtk_qos_portDot1pRemarkSrcSel_set, rtk_qos_portDscpRemarkSrcSel_set, rtk_qos_portPriMap_set, rtk_qos_portPriSelGroup_set, rtk_qos_portPri_set, rtk_qos_priMap_set, rtk_qos_priSelGroup_set, rtk_qos_schedulingQueue_set, rtk_qos_schedulingType_set, rtk_svlan_c2s_add, rtk_svlan_c2s_del, rtk_svlan_create, rtk_svlan_deiKeepState_set, rtk_svlan_destroy, rtk_svlan_dmacVidSelForcedState_set, rtk_svlan_dmacVidSelState_set, rtk_svlan_enhancedFidEnable_set, rtk_svlan_enhancedFid_set, rtk_svlan_extPortPvid_set, rtk_svlan_fidEnable_set, rtk_svlan_fid_set, rtk_svlan_init, rtk_svlan_ipmc2s_add, rtk_svlan_ipmc2s_del, rtk_svlan_l2mc2s_add, rtk_svlan_l2mc2s_del, rtk_svlan_lookupType_set, rtk_svlan_memberPortEntry_set, rtk_svlan_memberPort_set, rtk_svlan_portSvid_set, rtk_svlan_priorityRef_set, rtk_svlan_priority_set, rtk_svlan_servicePort_set, rtk_svlan_sp2cPriority_add, rtk_svlan_sp2cUnmatchCtagging_set, rtk_svlan_sp2c_add, rtk_svlan_sp2c_del, rtk_svlan_svlanFunctionEnable_set, rtk_svlan_tpidEnable_set, rtk_svlan_tpidEntry_set, rtk_svlan_trapPri_set, rtk_svlan_unmatchAction_set, rtk_svlan_untagAction_set, rtk_trap_cpuTrapHashMask_set, rtk_trap_cpuTrapHashPort_set, rtk_trap_cpuTrapHashState_set, rtk_trap_igmpCtrlPkt2CpuEnable_set, rtk_trap_init, rtk_trap_ipMcastPkt2CpuEnable_set, rtk_trap_l2McastPkt2CpuEnable_set, rtk_trap_mldCtrlPkt2CpuEnable_set, rtk_trap_oamPduAction_set, rtk_trap_oamPduPri_set, rtk_trap_portIgmpMldCtrlPktAction_set, rtk_trap_portOamPduAction_set, rtk_trap_reasonTrapToCpuPriority_set, rtk_trap_rmaAction_set, rtk_trap_rmaPri_set, rtk_trap_uniTrapPriorityEnable_set, rtk_trap_uniTrapPriorityPriority_set, rtk_vlan_cfiKeepEnable_set, rtk_vlan_create, rtk_vlan_destroy, rtk_vlan_destroyAll, rtk_vlan_extPortProtoVlan_set, rtk_vlan_extPortPvid_set, rtk_vlan_extPort_set, rtk_vlan_extPortmaskCfg_set, rtk_vlan_extPortmaskIndex_set, rtk_vlan_fidMode_set, rtk_vlan_fid_set, rtk_vlan_init, rtk_vlan_keepType_set, rtk_vlan_leaky_set, rtk_vlan_lutSvlanHashState_set, rtk_vlan_policingEnable_set, rtk_vlan_policingMeterIdx_set, rtk_vlan_portAcceptFrameType_set, rtk_vlan_portEgrTagKeepType_set, rtk_vlan_portFid_set, rtk_vlan_portIgrFilterEnable_set, rtk_vlan_portLeaky_set, rtk_vlan_portPriority_set, rtk_vlan_portProtoVlan_set, rtk_vlan_portPvid_set, rtk_vlan_port_set, rtk_vlan_priorityEnable_set, rtk_vlan_priority_set, rtk_vlan_protoGroup_set, rtk_vlan_reservedVidAction_set, rtk_vlan_stg_set, rtk_vlan_tagModeIp4mc_set, rtk_vlan_tagModeIp6mc_set, rtk_vlan_tagMode_set, rtk_vlan_transparentEnable_set |
 | both | rtdrv | 802.1X port authentication: the host/router side; a GPON ONU authenticates by serial/PLOAM/LOID | rtk_dot1x_guestVlanBehavior_get, rtk_dot1x_guestVlanBehavior_set, rtk_dot1x_guestVlan_get, rtk_dot1x_guestVlan_set, rtk_dot1x_init, rtk_dot1x_macBasedDirection_get, rtk_dot1x_macBasedDirection_set, rtk_dot1x_macBasedEnable_get, rtk_dot1x_macBasedEnable_set, rtk_dot1x_portBasedAuthStatus_get, rtk_dot1x_portBasedAuthStatus_set, rtk_dot1x_portBasedDirection_get, rtk_dot1x_portBasedDirection_set, rtk_dot1x_portBasedEnable_get, rtk_dot1x_portBasedEnable_set, rtk_dot1x_trapPri_get, rtk_dot1x_trapPri_set, rtk_dot1x_unauthPacketOper_get, rtk_dot1x_unauthPacketOper_set |
@@ -425,6 +418,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | rtdrv | RG wrapper of a direct rtk_* call; keys use the direct call | rtk_rg_phyPortForceAbility_get, rtk_rg_phyPortForceAbility_set, rtk_rg_portEgrBandwidthCtrlRate_get, rtk_rg_portEgrBandwidthCtrlRate_set, rtk_rg_portIgrBandwidthCtrlRate_get, rtk_rg_portIgrBandwidthCtrlRate_set, rtk_rg_shareMeter_get, rtk_rg_shareMeter_set, rtk_rg_softwareSourceAddrLearningLimit_get, rtk_rg_softwareSourceAddrLearningLimit_set, rtk_rg_stormControl_add, rtk_rg_stormControl_del, rtk_rg_stormControl_find |
 | 2iy3 | rtdrv | debug or RG-owned port plumbing | rtk_rg_portIsolation_get, rtk_rg_portIsolation_set, rtk_rg_portMirror_clear, rtk_rg_portMirror_get, rtk_rg_portMirror_set, rtk_rg_stpBlockingPortmask_get, rtk_rg_stpBlockingPortmask_set |
 | 2iy3 | rtdrv | Wi-Fi | rtk_rg_wlanDevBasedCVlanId_get, rtk_rg_wlanDevBasedCVlanId_set, rtk_rg_wlanSoftwareSourceAddrLearningLimit_get, rtk_rg_wlanSoftwareSourceAddrLearningLimit_set |
+| both | rtdrv | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | rtk_rldp_config_set, rtk_rldp_portConfig_set |
 | both | rtdrv | Realtek loop prevention trap type: chip internals | rtk_rlpp_init, rtk_rlpp_trapType_get, rtk_rlpp_trapType_set |
 | both | rtdrv | DoS attack prevention for the gateway's own IP: router | rtk_sec_attackFloodThresh_get, rtk_sec_attackFloodThresh_set, rtk_sec_attackPrevent_get, rtk_sec_attackPrevent_set, rtk_sec_init, rtk_sec_portAttackPreventState_get, rtk_sec_portAttackPreventState_set |
 | both | rtdrv | counter engine tuning; stock defaults | rtk_stat_hostCnt_reset, rtk_stat_hostState_set, rtk_stat_init, rtk_stat_logCtrl_set, rtk_stat_log_reset, rtk_stat_mibCntMode_set, rtk_stat_mibCntTagLen_set, rtk_stat_mibLatchTimer_set, rtk_stat_mibSyncMode_set, rtk_stat_rstCntValue_set |

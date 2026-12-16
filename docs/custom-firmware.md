@@ -391,7 +391,7 @@ stock bank still boots with its own settings.
 | `OMCI_VENDOR_PRODUCT_CODE`, `OMCI_TM_OPT`, `OMCI_CUSTOM_*`, `OMCI_VEIP_SLOT_ID` | `identity.vendor_product_code`, `omci.*` | as is |
 | `OMCI_LOGFILE`, `OMCI_LOGFILE_MASK`, `OMCI_DBGLVL` | `omci.log`, `log_mask`, `debug` | `runomci.sh`'s names |
 | `VLAN_CFG_TYPE` 1 with `VLAN_MANU_MODE` 0 / 1 | `vlan.mode` `transparent` / `pvid` + `vid`, `priority` | other manual modes are reported and stay `auto` |
-| `LAN_SDS_MODE` | `host.sds_mode` | by value; an unknown value is reported |
+| `LAN_SDS_MODE` | `host.sds_mode` | `auto` for 1..7 (stock `boa` searches from whatever it holds); another value is reported |
 | `LAN_IP_ADDR`, `LAN_SUBNET` | `management.address` | CIDR; a non-contiguous mask is reported |
 
 Only values directly in `MIB_TABLE` and `HW_MIB_TABLE` count (chain tables
@@ -566,6 +566,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | always | log lines in from `/dev/log`, `/proc/kmsg` and `omci_app`'s FIFO, out to `log.targets`; DNS and NTP replies |
 | 1 s | an NTP query that is due, DNS timeouts |
 | 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode; a PON state change is logged with `[gpon@1187710599 state=... prev=...]` |
+| 2 s | `host.sds_mode = "auto"`: 20 s without host link (`rtk_port_link_get`, port 0) → the next `LAN_SDS_MODE` in stock `boa`'s order 1, 3, 4, 7 (it boots in 3), logged; the mode that links is logged too |
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
@@ -825,7 +826,7 @@ vid = 0                    # -iot_vid (pvid mode)
 priority = 0               # -iot_pri
 
 [host]
-sds_mode = "sgmii-mac"     # what stock ships (LAN_SDS_MODE 3); reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|mode4|mode5|mode6 (1, 3, 7, 4, 5, 6)
+sds_mode = "auto"          # odi daemon steps 1, 3, 4, 7 as stock boa does (boots in 3); reboot + confirm; auto|1000base-x|sgmii-mac|sgmii-force|mode2|mode5|mode6 (1, 3, 7, 2, 5, 6)
 speed = "auto"             # live + confirm; auto|1000|100|10; auto = the MAC is not forced (stock)
 duplex = "auto"            # auto|full|half; when another host key forces, auto = full
 flow_control = "auto"      # auto|on|off; when another host key forces, auto = as the MAC has it
@@ -948,7 +949,7 @@ calls above. v1 = exposed in the first release.
 | `omci.tr069` | `DUAL_MGMT_MODE` | `-m`, `rtk_tr142.ko` | omci | no |
 | `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | omci | yes |
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
-| `host.sds_mode` | `LAN_SDS_MODE` | `/proc/lan_sds/lan_sds_cfg` | reboot + confirm | yes |
+| `host.sds_mode` | `LAN_SDS_MODE`; `auto` is stock `boa`'s host search | `/proc/lan_sds/lan_sds_cfg`; `auto`: `odi daemon` with `rtk_port_link_get` | reboot + confirm | yes |
 | `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
 | `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` (RG LAN interface: Todo) | live + confirm | yes |
 | `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
@@ -971,7 +972,7 @@ calls above. v1 = exposed in the first release.
 | `snmp.*` | — | `odi daemon` | live | yes |
 | `metrics.*` | — | `odi daemon` | live | yes |
 | `pon.led_spec` | `PON_LED_SPEC` | `rtk_pon_led_SpecType_set` | reboot | no |
-| `loop_detect.*` | `LBD_*` | `rldp_drv.ko` isn't in the image | — | no |
+| — (dropped) | `LBD_*` | not offered: a loop can only form on the host side of the one host link, where the host's STP handles it | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
 | `system.trial_timeout`, `trial_omci` | — | the trial guard | reboot | yes |
 | `ssh.port` | — | dropbear | reboot + confirm | yes |
@@ -1051,7 +1052,7 @@ covers the lockout traps in [AGENTS.md](../AGENTS.md#lockout-traps):
 | Trap | Guard |
 |---|---|
 | VLAN filtering enabled while port 0's PVID is 0 | `odi` never enables VLAN filtering on its own; `vlan.mode=pvid` without a `vid` fails validation |
-| A `LAN_SDS_MODE` the host can't link with | `host.sds_mode` is reboot + confirm: the old mode comes back on the following boot if nobody confirms (replaces `sds_confirm` in `rc.local`) |
+| A `LAN_SDS_MODE` the host can't link with | the default is `auto`, which keeps searching; any change to `host.sds_mode` needs `--confirm <time>` and is reboot-class: the old mode comes back on the following boot if nobody confirms (replaces `sds_confirm` in `rc.local`). Forced 2.5G (4) is not offered on its own |
 | `ELAN_MAC_ADDR` without a matching `MAC_KEY` | `identity.mac` and `mac_key` are editable but must change together (both `auto` or both set), only with `--confirm`; in the trial boot, if `omci_app` is gone at three checks in a row (it exits on `mac_check fail`), `odi` restores the old startup config and reboots |
 | Management address or VLAN, SSH keys | live + confirm |
 | SSH port | reboot + confirm |
@@ -1661,42 +1662,45 @@ back at the deadline.
 Report the `odi show status` lines, the host's view of the link (speed,
 duplex, pause), and any step that lost the link.
 
-### 2.5G host link (SerDes trial)
+### Host SerDes modes (SerDes trial)
 
-This one **changes** the stick: it tries the `LAN_SDS_MODE` values that may
-run the host link at 2.5G, with an automatic return to the working mode. The
-two sticks differ, so each has its own table and confidence in
+This one **changes** the stick: it tries `LAN_SDS_MODE` values with an
+automatic return to the working mode. The two sticks differ, so each has its
+own table and confidence in
 [odi-coverage.md](odi-coverage.md#serdes-modes-lan_sds_mode); report results
 per stick. Ask the owner first: a mode the host can't link with cuts off
 management until the revert.
 
-**You need** a host port that does 2.5G on an SFP: an SFP+ cage that can run
-2500BASE-X (on RouterOS 7: `/interface ethernet set sfp-sfpplus1
-auto-negotiation=no speed=2.5G-baseX`; try `auto-negotiation=yes` as well),
-the stick running the custom firmware, and SSH working on the current mode
-(note it: `odi config show | grep sds_mode`, `cat
-/proc/lan_sds/lan_sds_cfg`). A 1.25G-only cage can't test this.
+Forced 2.5G (`LAN_SDS_MODE` 4 on the 2IY3) is **not offered** as a value:
+shelved, no 2.5G host, and a forced mode the host doesn't take leaves no
+link and no management. `auto` still passes through 4, as stock does.
 
-**Which values, in order** (`mode4`..`mode6` in today's `odi`):
+**You need** a 1G host SFP cage, the stick running the custom firmware, and
+SSH working on the current mode (note it: `odi config show | grep sds_mode`,
+`cat /proc/lan_sds/lan_sds_cfg`).
 
-- 2IY3: 4 first (its own firmware reports 4 as 2.5G with auto-negotiation
-  off, so expect a link with the host's auto-negotiation off), then 5 and 6.
-- 2C3: 4, 5, 6; nothing in its firmware favours one.
-- Either stick, when the 2.5G values are done: 2 (no evidence on either
-  stick) at the host's 1G settings, to name it.
+**Which values, in order:**
+
+- `mode2`, `mode5` and `mode6` (no evidence on either stick) at the host's 1G
+  settings, auto-negotiation on and off, to name them.
+- Then `auto` (the default) once: unplug the host for 30 s, plug it back,
+  and report which mode `odi daemon` logs the link in and how long it took
+  (stock's real timing is what the binaries can't show). Forced 2.5G (4) is
+  one of the steps `auto` tries, as in stock, so on a 1G host expect one 20 s
+  step through it with no link before it moves on to 7 and 1.
 
 **Each try:**
 
 1. Arm the trial with a deadline long enough to reboot and retry the host
-   (here for 4):
+   (here for 2):
    ```sh
-   odi set host.sds_mode mode4
+   odi set host.sds_mode mode2
    odi config apply --confirm 15m
    reboot
    ```
    Reboot before the deadline: an armed reboot-class trial that expires
    before the reboot just restores the startup config.
-2. Set the host port to 2.5G as above. The trial boot gets the full 15
+2. Set the host port as listed above. The trial boot gets the full 15
    minutes again.
 3. Within them, check from the host: link up, at what speed, SSH works; then
    on the stick `cat /proc/lan_sds/lan_sds_cfg`, `odi show status`, and any
@@ -1707,14 +1711,11 @@ the stick running the custom firmware, and SSH working on the current mode
 4. Then either `odi config confirm` to keep it, or let it lapse. With no link,
    do nothing: at the deadline `odi` restores the old `odi.toml` and reboots.
    A power cycle during the trial reverts at once. Set the host port back to
-   its old speed to get management back.
+   its old settings to get management back.
 
 What to report per stick and value: link yes/no and speed at each host
 setting, any kernel message naming the mode, and whether traffic flows
-(`odi show counters lan` moving). A 2.5G link can only beat 1G downstream
-(GPON is 2.488 Gbit/s down, 1.244 up): keep the host's egress at or below
-1.2 Gbit/s. If upload is slower than at 1G, try once with `omci.tm_option`
-changed and report both.
+(`odi show counters lan` moving).
 
 On a stick still on stock or SSH firmware (the 2C3 today), the same trial is
 `flash set LAN_SDS_MODE <value>`, `mib commit` and the `sds_confirm` one-shot
@@ -2082,11 +2083,12 @@ Settled by the owner:
 
 Settled by the coordinator (technical):
 
-12. **`host.sds_mode` defaults to `sgmii-mac`** (3), what the stock 2IY3 XML
-    ships and what the owner's stick links with in a MikroTik cage.
-    `odi import` takes the stick's own `LAN_SDS_MODE` over any default.
-13. **SerDes modes 4–6 stay as `mode4`..`mode6`** until a stick shows what
-    they do.
+12. **`host.sds_mode` defaults to `auto`** (owner: it has worked on every
+    host they tried; replaces the earlier fixed `sgmii-mac` default). Any
+    change needs `--confirm <time>`. `odi import` turns any stock
+    `LAN_SDS_MODE` into `auto`: stock `boa` keeps searching from it.
+13. **SerDes modes 2, 5 and 6 stay `mode2`, `mode5`, `mode6`** until a stick
+    shows what they do; forced 2.5G (4) is not offered (lockout risk).
 14. **Management is on `br0` only** for now. The RG LAN interface update
     comes once its layout is verified on a stick (Todo above; `odi probe`
     captures it).
