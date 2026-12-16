@@ -12,10 +12,11 @@
 #include "events.h"
 #include "snmp_ber.h"
 
-/* The enterprise arc: 32473 is IANA's Private Enterprise Number for
- * documentation (RFC 5612), a placeholder until the owner registers
- * one. Change it here and in ODI-MIB.txt. */
-#define ODI_PEN 32473
+/* The enterprise arc: 1187710599 is an unregistered private number, not
+ * an IANA Private Enterprise Number: a random value far above the assigned
+ * range, below 2^31 because net-snmp's MIB parser misreads larger
+ * sub-identifiers. Change it here and in ODI-MIB.txt together. */
+#define ODI_PEN 1187710599u
 
 /* GetBulk max-repetitions is capped at this. */
 #define SNMP_BULK_MAX 64
