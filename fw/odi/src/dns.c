@@ -271,7 +271,7 @@ static void send_query(const struct dnsc *d, struct dns_ent *e, long long now)
 
 /* A failed attempt: the next resolver (unless the name does not exist:
  * every resolver would say so), or give up for a while. */
-static void attempt_failed(struct dnsc *d, struct dns_ent *e, long long now, const char *why,
+static void attempt_failed(const struct dnsc *d, struct dns_ent *e, long long now, const char *why,
 			   int final)
 {
 	stop_query(e);
@@ -287,7 +287,7 @@ static void attempt_failed(struct dnsc *d, struct dns_ent *e, long long now, con
 	e->next_ms = now + 1000LL * (e->fails > 5 ? 300 : 10 << (e->fails - 1));
 }
 
-static void start(struct dnsc *d, struct dns_ent *e, long long now)
+static void start(const struct dnsc *d, struct dns_ent *e, long long now)
 {
 	if (!d->nsrv) {
 		snprintf(e->err, sizeof(e->err), "no DNS resolver (management.dns, gateway)");

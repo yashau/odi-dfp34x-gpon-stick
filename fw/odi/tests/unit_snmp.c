@@ -804,6 +804,8 @@ static void test_snmp_cfg(void)
 static struct lrec ev_got[8];
 static int ev_ngot;
 
+/* the sink type is not const: the daemon's sink stamps the record */
+/* cppcheck-suppress constParameterCallback */
 static void ev_sink(struct lrec *r)
 {
 	if (ev_ngot < 8)

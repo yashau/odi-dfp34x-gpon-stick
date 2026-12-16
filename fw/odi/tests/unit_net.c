@@ -132,7 +132,6 @@ static void test_ring(void)
 
 		memcpy(mem + 8, w, sizeof(w));
 	}
-	pos = 0xffffff00u;
 	for (n = 0; n < 100; n++) {
 		rec(&a, n, 20);
 		ring_put(&r, &a);
@@ -403,7 +402,7 @@ static void test_parse(void)
 	CHECK(!r.sd[0]);
 	/* random bytes: no crash, always terminated */
 	for (k = 0; k < 20000; k++) {
-		char b[80];
+		char b[80] = "";
 		size_t n = rnd32() % sizeof(b), i;
 
 		for (i = 0; i < n; i++)
@@ -426,6 +425,8 @@ static void test_parse(void)
 static struct lrec sunk;
 static int nsunk;
 
+/* the sink type is not const: the daemon's sink stamps the record */
+/* cppcheck-suppress constParameterCallback */
 static void test_sink(struct lrec *r)
 {
 	sunk = *r;
@@ -477,7 +478,8 @@ static void test_odi_log(void)
 		CHECK_STR(r.sd, "[gpon@1187710599 state=\"O5\"]");
 		CHECK_STR(r.msg, "no reply from x.example");
 	}
-	close(fd);
+	if (fd >= 0)
+		close(fd);
 	unsetenv("ODI_DEVLOG");
 	unlink(path);
 	odi_log(LS_INFO, NULL, NULL, "nobody listens"); /* no error */
@@ -744,7 +746,8 @@ static void test_dns_client(void)
 	sl = sizeof(me);
 	CHECK(fd >= 0 && getsockname(fd, (struct sockaddr *)&me, &sl) == 0 &&
 	      ntohs(me.sin_port) >= 1024);
-	close(fd);
+	if (fd >= 0)
+		close(fd);
 }
 
 void test_dns(void)
@@ -768,7 +771,7 @@ static void reply(unsigned char *p, const unsigned char orig[8], long long t2, l
 	uint32_t s, f;
 
 	memset(p, 0, NTP_PACKET);
-	p[0] = 0 << 6 | 4 << 3 | 4;
+	p[0] = 4 << 3 | 4; /* LI 0, VN 4, mode 4 (server) */
 	p[1] = 2;
 	put32(p + 4, 0x00000800); /* root delay 1/32 s */
 	put32(p + 8, 0x00000400); /* root dispersion */
