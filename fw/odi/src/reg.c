@@ -443,6 +443,8 @@ const struct key reg_keys[] = {
 	  "frames from a new MAC once the limit is reached: forward unlearned, drop, trap to CPU"),
 	E("switch.flush_on_link_down", AC_LIVE, BK_L2, 0, en_chip_onoff, "\"chip\"",
 	  "flush the LAN port's MACs when its link goes down; chip = the chip's own"),
+	B("switch.enforce_mac_table", AC_LIVE, BK_DAEMON, 0, "false",
+	  "re-assert the MAC table keys when OMCI changes them (the 2C3's does)"),
 
 	B("pon.cdr_reset", AC_LIVE, BK_DAEMON, 0, "true",
 	  "reset the PON SerDes CDR while there is signal without sync"),
