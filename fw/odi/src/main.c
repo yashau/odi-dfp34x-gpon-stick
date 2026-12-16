@@ -250,6 +250,9 @@ static int cmd_apply(int argc, char **argv)
 		if (s.st == CS_ARMED) {
 			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad,
 				bad == 1 ? "" : "s");
+			/* The steps before the failure did take: roll back
+			 * from what was applied, not from applied.toml. */
+			write_cfg(P_APPLIED, &cb);
 			do_rollback(stdout);
 		} else {
 			fprintf(stderr,
