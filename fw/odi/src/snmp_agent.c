@@ -20,6 +20,7 @@
 #include "ctl.h"
 #include "events.h"
 #include "fw.h"
+#include "metrics.h"
 #include "show.h"
 #include "snmp_mib.h"
 #include "util.h"
@@ -43,6 +44,7 @@ static const struct hw *hw;
 static char fw_version[40], descr[96];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
+static struct metrics_in min;
 
 /* Registry indices, looked up once. */
 static int k_enable, k_comm, k_listen, k_port, k_src, k_name, k_loc, k_contact, k_recv, k_repeat,
@@ -330,19 +332,23 @@ void agent_wait(long ms)
 	for (;;) {
 		long long left = end - now_ms();
 		struct timeval tv;
-		fd_set rf;
+		fd_set rf, wf;
+		int maxfd;
 
 		if (left <= 0)
 			return;
 		tv.tv_sec = (time_t)(left / 1000);
 		tv.tv_usec = (suseconds_t)(left % 1000 * 1000);
 		FD_ZERO(&rf);
+		FD_ZERO(&wf);
 		if (sock >= 0)
 			FD_SET(sock, &rf);
-		if (select(sock + 1, &rf, NULL, NULL, &tv) < 0)
+		maxfd = metrics_fds(&rf, &wf, sock);
+		if (select(maxfd + 1, &rf, &wf, NULL, &tv) < 0)
 			return; /* a signal: let the loop look at it */
 		if (sock >= 0 && FD_ISSET(sock, &rf))
 			serve();
+		metrics_io(&rf, &wf);
 	}
 }
 
@@ -437,6 +443,14 @@ static void report(const struct ev *ev, unsigned grace)
 	case TRAP_LINK_RESTORED:
 		event_log(5, "hostLinkRestored", NULL, "host link restored");
 		break;
+	case TRAP_PON_RECOVERY:
+		snprintf(sd, sizeof(sd), "action=\"%s\" attempt=\"%u\" state=\"%u\" next=\"%lld\"",
+			 ev->arg == PR_PON ? "ponReset" : "omciRestart", (unsigned)ev->repeat,
+			 (unsigned)s->pon, s->rec_next - s->t);
+		event_log(3, "ponRecovery", sd, "PON stuck in O%u: %s (attempt %u, next in %lld s)",
+			  (unsigned)s->pon, ev->arg == PR_PON ? "PON re-activated" : "omci_app restarted",
+			  (unsigned)ev->repeat, s->rec_next - s->t);
+		break;
 	}
 }
 
@@ -515,6 +529,11 @@ void agent_start(const struct hw *h, FILE *o)
 	snprintf(descr, sizeof(descr), "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s",
 		 ODI_VERSION, *fw_version ? fw_version : "unknown");
 	banks();
+	memset(&min, 0, sizeof(min));
+	min.st = &ev_stat;
+	min.odi_version = ODI_VERSION;
+	min.fw_version = fw_version;
+	min.octets = octets;
 	/* A daemon that died with the host link down must not leave it so. */
 	if (ev_port_admin_get(&ro, &en) == 0 && !en) {
 		fprintf(o, "odi daemon: the host link was left down; bringing it up\n");
@@ -530,6 +549,8 @@ void agent_pass(const struct hw *h, int pass, const struct cstate *s, int reload
 	int act;
 
 	sock_sync(o);
+	min.uptime = (now_ms() - start_ms) / 1000;
+	metrics_sync(o, &min);
 	ev_collect(&ro, &ev_stat, pass, now, ticks());
 	if (pass % 300 == 0)
 		banks();
@@ -573,6 +594,7 @@ void agent_stop(const struct hw *h, FILE *o)
 		ev_port_admin(h, 1);
 	}
 	sock_close();
+	metrics_stop();
 	if (logfd >= 0)
 		close(logfd);
 	logfd = -1;

@@ -29,6 +29,7 @@ enum {
 	P_CFGFAIL,     /* present when the config partition did not mount */
 	P_GUARD,       /* trial guard state (trial boot of a new bank) */
 	P_INITDONE,    /* `odi init` finished: its exit status */
+	P_RECOVERY,    /* odi daemon's PON stall recovery state, for odi show pon */
 	P_NPATHS
 };
 

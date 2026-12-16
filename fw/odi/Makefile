@@ -21,7 +21,7 @@ FAKE = -DODI_FAKE_HW -DODI_DEVLOG='"/nonexistent/odi-devlog"'
 LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/ctl.c \
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
       src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c \
-      src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c src/events.c
+      src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c src/events.c src/metrics.c
 HDR = $(wildcard src/*.h)
 
 all: odi
@@ -33,7 +33,7 @@ odi: $(LIB) src/main.c src/hw_linux.c $(HDR)
 odi-host: $(LIB) src/main.c src/hw_linux.c tests/fake_hw.c $(HDR) tests/fake_hw.h
 	$(HOSTCC) $(SAN) $(WARN) $(FAKE) -o $@ $(LIB) src/main.c src/hw_linux.c tests/fake_hw.c -lm
 
-unit: $(LIB) tests/unit.c tests/unit_snmp.c tests/fake_hw.c $(HDR) tests/fake_hw.h
+unit: $(LIB) tests/unit.c tests/unit_snmp.c tests/unit_health.c tests/fake_hw.c $(HDR) tests/fake_hw.h
 	$(HOSTCC) $(SAN) $(WARN) -Wno-missing-prototypes $(FAKE) -o $@ $(LIB) tests/unit.c tests/fake_hw.c -lm
 
 test: unit odi-host odi

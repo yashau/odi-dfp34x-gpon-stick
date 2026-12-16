@@ -342,6 +342,7 @@ static void ctx_init(struct mib_ctx *c)
 	tst.omci_pid = 77;
 	tst.bank_running = 1;
 	tst.bank_committed = 0;
+	tst.rec_state = PRS_IDLE;
 	memset(c, 0, sizeof(*c));
 	c->community = "public";
 	c->st = &tst;
@@ -450,7 +451,7 @@ static void test_mib(void)
 	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.4.1.32473.1.2.1.0", NULL);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.vb[0].v.type == SNMP_NOSUCHINSTANCE);
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.32473.1.1.16.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.32473.1.1.18.0", NULL);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 &&
 	      oid_is(&sm.vb[0].oid, "1.3.6.1.4.1.32473.1.3.1.0"));

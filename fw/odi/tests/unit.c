@@ -1427,6 +1427,7 @@ static void test_storm_drift(void)
 }
 
 #include "unit_snmp.c"
+#include "unit_health.c"
 
 int main(void)
 {
@@ -1450,6 +1451,7 @@ int main(void)
 	test_guard();
 	test_lock_cloexec();
 	test_snmp();
+	test_health();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }
