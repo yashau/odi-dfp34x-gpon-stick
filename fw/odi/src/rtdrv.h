@@ -103,7 +103,8 @@ enum {
 };
 
 /* rtk_l2_limitLearnCntAction_t, from diag's parser (`l2-table set
- * limit-learning action`). */
+ * limit-learning port ... action`): the same mapping in both sticks'
+ * diag (2IY3 4eaf40.., 2C3 4f70c0..). */
 enum { RT_LIMACT_FORWARD, RT_LIMACT_DROP, RT_LIMACT_TRAP, RT_LIMACT_COPY };
 
 /* Transceiver data types, from diag's parser. */

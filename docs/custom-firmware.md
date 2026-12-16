@@ -156,7 +156,7 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_vlan_portPvid_get(port, &pvid)` | get | 12434 | 132 | port @0x34, pvid @0x44 |
 | `rtk_vlan_portPvid_set(port, pvid)` | set | 12438 | 132 | port @0x34, pvid @0x44 |
 | `rtk_l2_portLookupMissAction_set(port, type, action)` | set | 10832 | 516 | port @0x34, type @0x3c, action @0x40 |
-| `rtk_l2_aging_get/set(time)` | get 10830, set 10829 | — | 516 | time @0x38, in 0.1 s (the 2C3's `pf_rtk.ko` passes OMCI's seconds times 10) |
+| `rtk_l2_aging_get/set(time)` | get 10830, set 10829 | — | 516 | time @0x38, in 0.1 s on both sticks (the 2C3's `pf_rtk.ko` passes OMCI's seconds times 10; the 2IY3's `pf_rg.ko` turns it into seconds per age step as `aging / 70`) |
 | `rtk_l2_portLimitLearningCnt_get/set(port, count)` | get 10828, set 10827 | — | 516 | port @0x34, count @0x2c; the chip maximum means no limit |
 | `rtk_l2_portLimitLearningCntAction_get/set(port, action)` | get 10829, set 10828 | — | 516 | port @0x34, action @0x30 (0 forward, 1 drop, 2 trap, 3 copy) |
 | `rtk_l2_flushLinkDownPortAddrEnable_get/set(en)` | get 10819, set 10820 | — | 516 | enable @0 |
@@ -1241,10 +1241,11 @@ All eight `rtk_l2_*` calls are unverified (layouts from both sticks'
    chip maximum (`learning max` in the probe), action forward.
 5. `odi set switch.flush_on_link_down on` (or `off`, whichever differs from
    `l2-chip`), apply, and compare `diag l2-table get link-down-flush state`.
-6. On a 2C3, after the OLT provisions the MAC bridge, read the `mac table`
-   line again: its `pf_rtk.ko` sets ageing and the LAN port's limit from the
-   OLT's MAC bridge profile, which replaces what `odi` set. Report the
-   values.
+6. After the OLT provisions the MAC bridge, read the `mac table` line again.
+   On a 2C3, `pf_rtk.ko` sets ageing and the LAN port's limit from the OLT's
+   MAC bridge profile, replacing what `odi` set. On a 2IY3, `pf_rg.ko` sends
+   them to the RG software instead, so the line should not change. Report
+   the values on each.
 
 ### OMCI options
 
