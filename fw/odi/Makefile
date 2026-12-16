@@ -11,7 +11,8 @@
 #   make lint            GCC -fanalyzer, clang-tidy, scan-build, cppcheck
 #   make sanitize        the host tests under: ASan+UBSan with GCC and clang,
 #                        MSan (clang), Valgrind memcheck
-#   make fuzz-ci         every fuzzer for FUZZ_TIME (60) seconds, ASan+UBSan
+#   make fuzz-ci         every fuzzer for FUZZ_TIME (60) seconds, ASan+UBSan;
+#                        -jN runs N at once
 #   make fuzz FUZZER=toml [FUZZ_TIME=3600]   one fuzzer, longer
 #   make afl FUZZER=toml [FUZZ_TIME=3600]    the same harness under AFL++
 #   make cov             llvm-cov report of the host tests (build/cov/)
@@ -89,7 +90,7 @@ HOST_SRC = $(ODI_SRC) tests/fake_hw.c
 UNIT_SRC = $(LIB) tests/unit.c tests/fake_hw.c
 # unit.c #includes unit_snmp.c.
 TEST_HDR = $(HDR) tests/fake_hw.h tests/unit_snmp.c
-FUZZERS = toml xml env rtdrv cli snmp manifest
+FUZZERS = toml xml env rtdrv cli snmp manifest apply
 # Every C file the analysers look at.
 ALL_C = $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/fuzz.h \
 	fuzz/replay.c $(HDR) tests/fake_hw.h
@@ -265,14 +266,16 @@ fuzz-build: $(FUZZERS:%=$(B)/fuzz/fuzz_%)
 FUZZ_ARGS = -max_total_time=$(FUZZ_TIME) -print_final_stats=1 -timeout=10 -rss_limit_mb=1024 \
 	-artifact_prefix=$(B)/fuzz/
 # Run each harness for FUZZ_TIME seconds; a summary of exec rates at the end.
-fuzz-ci: fuzz-build
-	@set -e; for f in $(FUZZERS); do echo "== fuzz $$f ($(FUZZ_TIME) s)"; \
-		mkdir -p $(B)/fuzz/corpus/$$f; \
-		$(B)/fuzz/fuzz_$$f $(FUZZ_ARGS) $(B)/fuzz/corpus/$$f fuzz/corpus/$$f \
-			> $(B)/fuzz/$$f.log 2>&1 || { tail -60 $(B)/fuzz/$$f.log; exit 1; }; \
-		grep -E 'stat::(number_of_executed_units|average_exec_per_sec|peak_rss_mb)|cov:' \
-			$(B)/fuzz/$$f.log | tail -4; done
-	@for f in $(FUZZERS); do printf '%-6s %s exec/s, %s runs\n' $$f \
+# Each is one process on one core: with -jN, N run at once (CI: -j$(nproc)).
+fuzz-ci-%: $(B)/fuzz/fuzz_%
+	@mkdir -p $(B)/fuzz/corpus/$*
+	@echo "== fuzz $* ($(FUZZ_TIME) s)"
+	@$(B)/fuzz/fuzz_$* $(FUZZ_ARGS) $(B)/fuzz/corpus/$* fuzz/corpus/$* > $(B)/fuzz/$*.log 2>&1 \
+		|| { tail -60 $(B)/fuzz/$*.log; echo "== fuzz $* FAILED"; exit 1; }
+	@echo "== fuzz $* done: $$(grep -E 'cov:' $(B)/fuzz/$*.log | tail -1)"
+
+fuzz-ci: $(FUZZERS:%=fuzz-ci-%)
+	@for f in $(FUZZERS); do printf '%-8s %s exec/s, %s runs\n' $$f \
 		"$$(sed -n 's/^stat::average_exec_per_sec: *//p' $(B)/fuzz/$$f.log)" \
 		"$$(sed -n 's/^stat::number_of_executed_units: *//p' $(B)/fuzz/$$f.log)"; done \
 		| tee $(B)/fuzz/summary.txt
