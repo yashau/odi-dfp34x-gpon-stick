@@ -194,7 +194,8 @@ logic or stick verification first). Each batch is independent.
 7. **Loop detection**: dropped (see Decisions).
 8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
    `sfp.eeprom.*` (vendor fields the host sees).
-9. **System** (M): `management.extra_addresses`, `system.timezone`. NTP
+9. **System** (M): `system.timezone`. `management.extra_addresses` is done
+   (untagged aliases `br0:0`..`3`, under `--confirm`). NTP
    and remote syslog are done: `odi daemon` has its own SNTP client and
    syslog forwarding (`[ntp]`, `[log]`; no BusyBox applets), see
    custom-firmware.md, "Logging and time".

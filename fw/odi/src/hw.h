@@ -24,6 +24,10 @@ struct hw {
 	/* Write to a procfs/sysfs file in one write(); 0 or -errno. */
 	int (*write_proc)(void *ctx, const char *path, const char *data);
 	int (*mgmt_set)(void *ctx, const struct mgmt *m, char *err, unsigned cap);
+	/* Set the IPv4 alias <ifname> (br0:0, ...), or remove it when addr is
+	 * 0 (an alias that is not there is not an error). */
+	int (*addr_alias)(void *ctx, const char *ifname, unsigned long addr, int prefix, char *err,
+			  unsigned cap);
 	/* Stop the running omci_app and start argv; 0 or -errno. */
 	int (*omci_restart)(void *ctx, char *const argv[], char *err, unsigned cap);
 	/* Queue a struct omci_msg for omci_app (omci.h); 0 or -errno. */

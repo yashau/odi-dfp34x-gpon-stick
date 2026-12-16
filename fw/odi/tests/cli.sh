@@ -192,6 +192,35 @@ run 0 set identity.gpon_sn ABCD12345678
 run 0 config apply
 has 'no changes' "$T/out"
 
+# -- extra addresses: aliases br0:0..3, only under --confirm, rolled back
+run 1 set management.extra_addresses 10.0.9.0/24
+run 1 set management.extra_addresses 10.0.9.2/24 10.0.9.3/24 10.0.9.4/24 10.0.9.5/24 10.0.9.6/24
+run 0 set management.extra_addresses 10.0.9.2/24 172.16.0.2/16
+run 1 config apply
+has 'management.extra_addresses' "$T/out"
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'alias br0:0 10.0.9.2/24' "$T/log"
+has 'alias br0:1 172.16.0.2/16' "$T/log"
+has 'extra address 172.16.0.2/16 on br0:1' "$T/out"
+run 0 config confirm
+run 0 set management.extra_addresses 10.0.9.3/24
+: >"$T/log"
+run 0 config apply --confirm 5m
+order=$(grep '^alias' "$T/log" | tr '\n' ,)
+if [ "$order" = "alias br0:0 del,alias br0:1 del,alias br0:0 10.0.9.3/24," ]; then ok; else bad "extra addresses: $order"; fi
+: >"$T/log"
+run 0 config rollback
+has 'alias br0:1 172.16.0.2/16' "$T/log"
+FAKE_ALIAS_FAIL=1 "$ODI" set management.extra_addresses 10.0.9.7/24 >/dev/null
+FAKE_ALIAS_FAIL=1 run 1 config apply --confirm 5m
+has 'rolling back' "$T/out"
+has '"10.0.9.2/24", "172.16.0.2/16"' "$T/run/applied.toml"
+run 0 unset management.extra_addresses
+run 0 config apply --confirm 1m
+run 0 config confirm
+lacks 'extra_addresses' "$T/run/applied.toml"
+
 # -- MAC: both keys together, only under --confirm
 cp "$T/cfg/odi.toml" "$T/startup.before"
 run 0 set identity.mac 02:11:22:33:44:55

@@ -376,6 +376,40 @@ int l2_drift(const struct cfg *c, const struct rtio *ro)
 	return n;
 }
 
+/* management.extra_addresses: untagged aliases br0:0..3, like stock's
+ * second LAN address (LAN_IP_ADDR2). The old ones go first, then every
+ * new one is set again: mgmt_set may have cleared br0's addresses. */
+static int apply_extra_addrs(const struct cfg *from, const struct cfg *to, const struct hw *hw,
+			     FILE *out)
+{
+	int k = K("management.extra_addresses");
+	char ifn[16], err[160];
+	unsigned long a;
+	unsigned i;
+	int p;
+
+	for (i = 0; i < cfg_list_n(from, k); i++) {
+		snprintf(ifn, sizeof(ifn), "br0:%u", i);
+		if (hw->addr_alias(hw->ctx, ifn, 0, 0, err, sizeof(err))) {
+			fprintf(out, "  management: %s\n", err);
+			return -1;
+		}
+	}
+	for (i = 0; i < cfg_list_n(to, k); i++) {
+		snprintf(ifn, sizeof(ifn), "br0:%u", i);
+		if (parse_cidr(cfg_list_item(to, k, i), &a, &p)) {
+			fprintf(out, "  management.extra_addresses is invalid\n");
+			return -1;
+		}
+		if (hw->addr_alias(hw->ctx, ifn, a, p, err, sizeof(err))) {
+			fprintf(out, "  management: %s\n", err);
+			return -1;
+		}
+		fprintf(out, "  extra address %s on %s\n", cfg_list_item(to, k, i), ifn);
+	}
+	return 0;
+}
+
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out)
 {
 	struct mgmt m;
@@ -397,6 +431,8 @@ int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw
 	}
 	fprintf(out, "  management %s on br0%s%.0d\n", cfg_str(to, K("management.address")),
 		m.vlan ? "." : "", m.vlan);
+	if (apply_extra_addrs(from, to, hw, out))
+		return -1;
 	/* rtk_rg_lanInterface_add needs the 76-byte struct captured from a
 	 * stock boot ([Verify] in the design); not sent until that is done. */
 	fprintf(out, "  note: the RG LAN interface is not updated (ABI unverified)\n");

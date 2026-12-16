@@ -282,6 +282,22 @@ static int fk_mgmt_set(void *ctx, const struct mgmt *m, char *err, unsigned cap)
 	return 0;
 }
 
+static int fk_addr_alias(void *ctx, const char *ifname, unsigned long addr, int prefix, char *err,
+			 unsigned cap)
+{
+	(void)ctx;
+	if (addr)
+		logf_("alias %s %lu.%lu.%lu.%lu/%d", ifname, addr >> 24, (addr >> 16) & 255,
+		      (addr >> 8) & 255, addr & 255, prefix);
+	else
+		logf_("alias %s del", ifname);
+	if (addr && getenv("FAKE_ALIAS_FAIL")) {
+		snprintf(err, cap, "fake failure");
+		return -1;
+	}
+	return 0;
+}
+
 /* The fk_* signatures are struct hw's. */
 static int fk_omci_restart(void *ctx, char *const argv[],
 			   char *err, /* NOLINT(readability-non-const-parameter) */
@@ -492,6 +508,7 @@ struct hw *fake_hw(void)
 	h.read_file = fk_read_file;
 	h.write_proc = fk_write_proc;
 	h.mgmt_set = fk_mgmt_set;
+	h.addr_alias = fk_addr_alias;
 	h.omci_restart = fk_omci_restart;
 	h.omci_send = fk_omci_send;
 	h.find_pid = fk_find_pid;
