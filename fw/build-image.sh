@@ -22,6 +22,8 @@ KEY_DIR=$(absdir "$(dirname "$2")"); KEY_FILE=$(basename "$2")
 OUT_DIR=$(absdir "$(dirname "$3")"); OUT_FILE=$(basename "$3")
 export MSYS_NO_PATHCONV=1
 
+# Before the build: dropbear takes ed25519 keys only.
+sh "$FW/scripts/check-keys.sh" "$2"
 sh "$FW/build.sh"
 IMAGE=$(sh "$FW/build.sh" tag)
 # Reproducible: the same dump, keys and commit give the same image and padded
