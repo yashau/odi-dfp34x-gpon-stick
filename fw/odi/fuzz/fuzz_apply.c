@@ -13,7 +13,9 @@
  *     apply fails, applied.toml and the fake hardware are untouched;
  *   - a successful apply leaves applied.toml equal to pending.toml;
  *   - apply is idempotent: the same pending.toml applied again succeeds
- *     with no hardware writes and leaves applied.toml as it was. */
+ *     with no hardware writes and leaves applied.toml as it was;
+ *   - a --confirm apply that fails rolls back: every hardware target it
+ *     wrote holds the value it held before (the fake tracks them). */
 #include "fuzz.h"
 
 #include <unistd.h>
@@ -165,6 +167,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	static char buf[3 * CFG_FILE_MAX], before[3 * CFG_FILE_MAX], after[3 * CFG_FILE_MAX];
 	static char a0[] = "odi", a1[] = "init";
 	static struct cfg want, got;
+	static struct fake start;
 	char *argv[] = { a0, a1, NULL }, e[256];
 	const char *seg[3] = { "", "", "" };
 	size_t len[3] = { 0, 0, 0 }, o;
@@ -201,6 +204,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
 	nb = slurp(odi_path(P_APPLIED), before, sizeof(before));
 	hw = hw_seen();
+	start = fake;
 	rc = apply(flags);
 	na = slurp(odi_path(P_APPLIED), after, sizeof(after));
 
@@ -209,6 +213,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		FUZZ_ASSERT(na == nb && (na < 0 || !memcmp(before, after, (size_t)na)));
 		FUZZ_ASSERT(hw_same(hw, hw_seen()));
 		return 0;
+	}
+	/* a failed --confirm apply has rolled back what it wrote */
+	if (valid && rc != 0 && (flags & F_CONFIRM)) {
+		char key[48];
+
+		if (fake_state_diff(&start, &fake, key, sizeof(key)))
+			fprintf(stderr, "rollback left %s changed\n", key);
+		FUZZ_ASSERT(!fake_state_diff(&start, &fake, key, sizeof(key)));
 	}
 	if (!valid || rc != 0)
 		return 0;
