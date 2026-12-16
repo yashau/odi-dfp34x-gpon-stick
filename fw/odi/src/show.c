@@ -244,12 +244,19 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 
 int show_identity(const struct hw_ro *h, const struct cfg *c, FILE *out)
 {
-	static const char *const keys[] = {
-		"identity.gpon_sn",   "identity.vendor_id",     "identity.ploam_password",
-		"identity.loid",      "identity.loid_password", "identity.hw_serial",
-		"identity.onu_model", "identity.hw_version",    "identity.vendor_product_code",
-		"identity.mac",       "identity.mac_key",       NULL
-	};
+	static const char *const keys[] = { "identity.gpon_sn",
+					    "identity.vendor_id",
+					    "identity.ploam_password",
+					    "identity.loid",
+					    "identity.loid_password",
+					    "identity.hw_serial",
+					    "identity.onu_model",
+					    "identity.hw_version",
+					    "identity.vendor_product_code",
+					    "identity.manufacturer",
+					    "identity.mac",
+					    "identity.mac_key",
+					    NULL };
 	char v[160], sn[13];
 	int k, rc;
 
@@ -339,6 +346,16 @@ int show_omci(const struct hw_ro *h, const struct cfg *c, FILE *out)
 		fprintf(out, "%s%s", i ? " " : "", secret ? "***" : a.argv[i]);
 	}
 	fprintf(out, "\n");
+	fprintf(out, "%-12s", "features");
+	for (i = 0; i < (int)cfg_list_n(c, K("omci.feature_options")); i++)
+		fprintf(out, "%s%s", i ? " " : "",
+			cfg_list_item(c, K("omci.feature_options"), (unsigned)i));
+	fprintf(out, "%s\n", i ? "" : "none");
+	fprintf(out, "%-12s%u line%s added to omci_mib.cfg\n", "mib cfg",
+		cfg_list_n(c, K("omci.mib_cfg")), cfg_list_n(c, K("omci.mib_cfg")) == 1 ? "" : "s");
+	fprintf(out, "%-12squeues %lld, port remapping %s, fake ok %lld\n", "flash",
+		cfg_int(c, K("omci.wan_qos_queues")), cfg_str(c, K("omci.port_remapping")),
+		cfg_int(c, K("omci.fake_ok")));
 	return 0;
 }
 
