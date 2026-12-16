@@ -57,6 +57,9 @@ int chk_cidr(const char *s, char *m, size_t cap);
 int chk_ipv4_or_empty(const char *s, char *m, size_t cap);
 int chk_ssh_key(const char *s, char *m, size_t cap);
 int chk_port_name(const char *s, char *m, size_t cap);
+int chk_port_remap(const char *s, char *m, size_t cap);
+int chk_feature_opt(const char *s, char *m, size_t cap);
+int chk_mib_line(const char *s, char *m, size_t cap);
 
 /* Parse "a.b.c.d" into a host-order address; 0 ok. */
 int parse_ipv4(const char *s, unsigned long *out);
@@ -73,6 +76,7 @@ extern const char *const en_omci_debug[];
 extern const char *const en_vlan_mode[];
 extern const char *const en_sds_mode[];
 extern const char *const en_storm_unit[];
+extern const char *const en_feature_module[]; /* omci_custom_opt.conf modules 0..3 */
 
 /* host.sds_mode name -> LAN_SDS_MODE number. */
 int sds_mode_value(const char *name);
