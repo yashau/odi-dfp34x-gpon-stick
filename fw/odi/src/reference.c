@@ -22,15 +22,9 @@ static void type_and_values(FILE *o, const struct key *k)
 	int e;
 
 	switch (k->type) {
-	case VT_BOOL:
-		fputs("bool | `true`, `false`", o);
-		break;
-	case VT_INT:
-		fprintf(o, "integer | %lld to %lld", k->min, k->max);
-		break;
-	case VT_STR:
-		fprintf(o, "string | up to %u bytes", (unsigned)k->maxlen);
-		break;
+	case VT_BOOL: fputs("bool | `true`, `false`", o); break;
+	case VT_INT: fprintf(o, "integer | %lld to %lld", k->min, k->max); break;
+	case VT_STR: fprintf(o, "string | up to %u bytes", (unsigned)k->maxlen); break;
 	case VT_ENUM:
 		fputs("enum | ", o);
 		for (e = 0; k->enums[e]; e++)
@@ -43,8 +37,7 @@ static void type_and_values(FILE *o, const struct key *k)
 			fprintf(o, "list | %lld to %lld items", k->min, k->max);
 		fprintf(o, " of up to %u bytes", (unsigned)k->maxlen);
 		break;
-	default:
-		fputs("? | ?", o);
+	default: fputs("? | ?", o);
 	}
 }
 
@@ -63,7 +56,8 @@ int odi_reference(const char *usage, FILE *o)
 	      "[config model](custom-firmware.md#config-model), the\n"
 	      "[CLI](custom-firmware.md#cli) and\n"
 	      "[firmware upgrade](custom-firmware.md#firmware-upgrade).\n\n"
-	      "## Commands\n\n```\n", o);
+	      "## Commands\n\n```\n",
+	      o);
 	if (!strncmp(p, "usage:\n", 7))
 		p += 7;
 	for (; *p; p = nl + 1) {
@@ -76,18 +70,20 @@ int odi_reference(const char *usage, FILE *o)
 		if (!*nl)
 			break;
 	}
-	fputs("```\n\n"
-	      "## Config keys\n\n"
-	      "`odi set <key> <value>` changes the pending config; `odi config apply` applies it.\n"
-	      "**Applies** says what a change takes:\n\n"
-	      "- `live`: applied to the running stick at once;\n"
-	      "- `omci-restart`: `omci_app` restarts, which drops the PON session (`apply` asks,\n"
-	      "  or takes `--yes`);\n"
-	      "- `reboot`: written to the startup config, used from the next boot;\n"
-	      "- `+ confirm`: the change could cut off management, so it needs\n"
-	      "  `odi config apply --confirm <time>` and rolls back unless confirmed.\n\n"
-	      "Secret keys are masked in `odi show` and `odi config show` (`--reveal` shows them).\n"
-	      "Defaults are TOML values, as in `odi.toml`.\n", o);
+	fputs(
+	    "```\n\n"
+	    "## Config keys\n\n"
+	    "`odi set <key> <value>` changes the pending config; `odi config apply` applies it.\n"
+	    "**Applies** says what a change takes:\n\n"
+	    "- `live`: applied to the running stick at once;\n"
+	    "- `omci-restart`: `omci_app` restarts, which drops the PON session (`apply` asks,\n"
+	    "  or takes `--yes`);\n"
+	    "- `reboot`: written to the startup config, used from the next boot;\n"
+	    "- `+ confirm`: the change could cut off management, so it needs\n"
+	    "  `odi config apply --confirm <time>` and rolls back unless confirmed.\n\n"
+	    "Secret keys are masked in `odi show` and `odi config show` (`--reveal` shows them).\n"
+	    "Defaults are TOML values, as in `odi.toml`.\n",
+	    o);
 	for (i = 0; i < reg_nkeys; i++) {
 		const struct key *k = &reg_keys[i];
 		const char *dot = strrchr(k->path, '.');
@@ -95,9 +91,11 @@ int odi_reference(const char *usage, FILE *o)
 
 		if (strlen(table) != tl || strncmp(table, k->path, tl)) {
 			snprintf(table, sizeof(table), "%.*s", (int)tl, k->path);
-			fprintf(o, "\n### [%s]\n\n"
+			fprintf(o,
+				"\n### [%s]\n\n"
 				"| Key | Type | Values | Default | Applies | Description |\n"
-				"|---|---|---|---|---|---|\n", table);
+				"|---|---|---|---|---|---|\n",
+				table);
 		}
 		cfg_fmt(cfg_defaults(), i, 1, d, sizeof(d));
 		fprintf(o, "| `%s` | ", k->path);
