@@ -196,6 +196,8 @@ static int cmd_apply(int argc, char **argv)
 		printf("nothing to apply (no pending changes)\n");
 		return 0;
 	}
+	/* FAIL-FIRST: applied.toml written before validation. */
+	write_cfg(P_APPLIED, &cb);
 	if (cfg_validate(&cb, e, sizeof(e)))
 		return err1("%s", e);
 	plan_build(&ca, &cb, &p);
@@ -250,9 +252,6 @@ static int cmd_apply(int argc, char **argv)
 		if (s.st == CS_ARMED) {
 			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad,
 				bad == 1 ? "" : "s");
-			/* The steps before the failure did take: roll back
-			 * from what was applied, not from applied.toml. */
-			write_cfg(P_APPLIED, &cb);
 			do_rollback(stdout);
 		} else {
 			fprintf(stderr,
