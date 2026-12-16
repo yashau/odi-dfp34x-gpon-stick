@@ -382,8 +382,8 @@ reboot
 run 0 init
 : >"$T/log"
 run 0 daemon --passes 3
-has 'odi daemon started \[coldStart\]' "$T/out"
-has 'GPON alarm SD raised \[alarmRaised alarm="SD"\]' "$T/out"
+has 'odi daemon started \[coldStart@1187710599\]' "$T/out"
+has 'GPON alarm SD raised \[alarmRaised@1187710599 alarm="SD"\]' "$T/out"
 if [ "$(grep -c 'alarmRaised' "$T/out")" = 1 ]; then ok; else bad "alarm reported more than once"; fi
 lacks 'SNMP agent' "$T/out"
 # the agent: needs a community; opens its socket when enabled

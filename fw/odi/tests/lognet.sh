@@ -100,7 +100,7 @@ has '<3>1 - stick1 kernel - - \[timeQuality tzKnown="1" isSynced="0"\]\[meta sys
 has '<30>1 - stick1 odi - - \[timeQuality tzKnown="1" isSynced="0"\]\[meta sysUpTime="[0-9]*"\] odi init: done' "$S"
 has "<30>1 - stick1 odi $dpid - \\[timeQuality.*odi daemon: started" "$S"
 # the sync itself, stamped
-hasE "^<29>1 20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z stick1 odi $dpid ntp \\[ntp server=\"time.test:$P_ntp\" addr=\"127.0.0.1\" offset=\"\\+[0-9.]+\" delay=\"[0-9.]+\" stratum=\"2\" action=\"step\"\\] first sync: clock stepped by" "$S"
+hasE "^<29>1 20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z stick1 odi $dpid ntp \\[ntp@1187710599 server=\"time.test:$P_ntp\" addr=\"127.0.0.1\" offset=\"\\+[0-9.]+\" delay=\"[0-9.]+\" stratum=\"2\" action=\"step\"\\] first sync: clock stepped by" "$S"
 has 'clock step 17' "$T/log"
 has "kod " "$T/net/ntp.log"
 run 0 show time
@@ -123,7 +123,7 @@ hasE '^<30>1 20[^ ]+Z stick1 omci_app 1234 - - omci says hi$' "$S"
 # a PON state change: an event with structured data
 echo 2 >"$R/fake/pon_state"
 wait_for 'O2 standby' "$S"
-hasE "^<29>1 20[^ ]+Z stick1 odi $dpid gpon \[gpon state=\"O2\" prev=\"O5\"\] PON state O5 operation -> O2 standby\$" "$S"
+hasE "^<29>1 20[^ ]+Z stick1 odi $dpid gpon \[gpon@1187710599 state=\"O2\" prev=\"O5\"\] PON state O5 operation -> O2 standby\$" "$S"
 echo 5 >"$R/fake/pon_state"
 wait_for 'O2 standby -> O5 operation' "$S"
 # DNS: random IDs and source ports; resolv.conf has the port-53 resolver

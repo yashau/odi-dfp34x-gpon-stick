@@ -854,14 +854,16 @@ static void test_agent_fake(void)
 	CHECK(fake.nsets == 0);
 	fclose(o);
 	odi_log_sink = NULL;
-	/* events are log lines: MSGID and SD-ID the event's name */
+	/* events are log lines: MSGID the event's name, SD-ID name@ODI_PEN */
+	CHECK(strtoul(LOG_SD_PEN, NULL, 10) == ODI_PEN);
 	{
 		const struct lrec *r = ev_find("coldStart");
 
-		CHECK(r && r->pri == 3 * 8 + LS_INFO && !strcmp(r->sd, "[coldStart]") &&
+		CHECK(r && r->pri == 3 * 8 + LS_INFO && !strcmp(r->sd, "[coldStart@1187710599]") &&
 		      !strcmp(r->msg, "odi daemon started") && !strcmp(r->app, "odi"));
 		r = ev_find("alarmRaised");
-		CHECK(r && r->pri == 3 * 8 + LS_ERR && !strcmp(r->sd, "[alarmRaised alarm=\"SD\"]") &&
+		CHECK(r && r->pri == 3 * 8 + LS_ERR &&
+		      !strcmp(r->sd, "[alarmRaised@1187710599 alarm=\"SD\"]") &&
 		      !strcmp(r->msg, "GPON alarm SD raised"));
 	}
 }

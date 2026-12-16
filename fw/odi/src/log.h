@@ -102,8 +102,15 @@ void log_parse_kmsg(const char *s, struct lrec *r, long long *kts_ms);
  * ("<PRI>Mmm dd hh:mm:ss TAG[PID]: MSG"), or bare text (user.notice). */
 void log_parse_local(const char *buf, size_t n, struct lrec *r);
 
-/* Append [id name="value" ...] to sd (cap bytes), the values escaped as
- * RFC 5424 wants; the arguments are name, value pairs ending in NULL. */
+/* odi's own SD-IDs are name@LOG_SD_PEN (RFC 5424 6.3.2: an SD-ID without
+ * an "@" is reserved for IANA, like timeQuality and meta); the number is
+ * odi's enterprise number, ODI_PEN (snmp_mib.h; a unit test checks they
+ * agree). */
+#define LOG_SD_PEN "1187710599"
+
+/* Append [id@LOG_SD_PEN name="value" ...] to sd (cap bytes), the values
+ * escaped as RFC 5424 wants; the arguments are name, value pairs ending in
+ * NULL. */
 void log_sd(char *sd, size_t cap, const char *id, ...);
 
 /* ---- odi's own events ----

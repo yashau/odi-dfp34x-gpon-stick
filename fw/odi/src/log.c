@@ -702,6 +702,7 @@ void log_sd(char *sd, size_t cap, const char *id, ...)
 
 	puts_(&o, "[");
 	puts_(&o, id);
+	puts_(&o, "@" LOG_SD_PEN);
 	va_start(ap, id);
 	while ((k = va_arg(ap, const char *)) && (v = va_arg(ap, const char *))) {
 		puts_(&o, " ");
