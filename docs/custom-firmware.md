@@ -1563,6 +1563,22 @@ Settled by the coordinator (technical):
     backup never reaches the flash ([Firmware upgrade](#firmware-upgrade)).
     The way back to stock is the older odi firmware (from before manifests)
     or the bootloader.
+17. **`odi init` makes stock's two laser pin writes, and no other GPIO
+    write.** After `startELan` succeeds, both sticks' stock `/bin/startup`
+    (run from `rc32`, once `omci_app` is up) runs
+    `diag debug gpio set pin 0 databit 0`, then `pin 13` (2IY3 `startup`
+    402cb8 and 402cdc, 2C3 402fa0 and 402fe8). That `diag` command checks
+    pin < 72 and value < 2 and makes one call,
+    `rtk_gpio_databit_set(pin, value)` (opt 12920, 20 bytes; pin at 0,
+    value at 12; the two sticks' `librtk.so` wrappers are identical). Pins
+    13 and 0 are the laser's TX disable and TX power (`insert_europa.sh`:
+    `TXDIS_PIN=13 TXPWR_PIN=0`). Their power-on state is not in the dumps,
+    so the image makes the same two calls at the same point rather than
+    rely on it. A failed write is critical: a `CRIT:` line in the init
+    log, `KERN_CRIT` in the kernel log, and an init failure for the trial
+    guard. `startup`'s other laser write, register `0x22090`, needs
+    `LASER_POLARITY_TYPE` 1, and its default is 0 on both sticks
+    (`configd`, no XML sets it), so stock does not make it either.
 
 ## Building
 
