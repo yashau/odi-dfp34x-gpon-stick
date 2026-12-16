@@ -283,6 +283,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	STEP(o, "switch");
 	fails += apply_storm(c, &h->rt, o) != 0;
 	fails += apply_maxframe(c, &h->rt, o) != 0;
+	fails += apply_l2(NULL, c, &h->rt, o) != 0;
 
 	STEP(o, "OMCI");
 	fails += apply_omci_files(c, h, o) != 0;
