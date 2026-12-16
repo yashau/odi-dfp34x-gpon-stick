@@ -246,6 +246,43 @@ out:
 	return rc;
 }
 
+/* An alias label (br0:0) is one IPv4 address. Setting it creates it;
+ * taking the label down deletes it (devinet_ioctl, SIOCSIFFLAGS on a
+ * label with a colon: `ifconfig br0:0 down`). */
+static int lx_addr_alias(void *ctx, const char *ifname, unsigned long addr, int prefix, char *err,
+			 unsigned cap)
+{
+	unsigned long mask = prefix == 32 ? 0xffffffffUL
+					  : (0xffffffffUL << (32 - prefix)) & 0xffffffffUL;
+	int fd = socket(AF_INET, SOCK_DGRAM, 0), rc = -1;
+	const char *step = "socket";
+	struct ifreq r;
+
+	(void)ctx;
+	if (fd < 0)
+		goto out;
+	if (addr) {
+		step = "set the address";
+		rc = if_addr(fd, ifname, addr, mask);
+		goto out;
+	}
+	memset(&r, 0, sizeof(r));
+	snprintf(r.ifr_name, sizeof(r.ifr_name), "%s", ifname);
+	step = "remove the address";
+	if (ioctl(fd, SIOCGIFFLAGS, &r) < 0) {
+		rc = errno == ENODEV || errno == EADDRNOTAVAIL ? 0 : -1;
+		goto out;
+	}
+	r.ifr_flags &= ~IFF_UP;
+	rc = ioctl(fd, SIOCSIFFLAGS, &r) < 0 ? -1 : 0;
+out:
+	if (rc)
+		snprintf(err, cap, "%s %s: %s", ifname, step, strerror(errno));
+	if (fd >= 0)
+		close(fd);
+	return rc;
+}
+
 static int lx_find_pid(void *ctx, const char *comm)
 {
 	DIR *d = opendir("/proc");
@@ -574,6 +611,7 @@ struct hw *hw_linux(void)
 	h.read_file = lx_read_file;
 	h.write_proc = lx_write_proc;
 	h.mgmt_set = lx_mgmt_set;
+	h.addr_alias = lx_addr_alias;
 	h.omci_restart = lx_omci_restart;
 	h.omci_send = lx_omci_send;
 	h.find_pid = lx_find_pid;

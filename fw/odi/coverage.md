@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 179 | 7 | 215 | 1295 | 1696 |
-| 2c3 | 173 | 5 | 208 | 1002 | 1388 |
-| either (rows) | 190 | 8 | 215 | 1332 | 1745 |
+| 2iy3 | 183 | 3 | 215 | 1295 | 1696 |
+| 2c3 | 176 | 2 | 208 | 1002 | 1388 |
+| either (rows) | 194 | 4 | 215 | 1332 | 1745 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -25,7 +25,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | module-param | 2 | 0 | 0 | 19 |
 | igmp_gpon.conf | 2 | 0 | 0 | 8 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 35 | 7 | 0 | 158 |
+| mib-cs | 39 | 3 | 0 | 158 |
 | mib-hs | 10 | 0 | 0 | 52 |
 | mib-rs | 0 | 0 | 0 | 12 |
 | mib-chain | 3 | 0 | 0 | 19 |
@@ -45,7 +45,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
 |---|---|---|---|---|---|---|---|
 | `system.timezone` | str | POSIX TZ | "" | /etc/TZ | live | both | mib-cs DST_ENABLED, mib-cs NTP_TIMEZONE_DB_INDEX, mib-cs POSIX_TZ_STRING |
-| `management.extra_addresses` | list | 0..4 CIDR, optional @vid | [] | br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2) | live+confirm | both | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, mib-cs LAN_VLAN_ID2 |
 
 #### serdes
 
@@ -88,6 +87,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `identity.manufacturer` | omci_app-flash get HW_CWMP_MANUFACTURER, mib-hs HW_CWMP_MANUFACTURER |
 | `omci.feature_options` | omci_custom_opt.conf 0 00000080 3, omci_custom_opt.conf 3 00100000 c, module-param me_00020000.ko customOpt, module-param me_00100000.ko customOpt |
 | `omci.mib_cfg` | omci_mib.cfg ME 277 lines (64, all "!"-prefixed) |
+| `management.extra_addresses` | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, 2iy3 mib-cs LAN_VLAN_ID2 |
 | `management.address` | mib-cs LAN_IP_ADDR, mib-cs LAN_SUBNET, boot startup: LAN IP on br0, 2iy3 rtdrv rtk_rg_intfInfo_find, 2iy3 rtdrv rtk_rg_lanInterface_add |
 | `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 2, 2c3 serdes LAN_SDS_MODE 2, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7, serdes boa: host SerDes auto-detect, rtdrv rtk_port_link_get |
 | `management.vlan` | 2iy3 mib-cs LAN_VLAN_ID1 |

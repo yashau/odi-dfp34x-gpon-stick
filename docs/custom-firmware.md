@@ -466,7 +466,8 @@ In order:
 9. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
    stock XML's `ELAN_MAC_ADDR`, else the kernel's), forward delay 0;
    `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; `management.address`
-   on `br0`, or on `br0.<vid>` if `management.vlan` is set; `0` into
+   on `br0`, or on `br0.<vid>` if `management.vlan` is set, and each of
+   `management.extra_addresses` on the untagged alias `br0:<n>`; `0` into
    `/proc/power_flag`. **Todo**: the RG LAN interface
    (`rtk_rg_lanInterface_add`) once its layout is verified on a stick
    (decided: `br0` only for now).
@@ -954,6 +955,7 @@ calls above. v1 = exposed in the first release.
 | `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
 | `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` (RG LAN interface: Todo) | live + confirm | yes |
 | `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
+| `management.extra_addresses` | `LAN_IP_ADDR2`, `LAN_SUBNET2` (`LAN_ENABLE_IP2`) | untagged aliases `br0:0`..`br0:3` | live + confirm | yes |
 | `management.dns` | — | odi's DNS client, `/etc/resolv.conf` | live | yes |
 | `log.ring_kb`, `targets`, `format`, `level`, `hostname` | (`syslogd -C64`) | `odi daemon` | live | yes |
 | `ntp.servers`, `interval`, `step_ms` | `NTP_*` (stock never ran it on this image) | `odi daemon` | live | yes |
@@ -2020,6 +2022,25 @@ don't power-cycle it: wait for `pon.recovery.stall` (300 s), then report
 `odi show pon` and the `ponRecovery` lines of `odi log`; whether the
 ONU reached O5 after the `omci_app` restart, after the PON reset, or not
 at all is the evidence for the unverified PON reset.
+
+### Extra management addresses
+
+Needs the new firmware and SSH on the management address, from a host in
+the router's LAN (with an address free there, e.g. `<router-lan>.250/24`).
+
+**1. Set.** `odi set management.extra_addresses <router-lan>.250/24; odi
+config apply --confirm 5m`. Expected: `ip addr show br0` lists the address
+with the label `br0:0`, and the router's LAN reaches it (`ping`, SSH to
+it). Then `odi config confirm`.
+
+**2. Roll back.** `odi unset management.extra_addresses; odi config apply
+--confirm 2m`, then do not confirm. Expected: the address is gone at once,
+then back on `br0:0` after the rollback, and no other address on `br0`
+changed.
+
+**3. Management VLAN.** With `management.vlan` set, repeat step 1. Expected:
+the extra address stays on the untagged `br0:0` while the main address is
+on `br0.<vid>`.
 
 ### Safe mode and backup
 
