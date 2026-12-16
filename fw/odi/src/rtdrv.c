@@ -70,6 +70,10 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_MACFORCE_ST_SET] = { "rtk_port_macForceAbilityState_set", 's', 11446, 260, 0 },
 	/* only the two laser pin writes stock startup makes (boot.c) */
 	[RT_GPIO_DATA_SET] = { "rtk_gpio_databit_set", 's', 12920, 20, 0 },
+	/* stock startup's IPv4 multicast lookup-miss writes (boot.c).
+	 * Verified: both sticks' librtk.so agree, and both sticks' stock
+	 * binaries issue it (2IY3 diag via startup, 2C3 startup itself). */
+	[RT_L2_LMISS_SET] = { "rtk_l2_portLookupMissAction_set", 's', 10832, 516, 1 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -728,4 +732,16 @@ void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value)
 	rt_enc(buf, RT_GPIO_DATA_SET);
 	rt_put32(buf + 0, (uint32_t)pin);
 	rt_put32(buf + 12, (uint32_t)value);
+}
+
+/* l2_portLookupMissAction_set: buffer sp+0x20; port 0x54(sp) (ada48)
+ * -> 0x34, type 0x5c(sp) (ada50) -> 0x3c, action 0x60(sp) (ada58) ->
+ * 0x40. The 2C3's wrapper (aabc4) is instruction for instruction the
+ * same. */
+void rt_enc_l2_lmiss_set(uint8_t *buf, int port, int type, int action)
+{
+	rt_enc(buf, RT_L2_LMISS_SET);
+	rt_put32(buf + 0x34, (uint32_t)port);
+	rt_put32(buf + 0x3c, (uint32_t)type);
+	rt_put32(buf + 0x40, (uint32_t)action);
 }

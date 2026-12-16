@@ -680,10 +680,10 @@ static void test_rtdrv(void)
 	for (k = 0; k < RT_NCALLS; k++) {
 		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
 		/* verified from both sticks' binaries: the MAC table calls and
-		 * the host link */
+		 * the host link, the lookup-miss write */
 		CHECK(rt_calls[k].verified == (k >= RT_L2_AGING_GET && k <= RT_L2_FLUSH_GET) +
 						  (k >= RT_L2_AGING_SET && k <= RT_L2_FLUSH_SET) +
-						  (k == RT_PORT_LINK_GET));
+						  (k == RT_PORT_LINK_GET) + (k == RT_L2_LMISS_SET));
 	}
 
 	memset(b, 0xee, sizeof(b));
@@ -748,6 +748,12 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_L2_LIMACT_GET, { 0x34, 2 });
 	rt_enc_l2_flush_set(b, 1);
 	BUF_IS(b, RT_L2_FLUSH_SET, { 0, 1 });
+	CHECK(rt_calls[RT_L2_LMISS_SET].opt == 10832 && rt_calls[RT_L2_LMISS_SET].len == 516 &&
+	      rt_calls[RT_L2_LMISS_SET].dir == 's' && rt_calls[RT_L2_LMISS_SET].verified);
+	rt_enc_l2_lmiss_set(b, RT_PORT_PON, RT_LMISS_IPMC, RT_ACTION_FORWARD);
+	BUF_IS(b, RT_L2_LMISS_SET, { 0x34, 2 }, { 0x3c, 0 }, { 0x40, 0 });
+	rt_enc_l2_lmiss_set(b, 7, 4, 2);
+	BUF_IS(b, RT_L2_LMISS_SET, { 0x34, 7 }, { 0x3c, 4 }, { 0x40, 2 });
 	memset(b, 0, sizeof(b));
 	rt_put32(b + 0x38, 3000);
 	rt_put32(b + 0x2c, 64);
