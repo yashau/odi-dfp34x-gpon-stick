@@ -1128,7 +1128,7 @@ static void bk_damage(const char *a, size_t n, const char *from, const char *to,
 	struct bk_info i;
 	char e[256] = "";
 	const char *p = memmem(a, n, from, strlen(from));
-	size_t k, m;
+	size_t j, k, m, fl = strlen(from), tl = strlen(to);
 
 	CHECK(p != NULL);
 	if (!p)
@@ -1137,10 +1137,10 @@ static void bk_damage(const char *a, size_t n, const char *from, const char *to,
 	m = 0;
 	memcpy(b, a, k);
 	m += k;
-	memcpy(b + m, to, strlen(to));
-	m += strlen(to);
-	memcpy(b + m, p + strlen(from), n - k - strlen(from));
-	m += n - k - strlen(from);
+	for (j = 0; j < tl; j++) /* the text only, no NUL: b is an archive, not a string */
+		b[m++] = to[j];
+	memcpy(b + m, p + fl, n - k - fl);
+	m += n - k - fl;
 	CHECK(bk_from(b, m, stage, &i, e, sizeof(e)) == -1 && strstr(e, want));
 	if (!strstr(e, want))
 		fprintf(stderr, "  damage %s -> %s: %s\n", from, to, e);
@@ -1149,7 +1149,7 @@ static void bk_damage(const char *a, size_t n, const char *from, const char *to,
 void test_backup(void)
 {
 	static char a[8192], b[8192];
-	struct bk_info info;
+	struct bk_info info = { 0 };
 	char dir[256], cfgdir[300], stage[320], sp[400], e[256];
 	FILE *f;
 	size_t n, k;
@@ -1167,7 +1167,10 @@ void test_backup(void)
 	CHECK(atomic_write(odi_path(P_XML_HS), "<Config>\n</Config>", 18) == 0);
 
 	f = fmemopen(a, sizeof(a), "wb");
-	CHECK(f && bk_write(f, "2026-12-16T10:00:00Z odi test", e, sizeof(e)) == 0);
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	CHECK(bk_write(f, "2026-12-16T10:00:00Z odi test", e, sizeof(e)) == 0);
 	n = (size_t)ftell(f);
 	fclose(f);
 	CHECK(!strncmp(a, "odi-backup 1\ncreated 2026-12-16T10:00:00Z odi test\nfile odi.toml 36 ",
@@ -1222,25 +1225,27 @@ void test_backup(void)
 	CHECK(bk_from(b, n + 1, stage, &info, e, sizeof(e)) == -1 && strstr(e, "after the end"));
 	unlink(odi_path(P_STARTUP));
 	f = fmemopen(b, sizeof(b), "wb");
-	CHECK(f && bk_write(f, "x", e, sizeof(e)) == 0);
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	CHECK(bk_write(f, "x", e, sizeof(e)) == 0);
 	k = (size_t)ftell(f);
 	fclose(f);
 	CHECK(bk_from(b, k, stage, &info, e, sizeof(e)) == -1 && strstr(e, "no odi.toml"));
 	/* random damage: never accepted unless the bytes are unchanged, never a crash */
-	srand(5);
 	for (it = 0; it < 20000; it++) {
-		int j, nm = 1 + rand() % 3, changed = 0;
+		int j, nm = 1 + (int)(rnd32() % 3), changed = 0;
 
 		memcpy(b, a, n);
 		for (j = 0; j < nm; j++) {
-			size_t at = (size_t)rand() % n;
-			char c = (char)(rand() & 0xff);
+			size_t at = rnd32() % n;
+			char c = (char)(rnd32() & 0xff);
 
 			changed |= b[at] != c;
 			b[at] = c;
 		}
-		if (changed && bk_from(b, n, stage, &info, e, sizeof(e)) == 0 && memcmp(a, b, n))
-			CHECK(!"damaged archive accepted");
+		/* a damaged archive must not be accepted */
+		CHECK(!(changed && bk_from(b, n, stage, &info, e, sizeof(e)) == 0 && memcmp(a, b, n)));
 	}
 	unsetenv("ODI_CONFIG_DIR");
 	unsetenv("ODI_RUN_DIR");

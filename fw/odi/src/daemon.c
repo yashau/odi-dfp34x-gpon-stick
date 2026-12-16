@@ -405,9 +405,11 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 	fprintf(o, "odi daemon: started\n");
 	started_ms = mono_ms();
 	health_done = safe_active(NULL, 0); /* safe mode is cleared by hand only */
-	healthy_ms = (getenv("ODI_SAFE_HEALTHY_S") ? atoll(getenv("ODI_SAFE_HEALTHY_S"))
-						   : SAFE_HEALTHY_S) *
-		     1000;
+	{
+		const char *hs = getenv("ODI_SAFE_HEALTHY_S"); /* tests */
+
+		healthy_ms = (hs ? str_num(hs, 0, 86400) : SAFE_HEALTHY_S) * 1000;
+	}
 	agent_start(h, o);
 	next = mono_ms();
 	for (n = 1; !stop && (!passes || n <= passes);) {

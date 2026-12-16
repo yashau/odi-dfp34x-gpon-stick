@@ -113,14 +113,16 @@ static int is_hex32(const char *s)
 int bk_read(FILE *in, const char *stage, struct bk_info *info, char *err, size_t cap)
 {
 	struct md5 all, one;
-	char line[200], hex[33], name[64], sum[40], path[300];
+	char line[200], hex[33], name[64], size[40], sum[40], path[300];
 	unsigned long len;
 	int f, v;
 
 	memset(info, 0, sizeof(*info));
 	md5_init(&all);
-	if (get_line(in, &all, line, sizeof(line), 1) || sscanf(line, "odi-backup %d", &v) != 1)
+	if (get_line(in, &all, line, sizeof(line), 1) || strncmp(line, "odi-backup ", 11) ||
+	    line[11] < '0' || line[11] > '9')
 		return ferr(err, cap, "not an odi backup");
+	v = (int)str_num(line + 11, 0, 1000000);
 	if (v != BK_VERSION)
 		return ferr(err, cap, "backup format %d; this odi reads %d", v, BK_VERSION);
 	if (get_line(in, &all, line, sizeof(line), 1) || strncmp(line, "created ", 8))
@@ -137,8 +139,10 @@ int bk_read(FILE *in, const char *stage, struct bk_info *info, char *err, size_t
 			break;
 		md5_update(&all, line, strlen(line));
 		md5_update(&all, "\n", 1);
-		if (sscanf(line, "file %63s %39s %39s", name, path, sum) != 3 ||
-		    (len = strtoul(path, &end, 10), *end) || !is_hex32(sum))
+		if (sscanf(line, "file %63s %39s %39s", name, size, sum) != 3 || !is_hex32(sum))
+			return ferr(err, cap, "damaged backup: bad line \"%.60s\"", line);
+		len = strtoul(size, &end, 10);
+		if (*end)
 			return ferr(err, cap, "damaged backup: bad line \"%.60s\"", line);
 		for (f = 0; f < BKF_N && strcmp(name, bk_name(f)); f++)
 			;
