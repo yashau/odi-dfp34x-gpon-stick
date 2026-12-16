@@ -98,11 +98,11 @@ has 'imported 10 stock settings' "$T/out"
 has 'gpon_sn = "WXYZ00000001"' "$T/cfg/odi.toml"
 has 'mac = "02:aa:bb:cc:dd:01"' "$T/cfg/odi.toml"
 has 'ploam_password = "pl&m"' "$T/cfg/odi.toml"
-has 'sds_mode = "1000base-x"' "$T/cfg/odi.toml"
+has 'sds_mode = "auto"' "$T/cfg/odi.toml"
 has 'olt_mode = "huawei"' "$T/cfg/odi.toml"
 has 'mode = "pvid"' "$T/cfg/odi.toml"
 absent "$T/run/config-unmounted"
-has 'write /proc/lan_sds/lan_sds_cfg 1' "$T/log"
+has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
 has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 has 'insmod /lib/modules/pf_rg.ko' "$T/log"
@@ -246,20 +246,20 @@ cp "$T/saved" "$T/cfg/odi.toml"
 reboot
 run 0 init
 cp "$T/cfg/odi.toml" "$T/prev"
-run 0 set host.sds_mode sgmii-mac
+run 0 set host.sds_mode 1000base-x
 run 0 config apply --confirm 5m
 reboot
 run 0 init
 has 'trial boot' "$T/out"
-has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
+has 'write /proc/lan_sds/lan_sds_cfg 1' "$T/log"
 # power-cycled without a confirm: restored before anything is applied
 reboot
 run 0 init
 has 'startup config restored' "$T/out"
 same "$T/cfg/odi.toml" "$T/prev"
 lacks '^reboot' "$T/log"
-has 'write /proc/lan_sds/lan_sds_cfg 1' "$T/log"
-lacks 'lan_sds_cfg 3' "$T/log"
+has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
+lacks 'lan_sds_cfg 1' "$T/log"
 
 # -- odi sshd
 ODI_SSHD_DRYRUN=1 run 0 sshd

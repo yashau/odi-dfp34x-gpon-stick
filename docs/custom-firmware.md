@@ -391,7 +391,7 @@ stock bank still boots with its own settings.
 | `OMCI_VENDOR_PRODUCT_CODE`, `OMCI_TM_OPT`, `OMCI_CUSTOM_*`, `OMCI_VEIP_SLOT_ID` | `identity.vendor_product_code`, `omci.*` | as is |
 | `OMCI_LOGFILE`, `OMCI_LOGFILE_MASK`, `OMCI_DBGLVL` | `omci.log`, `log_mask`, `debug` | `runomci.sh`'s names |
 | `VLAN_CFG_TYPE` 1 with `VLAN_MANU_MODE` 0 / 1 | `vlan.mode` `transparent` / `pvid` + `vid`, `priority` | other manual modes are reported and stay `auto` |
-| `LAN_SDS_MODE` | `host.sds_mode` | by value; an unknown value is reported |
+| `LAN_SDS_MODE` | `host.sds_mode` | `auto` for 1..7 (stock `boa` searches from whatever it holds); another value is reported |
 | `LAN_IP_ADDR`, `LAN_SUBNET` | `management.address` | CIDR; a non-contiguous mask is reported |
 
 Only values directly in `MIB_TABLE` and `HW_MIB_TABLE` count (chain tables
@@ -1990,8 +1990,8 @@ Settled by the coordinator (technical):
 
 12. **`host.sds_mode` defaults to `auto`** (owner: it has worked on every
     host they tried; replaces the earlier fixed `sgmii-mac` default). Any
-    change needs `--confirm <time>`. `odi import` still takes the stick's own
-    `LAN_SDS_MODE` over the default.
+    change needs `--confirm <time>`. `odi import` turns any stock
+    `LAN_SDS_MODE` into `auto`: stock `boa` keeps searching from it.
 13. **SerDes modes 2, 5 and 6 stay `mode2`, `mode5`, `mode6`** until a stick
     shows what they do; forced 2.5G (4) is not offered (lockout risk).
 14. **Management is on `br0` only** for now. The RG LAN interface update
