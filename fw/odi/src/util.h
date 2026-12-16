@@ -30,6 +30,7 @@ enum {
 	P_GUARD,       /* trial guard state (trial boot of a new bank) */
 	P_INITDONE,    /* `odi init` finished: its exit status */
 	P_RECOVERY,    /* odi daemon's PON stall recovery state, for odi show pon */
+	P_L2CHIP,      /* the chip's own MAC ageing and flush, read at boot */
 	P_NPATHS
 };
 
