@@ -351,8 +351,11 @@ void logd_stop(struct logd *l)
 	ring_close(&l->ring);
 }
 
-/* ---- the daemon's stdout ---- */
+/* ---- the daemon's stdout ----
+ * The stream's buffer is ours (sio), as with odi init's tee (boot.c):
+ * MemorySanitizer cannot see glibc fill a buffer it malloc'd itself. */
 
+static char sio[1024];
 static char sbuf[LOG_MSG_MAX + 1];
 static size_t sn;
 
@@ -382,6 +385,6 @@ FILE *logd_stream(FILE *echo)
 	echo_to = echo;
 	sn = 0;
 	if ((f = fopencookie(NULL, "w", io)))
-		setvbuf(f, NULL, _IOLBF, 0);
+		setvbuf(f, sio, _IOLBF, sizeof(sio));
 	return f;
 }
