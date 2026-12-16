@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 176 | 48 | 217 | 1259 | 1700 |
-| 2c3 | 170 | 43 | 209 | 969 | 1391 |
-| either (rows) | 187 | 61 | 217 | 1284 | 1749 |
+| 2iy3 | 179 | 45 | 216 | 1259 | 1699 |
+| 2c3 | 172 | 42 | 208 | 969 | 1391 |
+| either (rows) | 190 | 58 | 216 | 1284 | 1748 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -35,8 +35,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | boot | 4 | 3 | 0 | 5 |
 | daemon | 1 | 2 | 0 | 6 |
 | odi | 19 | 0 | 0 | 0 |
-| serdes | 12 | 5 | 0 | 0 |
-| rtdrv | 35 | 20 | 191 | 944 |
+| serdes | 14 | 2 | 0 | 0 |
+| rtdrv | 36 | 20 | 190 | 944 |
 
 ### Class b: proposed keys, by batch
 
@@ -93,10 +93,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
 |---|---|---|---|---|---|---|---|
-| `host.sds_mode:mode2` | enum value | adds mode2 (LAN_SDS_MODE 2) | - | /proc/lan_sds/lan_sds_cfg | reboot+confirm | both | serdes LAN_SDS_MODE 2, serdes LAN_SDS_MODE 2 |
-| `host.sds_mode:2500-force` | enum value | renames mode4 on the 2IY3 (LAN_SDS_MODE 4) | - | /proc/lan_sds/lan_sds_cfg | reboot+confirm | 2iy3 | serdes LAN_SDS_MODE 4 (name) |
+| `host.sds_mode:mode4` | enum value | the 2C3 build names 4 mode4, not 2500-force | - | /proc/lan_sds/lan_sds_cfg | reboot+confirm | 2c3 | serdes LAN_SDS_MODE 4 |
 | `host.sds_mode:mode0` | enum value | adds mode0 (LAN_SDS_MODE 0, 2C3 configd default; meaning unknown) | stock 2C3: LAN_SDS_MODE 0 (no hs override) | /proc/lan_sds/lan_sds_cfg | reboot+confirm | 2c3 | serdes LAN_SDS_MODE 0 |
-| `host.sds_mode:auto` | enum value | adds auto | stock behaviour: boa cycles 1, 3, 4, 7 while the host link is down | odi daemon: link down > 20 s -> next mode via /proc/lan_sds/lan_sds_cfg (live, no reboot) | live | both | serdes boa: host SerDes auto-detect |
 
 #### qos-rate
 
@@ -143,7 +141,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `omci.feature_options` | omci_custom_opt.conf 0 00000080 3, omci_custom_opt.conf 3 00100000 c, module-param me_00020000.ko customOpt, module-param me_00100000.ko customOpt |
 | `omci.mib_cfg` | omci_mib.cfg ME 277 lines (64, all "!"-prefixed) |
 | `management.address` | mib-cs LAN_IP_ADDR, mib-cs LAN_SUBNET, boot startup: LAN IP on br0, 2iy3 rtdrv rtk_rg_intfInfo_find, 2iy3 rtdrv rtk_rg_lanInterface_add |
-| `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 4, 2c3 serdes LAN_SDS_MODE 4, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7 |
+| `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 2, 2c3 serdes LAN_SDS_MODE 2, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 4, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7, serdes boa: host SerDes auto-detect, rtdrv rtk_port_link_get |
 | `management.vlan` | 2iy3 mib-cs LAN_VLAN_ID1 |
 | `ntp.servers` | 2iy3 mib-cs NTP_ENABLED, 2iy3 mib-cs NTP_SERVER_HOST1, 2iy3 mib-cs NTP_SERVER_HOST2, 2iy3 mib-cs NTP_SERVER_ID |
 | `omci.log` | mib-cs OMCI_LOGFILE |
@@ -210,7 +208,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | MAC table / learning state (odi show mac-table) | rtk_l2_addr_get, rtk_l2_camState_get, rtk_l2_extMemberConfig_get, rtk_l2_extPortEgrFilterMask_get, rtk_l2_illegalPortMoveAction_get, rtk_l2_ip6mcReservedAddrEnable_get, rtk_l2_ipMcastAddr_get, rtk_l2_ipmcGroupExtMemberIdx_get, rtk_l2_ipmcGroupExtPortmask_get, rtk_l2_ipmcGroupLookupMissHash_get, rtk_l2_ipmcGroup_get, rtk_l2_ipmcMode_get, rtk_l2_ipmcSipFilter_get, rtk_l2_ipmcVlanMode_get, rtk_l2_ipv6mcMode_get, rtk_l2_learningCnt_get, rtk_l2_limitLearningCntAction_get, rtk_l2_limitLearningCnt_get, rtk_l2_limitLearningEntryAction_get, rtk_l2_limitLearningOverStatus_clear, rtk_l2_limitLearningOverStatus_get, rtk_l2_limitLearningPortMask_get, rtk_l2_lookupMissAction_get, rtk_l2_lookupMissFloodPortMask_get, rtk_l2_mcastAddr_get, rtk_l2_newMacOp_get, rtk_l2_nextValidAddrOnPort_get, rtk_l2_nextValidAddr_get, rtk_l2_nextValidEntry_get, rtk_l2_nextValidIpMcastAddr_get, rtk_l2_nextValidMcastAddr_get, rtk_l2_portAgingEnable_get, rtk_l2_portIpmcAction_get, rtk_l2_portLearningCnt_get, rtk_l2_portLimitLearningOverStatus_clear, rtk_l2_portLimitLearningOverStatus_get, rtk_l2_portLookupMissAction_get, rtk_l2_srcPortEgrFilterMask_get, rtk_l2_vidUnmatchAction_get |
 | both | rtdrv | PON MAC state (odi show pon/optics) | rtk_ponmac_bwThreshold_get, rtk_ponmac_egrBandwidthCtrlRate_get, rtk_ponmac_egrScheduleIdRate_get, rtk_ponmac_flow2Queue_get, rtk_ponmac_losState_get, rtk_ponmac_mode_get, rtk_ponmac_queue_get, rtk_ponmac_schedulingType_get, rtk_ponmac_sidValid_get, rtk_ponmac_txDisGpioId_get, rtk_ponmac_txPowerGpioId_get |
 | both | rtdrv | PON MAC state (odi show pon/optics, SNMP ODI-MIB odiGpon/odiOptics) | rtk_ponmac_linkState_get, rtk_ponmac_transceiver_get |
-| both | rtdrv | link state (odi show status) | rtk_port_cpuPortId_get, rtk_port_flowctrl_get, rtk_port_link_get, rtk_port_speedDuplex_get |
+| both | rtdrv | link state (odi show status) | rtk_port_cpuPortId_get, rtk_port_flowctrl_get, rtk_port_speedDuplex_get |
 | both | rtdrv | forced link state | rtk_port_macForceAbilityState_get, rtk_port_macForceAbility_get |
 | both | rtdrv | meter exceed flags | rtk_rate_shareMeterExceed_clear, rtk_rate_shareMeterExceed_get |
 | 2iy3 | rtdrv | state (duplicates direct calls) | rtk_rg_driverVersion_get, rtk_rg_interfaceMibCounter_get, rtk_rg_portMibInfo_get, rtk_rg_portStatus_get |
