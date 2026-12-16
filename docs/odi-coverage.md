@@ -117,7 +117,8 @@ stick tester has to read it on a stick.
 | 7 | `sgmii-force` | keep | `boa`: "change to sgmii force mode"; status page "1000Mbps(10G->1G)": forced 1G, AN off, for SFP+ host ports |
 
 Confidence: 2.5G at 4 is high (the vendor's own status code); whether it is
-2500BASE-X or HSGMII on the wire is unconfirmed, hence the neutral name.
+2500BASE-X or HSGMII on the wire is unconfirmed (a todo), and `2500-force` is
+untested on hardware: no 2.5G host available.
 1, 3 and 7 are high. 2, 5 and 6 are unknown.
 
 **2C3** (`V1.0-220923`):
@@ -154,7 +155,7 @@ A 2.5G host can send more than the ~1.24 Gbit/s GPON upstream, so limit
 egress on the host. Neither rootfs changes port bandwidth or flow control
 when it changes mode, and both keep `OMCI_TM_OPT` (already `omci.tm_option`),
 so no mode-specific key is proposed for them. The test procedure is in
-[custom-firmware.md](custom-firmware.md#25g-host-link-serdes-trial).
+[custom-firmware.md](custom-firmware.md#host-serdes-modes-serdes-trial).
 
 ## Implementation batches
 
