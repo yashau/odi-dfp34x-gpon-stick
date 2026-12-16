@@ -235,16 +235,16 @@ Expected (for a stock `V1.1.4` dump; the sizes move a little with the
 commit, and the MD5 is your own):
 
 ```
-rootfs: 1404928 bytes, partition 2572288, 1167360 free
+rootfs: 1449984 bytes, partition 2572288, 1122304 free
 size of each part packed alone (LZMA, 128 KiB blocks):
   vendor keep set (lib, OMCI, etc)     835584
   busybox                              327680
   dropbearmulti                        143360
-  odi                                   98304
+  odi                                  143360
   fw/image/root + keys                   4096
 expected padded md5: <32 hex digits>
 manifest: /img/rootfs.bin.manifest
-check-image: 326 entries, tree in /img/rootfs.bin.tree
+check-image: 327 entries, tree in /img/rootfs.bin.tree
 check-image: ok (3 audited binaries, 125 vendor ELFs from the keep list, all NEEDED present, manifest verified)
 ```
 

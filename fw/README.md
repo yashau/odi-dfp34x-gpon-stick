@@ -65,7 +65,7 @@ fw/lint.sh fuzz FUZZER=xml FUZZ_TIME=3600   # one long fuzzing run
 | `format-check` / `format` | clang-format with `fw/odi/.clang-format`. These run on the host with mise's clang-format, not in the lint image: `mise exec -- make -C fw/odi format`. |
 | `test-clang`, `test-msan`, `test-valgrind` | the suites under clang ASan+UBSan (with implicit-conversion, local-bounds, nullability), MSan, and Valgrind memcheck (leaks, fds, origins). `sanitize` runs all three. |
 | `fuzz-ci`, `fuzz`, `afl` | libFuzzer harnesses `fuzz/fuzz_*.c`, one per untrusted-input parser: TOML config, vendor XML import, U-Boot env, the RTDRV and procfs decoders, CLI argv, SNMP request datagrams, image manifests, `/metrics` HTTP requests. `fuzz_apply` runs the config life cycle: `odi init` on an arbitrary `odi.toml`, then `config apply` of an arbitrary `pending.toml` (and `applied.toml`); it checks that an invalid config changes nothing, that `applied.toml` ends equal to what was applied, and that a second apply writes no hardware. `fuzz` runs one for as long as you like, `afl` runs it under AFL++. |
-| `cov` | llvm-cov over the host suites: `build/cov/report.txt`, `build/cov/html/`. |
+| `cov` | llvm-cov over the host suites: `build/cov/report.txt`, `build/cov/html/`. Fails when the lines of `src/` covered fall below `COV_MIN` (80 %). |
 
 Results land in `fw/odi/build/` (git-ignored). Fuzzers keep the inputs they
 find in `build/fuzz/corpus/<name>/` and write crashes to
@@ -78,7 +78,9 @@ replays it from then on. The checked-in seeds are small, made-up inputs.
 refuses that call. With GCC and the clang-format from mise on the host,
 `make -C fw/odi test format-check` runs without Docker.
 
-CI runs each group as its own job: static, sanitize, fuzz and coverage. The
+CI runs each group as its own job: static, sanitize, fuzz and coverage. A
+weekly workflow (`.github/workflows/fuzz-weekly.yml`, also run by hand) fuzzes
+every harness for 30 minutes (`fuzz-ci FUZZ_TIME=1800`). The
 format check runs in the lint job, with mise. The
 lint image is cached the same way as the builder image. The coverage HTML and
 the fuzz logs are uploaded as artifacts.
