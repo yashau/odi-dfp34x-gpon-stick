@@ -44,7 +44,8 @@ static int usage(void)
 	      "  odi config keys\n"
 	      "  odi config boot | tick         (for init and the daemon)\n"
 	      "  odi import                    stock lastgood*.xml -> pending config\n"
-	      "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no file)\n"
+	      "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if "
+	      "no file)\n"
 	      "  odi system firmware install --commit\n"
 	      "  odi system firmware status\n"
 	      "  odi probe [-v]                read-only RTDRV layout check\n"
@@ -558,7 +559,8 @@ static int cmd_system(int argc, char **argv)
 	if (commit)
 		return mpath || file ? usage() : fw_commit(hw, stdout);
 	if (!mpath)
-		return err1("%s", "--manifest takes the build's <rootfs.bin>.manifest (fw/build-image.sh writes it)");
+		return err1("%s", "--manifest takes the build's <rootfs.bin>.manifest "
+				  "(fw/build-image.sh writes it)");
 	if (fw_manifest_read(mpath, 1, &m, err, sizeof(err)))
 		return err1("invalid manifest: %s; nothing written", err);
 	if (file && (fd = open(file, O_RDONLY)) < 0)
