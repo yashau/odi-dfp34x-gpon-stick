@@ -99,6 +99,7 @@ has '^ODI-MIB::odiOpticsRxPower.0 = INTEGER: -2000 0.01 dBm$' "$T/walk"
 has '^ODI-MIB::odiOpticsTemperature.0 = INTEGER: 455 0.1 degrees Celsius$' "$T/walk"
 has '^ODI-MIB::odiFirmwareVersion.0 = STRING: V2.0.0-odi$' "$T/walk"
 has '^ODI-MIB::odiHostLinkDropped.0 = INTEGER: false(2)$' "$T/walk"
+has '^ODI-MIB::odiSafeModeActive.0 = INTEGER: false(2)$' "$T/walk"
 has '^ODI-MIB::odiGponSerial.0 = STRING: ABCD00000001$' "$T/walk"
 has '^ODI-MIB::odiRunningBank.0 = INTEGER: 0$' "$T/walk"
 has '^ODI-MIB::odiOmciAppRunning.0 = INTEGER: true(1)$' "$T/walk"
@@ -109,7 +110,7 @@ lacks 'Wrong Type\|Error\|Timeout\|OID not increasing' "$T/bulk"
 # every object (the fake makes them all readable), the same in either walk
 sed -n '/No more variables/!s/ = .*//p' "$T/walk" >"$T/walk.names"
 sed -n '/No more variables/!s/ = .*//p' "$T/bulk" >"$T/bulk.names"
-if [ "$(grep -c . "$T/walk.names")" = 41 ]; then ok; else bad "want 41 objects in the walk"; cat "$T/walk" >&2; fi
+if [ "$(grep -c . "$T/walk.names")" = 42 ]; then ok; else bad "want 42 objects in the walk"; cat "$T/walk" >&2; fi
 if cmp -s "$T/walk.names" "$T/bulk.names"; then ok; else bad "walk and bulkwalk differ"; diff "$T/walk.names" "$T/bulk.names" >&2; fi
 
 # shellcheck disable=SC2086
