@@ -43,10 +43,11 @@ static int usage(void)
 	      "  odi config keys\n"
 	      "  odi config boot | tick         (for init and the daemon)\n"
 	      "  odi import                    stock lastgood*.xml -> pending config\n"
-	      "  odi system firmware install --md5 <padded md5> [<image>]  (stdin if no file)\n"
+	      "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no file)\n"
 	      "  odi system firmware install --commit\n"
 	      "  odi system firmware status\n"
 	      "  odi probe [-v]                read-only RTDRV layout check\n"
+	      "  odi version                   odi's version and the image's manifest\n"
 	      "  odi init | daemon | sshd      (run by the image's init)\n", stderr);
 	return 2;
 }
@@ -524,7 +525,9 @@ static int cmd_system(int argc, char **argv)
 {
 	struct hw *hw = odi_hw();
 	struct hw_ro ro = hw_readonly(hw);
-	const char *md5 = NULL, *file = NULL;
+	const char *mpath = NULL, *file = NULL;
+	struct manifest m;
+	char err[160];
 	int i, fd = 0, rc, commit = 0;
 
 	if (argc < 2 || strcmp(argv[0], "firmware"))
@@ -534,8 +537,8 @@ static int cmd_system(int argc, char **argv)
 	if (strcmp(argv[1], "install"))
 		return usage();
 	for (i = 2; i < argc; i++) {
-		if (!strcmp(argv[i], "--md5") && i + 1 < argc)
-			md5 = argv[++i];
+		if (!strcmp(argv[i], "--manifest") && i + 1 < argc)
+			mpath = argv[++i];
 		else if (!strcmp(argv[i], "--commit"))
 			commit = 1;
 		else if (argv[i][0] != '-' && !file)
@@ -546,12 +549,16 @@ static int cmd_system(int argc, char **argv)
 	if (lock_run())
 		return 1;
 	if (commit)
-		return md5 || file ? usage() : fw_commit(hw, stdout);
+		return mpath || file ? usage() : fw_commit(hw, stdout);
+	if (!mpath)
+		return err1("%s", "--manifest takes the build's <rootfs.bin>.manifest (fw/build-image.sh writes it)");
+	if (fw_manifest_read(mpath, 1, &m, err, sizeof(err)))
+		return err1("invalid manifest: %s; nothing written", err);
 	if (file && (fd = open(file, O_RDONLY)) < 0)
 		return err1("%s: %s", file, strerror(errno));
 	if (!file && isatty(0))
 		return err1("stream the image on stdin, or name the file");
-	rc = fw_install(hw, fd, md5, stdout);
+	rc = fw_install(hw, fd, &m, stdout);
 	if (file)
 		close(fd);
 	return rc;
@@ -644,6 +651,8 @@ int main(int argc, char **argv)
 		rc = odi_sshd(odi_hw());
 	else if (!strcmp(argv[1], "flash"))
 		rc = flash_main(argc - 1, argv + 1);
+	else if (!strcmp(argv[1], "version") && argc == 2)
+		rc = fw_print_version(ODI_VERSION, stdout);
 	else if (!strcmp(argv[1], "--version"))
 		rc = printf("odi %s\n", ODI_VERSION) < 0;
 	else
