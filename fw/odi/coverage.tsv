@@ -412,7 +412,7 @@ both	mib-chain	SW_PORT_TBL	a	host.flow_control	-	-	-	-	-	-	per-LAN-port link set
 2c3	proc	/proc/lan_sds/lan_sds_debug	d	-	-	-	-	-	-	-	SerDes debug
 2iy3	proc	/proc/lan_sds/eeprom	b	sfp.eeprom	table	vendor_name, vendor_oui, vendor_pn, vendor_rev, vendor_sn, date_code	unset = factory EEPROM untouched	2iy3: rtk_i2c_eepMirror_write (or /proc/lan_sds/eeprom)	live	pon-optics	the EEPROM the host reads; whether writes stick is unverified
 2iy3	proc	/proc/lan_sds/dump_eeprom	c	-	-	-	-	-	-	-	EEPROM/DDM dump for odi show optics
-2iy3	proc	/proc/lan_sds/sfp_app	b	sfp.ddm	bool		true (stock echo 1 > /proc/lan_sds/sfp_app)	/proc/lan_sds/sfp_app	reboot	pon-optics	stock writes 1 (runlansds.sh); effect unverified
+2iy3	proc	/proc/lan_sds/sfp_app	d	-	-	-	-	-	-	-	fixed: odi init writes 1 after lan_sds_cfg, as stock runlansds.sh (no key, owner)
 2iy3	proc	/proc/lan_sds/mirror	d	-	-	-	-	-	-	-	SerDes mirror, debug
 both	proc	/proc/watchdog/watchdog_flag	a	system.watchdog	-	-	-	-	-	-	-
 both	proc	/proc/watchdog/kick_wdg_time	d	-	-	-	-	-	-	-	kernel default, stock never writes it; a wrong value reboot-loops the stick

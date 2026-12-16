@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 179 | 35 | 215 | 1271 | 1700 |
+| 2iy3 | 179 | 34 | 215 | 1272 | 1700 |
 | 2c3 | 173 | 38 | 208 | 973 | 1392 |
-| either (rows) | 190 | 47 | 215 | 1297 | 1749 |
+| either (rows) | 190 | 46 | 215 | 1298 | 1749 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -29,7 +29,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | mib-hs | 10 | 1 | 0 | 51 |
 | mib-rs | 0 | 0 | 0 | 12 |
 | mib-chain | 3 | 0 | 0 | 19 |
-| proc | 3 | 6 | 18 | 52 |
+| proc | 3 | 5 | 18 | 53 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
@@ -76,7 +76,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 |---|---|---|---|---|---|---|---|
 | `pon.led_spec` | int | 0..15 (verify) | 0 | rtk_pon_led_SpecType_set | reboot | both | mib-hs PON_LED_SPEC, boot startup: PON LED spec, rtdrv rtk_pon_led_SpecType_set |
 | `sfp.eeprom` | table | vendor_name, vendor_oui, vendor_pn, vendor_rev, vendor_sn, date_code | unset = factory EEPROM untouched | 2iy3: rtk_i2c_eepMirror_write (or /proc/lan_sds/eeprom) | live | both | proc /proc/lan_sds/eeprom, rtdrv rtk_i2c_eepMirror_set, rtdrv rtk_i2c_eepMirror_write |
-| `sfp.ddm` | bool |  | true (stock echo 1 > /proc/lan_sds/sfp_app) | /proc/lan_sds/sfp_app | reboot | 2iy3 | proc /proc/lan_sds/sfp_app |
 
 #### serdes
 
@@ -306,6 +305,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-chain | PPPoE: router | PPPOE_SESSION_TBL |
 | both | mib-chain | routing: router | RIP_TBL |
 | 2c3 | proc | SerDes debug | /proc/lan_sds/lan_sds_debug |
+| 2iy3 | proc | fixed: odi init writes 1 after lan_sds_cfg, as stock runlansds.sh (no key, owner) | /proc/lan_sds/sfp_app |
 | 2iy3 | proc | SerDes mirror, debug | /proc/lan_sds/mirror |
 | both | proc | kernel default, stock never writes it; a wrong value reboot-loops the stick | /proc/watchdog/kick_wdg_time |
 | both | proc | as kick_wdg_time | /proc/watchdog/wdg_timeout |

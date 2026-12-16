@@ -106,6 +106,9 @@ has 'olt_mode = "huawei"' "$T/cfg/odi.toml"
 has 'mode = "pvid"' "$T/cfg/odi.toml"
 absent "$T/run/config-unmounted"
 has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
+# stock runlansds.sh: sfp_app 1 right after the SerDes mode
+order=$(grep 'write /proc/lan_sds/' "$T/log" | tr '\n' ,)
+if [ "$order" = "write /proc/lan_sds/lan_sds_cfg 3,write /proc/lan_sds/sfp_app 1," ]; then ok; else bad "lan_sds writes: $order"; fi
 has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 has 'insmod /lib/modules/pf_rg.ko' "$T/log"

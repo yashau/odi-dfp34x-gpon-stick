@@ -301,6 +301,12 @@ static int init_steps(const struct hw *h, FILE *o)
 	STEP(o, "host SerDes");
 	snprintf(num, sizeof(num), "%d", sds_mode_value(cfg_str(c, K("host.sds_mode"))));
 	fails += wproc(h, o, "/proc/lan_sds/lan_sds_cfg", num);
+	/* stock runlansds.sh's next line (2IY3; the 2C3 has no such entry).
+	 * No userland binary reads it, so what the kernel does with it is
+	 * not in the dumps: written as stock leaves it. sfpapp, which stock
+	 * starts next, only handles in-band LOID and factory-reset commands
+	 * and stays out. */
+	fails += wproc(h, o, "/proc/lan_sds/sfp_app", "1");
 
 	/* RG and the OMCI driver. rtk_rg_initParam_set (stock Init_rg_api)
 	 * replays a 156-byte struct that has not been captured from a
