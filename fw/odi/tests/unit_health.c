@@ -431,7 +431,7 @@ static void test_metrics_render(void)
 	CHECK(n > 0 && n + HTTP_HEAD_MAX < METRICS_OUT_MAX);
 
 	/* responses: the body is rendered at HTTP_HEAD_MAX and moved up */
-	memcpy(out + HTTP_HEAD_MAX, "a 1\n", 4);
+	memcpy(out + HTTP_HEAD_MAX, "a 1\n", 5);
 	n = http_response(out, sizeof(out), HTTP_OK, 4);
 	CHECK(n > 0 && !strncmp(out, "HTTP/1.1 200 OK\r\n", 17) &&
 	      strstr(out, "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n") &&
