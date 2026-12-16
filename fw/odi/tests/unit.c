@@ -270,6 +270,64 @@ static void test_validators(void)
 	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3Nz!aC1lZDI1NTE5AAAA", m, sizeof(m)) != 0);
 	CHECK(sds_mode_value("1000base-x") == 1 && sds_mode_value("sgmii-mac") == 3 &&
 	      sds_mode_value("sgmii-force") == 7 && sds_mode_value("hsgmii") == -1);
+	CHECK(chk_port_remap("00,01,00,00", m, sizeof(m)) == 0);
+	CHECK(chk_port_remap("0a,FF,00,00", m, sizeof(m)) == 0);
+	CHECK(chk_port_remap("00,01,00", m, sizeof(m)) != 0);
+	CHECK(chk_port_remap("00:01:00:00", m, sizeof(m)) != 0);
+	CHECK(chk_port_remap("00,01,00,0g", m, sizeof(m)) != 0);
+	CHECK(chk_feature_opt("bdp:00000080=3", m, sizeof(m)) == 0);
+	CHECK(chk_feature_opt("me:00100000=c", m, sizeof(m)) == 0);
+	CHECK(chk_feature_opt("mc:00000400=ffffffff", m, sizeof(m)) == 0);
+	CHECK(chk_feature_opt("rdp:00000020=", m, sizeof(m)) != 0);
+	CHECK(chk_feature_opt("xx:00000020=1", m, sizeof(m)) != 0);
+	CHECK(chk_feature_opt("bdp:0080=3", m, sizeof(m)) != 0);
+	CHECK(chk_feature_opt("bdp:00000080=123456789", m, sizeof(m)) != 0);
+	CHECK(chk_feature_opt("bdp:00000080=3g", m, sizeof(m)) != 0);
+	CHECK(chk_feature_opt("bdp00000080=3", m, sizeof(m)) != 0);
+	CHECK(chk_mib_line("! 277 65280 0x01 0x0ccc", m, sizeof(m)) == 0);
+	CHECK(chk_mib_line("277 0x0100 1 2 3", m, sizeof(m)) == 0);
+	CHECK(chk_mib_line("!^ 277 1", m, sizeof(m)) == 0);
+	CHECK(chk_mib_line("277", m, sizeof(m)) != 0);
+	CHECK(chk_mib_line("!277 1 2", m, sizeof(m)) != 0); /* the flags are a token of their own */
+	CHECK(chk_mib_line("ME 277 1", m, sizeof(m)) != 0);
+	CHECK(chk_mib_line("277 0xzz 1", m, sizeof(m)) != 0);
+	CHECK(chk_mib_line("277 1\t2", m, sizeof(m)) != 0); /* printable only */
+	CHECK(chk_mib_line("", m, sizeof(m)) != 0);
+}
+
+static void test_omci_files(void)
+{
+	static char buf[4096];
+	char err[200];
+	size_t n;
+
+	cfg_init(&c1);
+	n = omci_render_opt(&c1, buf, sizeof(buf));
+	CHECK(n == strlen(buf));
+	/* the stock file's two lines, in its format */
+	CHECK(strstr(buf, "\n0 00000080 3\n3 00100000 c\n") != NULL);
+	CHECK(set1(&c1, "omci.feature_options", "[\"rdp:00000020=2\", \"mc:00000400=3\"]", err,
+		   sizeof(err)) == 0);
+	omci_render_opt(&c1, buf, sizeof(buf));
+	CHECK(strstr(buf, "\n1 00000020 2\n2 00000400 3\n") != NULL);
+	CHECK(strstr(buf, "00000080") == NULL);
+	CHECK(omci_render_opt(&c1, buf, 40) == (size_t)-1);
+
+	/* no extra lines: the image file unchanged */
+	strcpy(buf, "a\nb");
+	CHECK(omci_render_mib(&c1, buf, 3, sizeof(buf)) == 3 && !strcmp(buf, "a\nb"));
+	CHECK(set1(&c1, "omci.mib_cfg", "[\"277 65280 0x01\", \"! 277 65281 0x02\"]", err,
+		   sizeof(err)) == 0);
+	strcpy(buf, "a\nb");
+	n = omci_render_mib(&c1, buf, 3, sizeof(buf));
+	CHECK(n == strlen(buf));
+	CHECK_STR(buf,
+		  "a\nb\n# odi: omci.mib_cfg from odi.toml\n277 65280 0x01\n! 277 65281 0x02\n");
+	strcpy(buf, "a\n");
+	CHECK(omci_render_mib(&c1, buf, 2, 20) == (size_t)-1);
+	CHECK(omci_render_mib(&c1, buf, 20, 20) == (size_t)-1);
+	CHECK(set1(&c1, "omci.mib_cfg", "[\"not a line\"]", err, sizeof(err)) != 0);
+	CHECK(strstr(err, "omci.mib_cfg[0]") != NULL);
 }
 
 static void test_cfg(void)
@@ -281,7 +339,7 @@ static void test_cfg(void)
 			   "[identity]\n"
 			   "gpon_sn = \"ABCD12345678\"\n"
 			   "[omci]\n"
-			   "wan_qos_queues = 8   # not in v1: kept\n"
+			   "future_knob = 8   # unknown: kept\n"
 			   "custom = { bdp = 200 }\n"
 			   "[future]\n"
 			   "list = [\"a\", \"b\"]\n";
@@ -299,7 +357,7 @@ static void test_cfg(void)
 		  "# odi configuration: change it with `odi set`, see docs/custom-firmware.md\n"
 		  "\n[identity]\ngpon_sn = \"ABCD12345678\"\n"
 		  "\n[omci.custom]\nbdp = 200\n"
-		  "\n[omci]\nwan_qos_queues = 8\n"
+		  "\n[omci]\nfuture_knob = 8\n"
 		  "\n[future]\nlist = [\"a\", \"b\"]\n");
 	CHECK(cfg_load_text(&c2, text, strlen(text), "again", NULL, err, sizeof(err)) == 0);
 	CHECK(cfg_unknown_equal(&c1, &c2));
@@ -1146,11 +1204,21 @@ static void test_flash(void)
 	CHECK_STR(fget("GPON_SN", &c1, NULL), "(fail)");
 	CHECK_STR(fget("PON_VENDOR_ID", &c1, NULL), "(fail)");
 	CHECK_STR(fget("NOPE", &c1, NULL), "(fail)");
-	/* configd program defaults */
+	/* the configd defaults, from the keys */
 	CHECK_STR(fget("PORT_REMAPPING", &c1, NULL), "PORT_REMAPPING=00,01,00,00");
 	CHECK_STR(fget("OMCI_WAN_QOS_QUEUE_NUM", &c1, NULL), "OMCI_WAN_QOS_QUEUE_NUM=1");
 	CHECK_STR(fget("OMCI_FAKE_OK", &c1, NULL), "OMCI_FAKE_OK=1");
 	CHECK_STR(fget("HW_CWMP_MANUFACTURER", &c1, NULL), "HW_CWMP_MANUFACTURER=Realtek");
+	set1(&c1, "omci.port_remapping", "01,00,00,00", err, sizeof(err));
+	set1(&c1, "omci.wan_qos_queues", "8", err, sizeof(err));
+	set1(&c1, "omci.fake_ok", "0", err, sizeof(err));
+	set1(&c1, "identity.manufacturer", "Example Co", err, sizeof(err));
+	CHECK_STR(fget("PORT_REMAPPING", &c1, NULL), "PORT_REMAPPING=01,00,00,00");
+	CHECK_STR(fget("OMCI_WAN_QOS_QUEUE_NUM", &c1, NULL), "OMCI_WAN_QOS_QUEUE_NUM=8");
+	CHECK_STR(fget("OMCI_FAKE_OK", &c1, NULL), "OMCI_FAKE_OK=0");
+	CHECK_STR(fget("HW_CWMP_MANUFACTURER", &c1, NULL), "HW_CWMP_MANUFACTURER=Example Co");
+	CHECK(set1(&c1, "omci.wan_qos_queues", "9", err, sizeof(err)) != 0);
+	cfg_init(&c1);
 	CHECK_STR(fget("HW_HWVER", &c1, NULL), "HW_HWVER=RTL960x");
 	CHECK_STR(fget("GPON_ONU_MODEL", &c1, NULL), "GPON_ONU_MODEL=IGD");
 	CHECK_STR(fget("OMCI_VENDOR_PRODUCT_CODE", &c1, NULL), "OMCI_VENDOR_PRODUCT_CODE=15");
@@ -1655,6 +1723,7 @@ int main(void)
 	test_toml();
 	test_registry();
 	test_validators();
+	test_omci_files();
 	test_cfg();
 	test_plan();
 	test_argv();

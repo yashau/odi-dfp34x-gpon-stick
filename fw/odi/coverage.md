@@ -8,28 +8,28 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 139 | 77 | 220 | 1256 | 1692 |
-| 2c3 | 136 | 67 | 212 | 967 | 1382 |
-| either (rows) | 149 | 90 | 220 | 1281 | 1740 |
+| 2iy3 | 152 | 62 | 220 | 1258 | 1692 |
+| 2c3 | 149 | 53 | 212 | 968 | 1382 |
+| either (rows) | 162 | 75 | 220 | 1283 | 1740 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
 | omci_app-argv | 16 | 2 | 0 | 3 |
-| omci_app-flash | 12 | 4 | 0 | 2 |
+| omci_app-flash | 16 | 0 | 0 | 2 |
 | omci_app-env | 0 | 0 | 0 | 1 |
 | omci_app-proc | 0 | 0 | 0 | 1 |
 | omci_app-script | 0 | 0 | 0 | 1 |
-| omci_custom_opt.conf | 0 | 2 | 0 | 1 |
-| omci_mib.cfg | 0 | 1 | 0 | 1 |
+| omci_custom_opt.conf | 2 | 0 | 0 | 1 |
+| omci_mib.cfg | 1 | 0 | 0 | 1 |
 | feature-plugin | 26 | 0 | 0 | 2 |
-| module-param | 0 | 2 | 0 | 19 |
+| module-param | 2 | 0 | 0 | 19 |
 | igmp_gpon.conf | 2 | 4 | 0 | 4 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 27 | 24 | 0 | 149 |
-| mib-hs | 8 | 3 | 0 | 51 |
+| mib-cs | 29 | 21 | 0 | 150 |
+| mib-hs | 10 | 1 | 0 | 51 |
 | mib-rs | 0 | 0 | 1 | 11 |
 | mib-chain | 3 | 1 | 0 | 18 |
-| proc | 3 | 9 | 18 | 49 |
+| proc | 3 | 8 | 18 | 50 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
@@ -46,17 +46,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 |---|---|---|---|---|---|---|---|
 | `vlan.mode:remote_access` | enum value | adds remote_access | - | omci_app -iot_vt 1 -iot_vm 2 | omci | both | omci_app-argv -iot_vm 2 |
 | `vlan.mode:special_case` | enum value | adds special_case | - | omci_app -iot_vt 1 -iot_vm 3 | omci | both | omci_app-argv -iot_vm 3 |
-
-#### omci-options
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `omci.port_remapping` | str | 4 hex bytes "00,01,00,00" | "00,01,00,00" | flash shim: PORT_REMAPPING | omci | both | omci_app-flash get PORT_REMAPPING, mib-hs PORT_REMAPPING |
-| `omci.wan_qos_queues` | int | 1..8 | 1 | flash shim: OMCI_WAN_QOS_QUEUE_NUM | omci | both | omci_app-flash get OMCI_WAN_QOS_QUEUE_NUM, mib-cs OMCI_WAN_QOS_QUEUE_NUM |
-| `omci.fake_ok` | int | 0..65535 | 1 | flash shim: OMCI_FAKE_OK | omci | both | omci_app-flash get OMCI_FAKE_OK, mib-cs OMCI_FAKE_OK |
-| `identity.manufacturer` | str | <=63 printable | "Realtek" | flash shim: HW_CWMP_MANUFACTURER | omci | both | omci_app-flash get HW_CWMP_MANUFACTURER, mib-hs HW_CWMP_MANUFACTURER |
-| `omci.feature_options` | list | 0..16 of "<bdp\|rdp\|mc\|me>:<8 hex>=<hex>" | ["bdp:00000080=3", "me:00100000=c"] | /var/config/omci_custom_opt.conf | omci | both | omci_custom_opt.conf 0 00000080 3, omci_custom_opt.conf 3 00100000 c, module-param me_00020000.ko customOpt, module-param me_00100000.ko customOpt |
-| `omci.mib_cfg` | list | 0..128 omci_mib.cfg lines | [] = the image file unchanged | /var/config/omci_mib.cfg | omci | both | omci_mib.cfg ME 277 lines (64, all "!"-prefixed) |
 
 #### multicast
 
@@ -81,7 +70,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `system.timezone` | str | POSIX TZ | "" | /etc/TZ | live | both | mib-cs DST_ENABLED, mib-cs NTP_TIMEZONE_DB_INDEX, mib-cs POSIX_TZ_STRING |
 | `management.extra_addresses` | list | 0..4 CIDR, optional @vid | [] | br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2) | live+confirm | both | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, mib-cs LAN_VLAN_ID2 |
 | `system.ntp_servers` | list | 0..4 host names/addresses | [] | busybox ntpd (needs the applet) | live | 2iy3 | mib-cs NTP_ENABLED, mib-cs NTP_SERVER_HOST1, mib-cs NTP_SERVER_HOST2, mib-cs NTP_SERVER_ID |
-| `system.reboot_schedule` | str | HH:MM or empty | "" | odi daemon | live | both | mib-cs REBOOT_TIME |
 | `system.syslog_server` | str | host[:port] or empty | "" | busybox syslogd -R (needs the applet) | live | both | mib-cs SYSLOG, mib-cs SYSLOG_LOG_LEVEL |
 
 #### loop-detect
@@ -103,16 +91,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `sfp.eeprom` | table | vendor_name, vendor_oui, vendor_pn, vendor_rev, vendor_sn, date_code | unset = factory EEPROM untouched | 2iy3: rtk_i2c_eepMirror_write (or /proc/lan_sds/eeprom) | live | both | proc /proc/lan_sds/eeprom, rtdrv rtk_i2c_eepMirror_set, rtdrv rtk_i2c_eepMirror_write |
 | `sfp.ddm` | bool |  | true (stock echo 1 > /proc/lan_sds/sfp_app) | /proc/lan_sds/sfp_app | reboot | 2iy3 | proc /proc/lan_sds/sfp_app |
 
-#### qos-rate
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `rg.rate_limit` | table | broadcast\|unknown_da\|unlearned_sa\|arp_request\|ipv4_mcast = rate + ports | off (verify) | /proc/rg/* rate-limit entries (names from `ls /proc/rg`) | live | 2iy3 | proc /proc/rg/<rate limits> |
-| `switch.rate_limit.include_ifg` | bool |  | chip default (read on a stick) | rtk_rate_port{Igr,Egr}BandwidthCtrlIncludeIfg_set | live | both | rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_set |
-| `switch.rate_limit.egress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portEgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set |
-| `switch.rate_limit.ports` | list | lan\|pon | ["lan"] | which ports the limits apply to | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set, rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
-| `switch.rate_limit.ingress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portIgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
-
 #### serdes
 
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
@@ -130,6 +108,15 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `switch.flush_on_link_down` | bool |  | chip default (read on a stick) | rtk_l2_flushLinkDownPortAddrEnable_set | live | both | rtdrv rtk_l2_flushLinkDownPortAddrEnable_set |
 | `switch.learning_limit_action` | enum | forward\|drop\|trap | "forward" | rtk_l2_portLimitLearningCntAction_set | live | both | rtdrv rtk_l2_limitLearningCntAction_set, rtdrv rtk_l2_limitLearningEntryAction_set, rtdrv rtk_l2_portLimitLearningCntAction_set |
 | `switch.learning_limit` | int | 0..2048, 0 = unlimited | 0 | rtk_l2_portLimitLearningCnt_set (port 0) | live | both | rtdrv rtk_l2_limitLearningCnt_set, rtdrv rtk_l2_portLimitLearningCnt_set |
+
+#### qos-rate
+
+| Key | Type | Range | Default | Backend | Apply | Device | Covers |
+|---|---|---|---|---|---|---|---|
+| `switch.rate_limit.include_ifg` | bool |  | chip default (read on a stick) | rtk_rate_port{Igr,Egr}BandwidthCtrlIncludeIfg_set | live | both | rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_set |
+| `switch.rate_limit.egress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portEgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set |
+| `switch.rate_limit.ports` | list | lan\|pon | ["lan"] | which ports the limits apply to | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set, rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
+| `switch.rate_limit.ingress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portIgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
 
 ### Class a: covered by existing keys
 
@@ -152,6 +139,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `omci.mac_filter_mc` | omci_app-argv -pon_mac_filter_mc, 2c3 igmp_gpon.conf gponMacFilterMc, 2iy3 igmp_gpon.conf gponMacFilterMc |
 | `identity.mac_key` | omci_app-flash get MAC_KEY, mib-hs MAC_KEY |
 | `identity.mac` | omci_app-flash get ELAN_MAC_ADDR, mib-hs ELAN_MAC_ADDR, boot startup: br0, eth0.2, ELAN MAC |
+| `omci.port_remapping` | omci_app-flash get PORT_REMAPPING, mib-hs PORT_REMAPPING |
+| `omci.wan_qos_queues` | omci_app-flash get OMCI_WAN_QOS_QUEUE_NUM, mib-cs OMCI_WAN_QOS_QUEUE_NUM |
+| `omci.fake_ok` | omci_app-flash get OMCI_FAKE_OK, mib-cs OMCI_FAKE_OK |
 | `identity.hw_version` | omci_app-flash get HW_HWVER, mib-hs HW_HWVER |
 | `identity.vendor_id` | omci_app-flash get PON_VENDOR_ID, mib-hs PON_VENDOR_ID |
 | `omci.tm_option` | omci_app-flash get OMCI_TM_OPT, mib-cs OMCI_TM_OPT |
@@ -160,6 +150,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `identity.vendor_product_code` | omci_app-flash get OMCI_VENDOR_PRODUCT_CODE, mib-cs OMCI_VENDOR_PRODUCT_CODE |
 | `omci.sw_version` | omci_app-flash get OMCI_SW_VER1, omci_app-flash get OMCI_SW_VER2, mib-cs OMCI_SW_VER1, mib-cs OMCI_SW_VER2 |
 | `identity.hw_serial` | omci_app-flash get HW_SERIAL_NO, mib-hs HW_SERIAL_NO |
+| `identity.manufacturer` | omci_app-flash get HW_CWMP_MANUFACTURER, mib-hs HW_CWMP_MANUFACTURER |
+| `omci.feature_options` | omci_custom_opt.conf 0 00000080 3, omci_custom_opt.conf 3 00100000 c, module-param me_00020000.ko customOpt, module-param me_00100000.ko customOpt |
+| `omci.mib_cfg` | omci_mib.cfg ME 277 lines (64, all "!"-prefixed) |
 | `management.address` | mib-cs LAN_IP_ADDR, mib-cs LAN_SUBNET, boot startup: LAN IP on br0, 2iy3 rtdrv rtk_rg_intfInfo_find, 2iy3 rtdrv rtk_rg_lanInterface_add |
 | `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 4, 2c3 serdes LAN_SDS_MODE 4, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7 |
 | `management.vlan` | 2iy3 mib-cs LAN_VLAN_ID1 |
@@ -263,8 +256,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-cs | DHCP server/client: router | DHCP_PORT_FILTER |
 | both | mib-cs | startup reads it for the router WAN set-up; no bridge-path use found | DIRECT_BRIDGE_MODE |
 | 2iy3 | mib-cs | router WAN DMAC-to-CVID translation (/proc/rg/wan_dmac2cvid_force_disabled) | DMAC2CVID_DISABLE |
-| both | mib-cs | router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision | DNS1, DNS2, DNS3, DNS_MODE |
-| 2iy3 | mib-cs | router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision | DNSV61, DNSV62, DNSV63, DNSV6_MODE, IPV6_LAN_IP_ADDR, LAN_IPV6_ADDR1, LAN_IPV6_ADDR2, LAN_IPV6_MODE1, LAN_IPV6_MODE2, LAN_IPV6_PREFIX_LEN1, LAN_IPV6_PREFIX_LEN2, LAN_IP_VERSION1, LAN_IP_VERSION2, V6_ADVCURHOPLIMIT, V6_ADVDEFAULTLIFETIME, V6_ADVLINKMTU, V6_ADVREACHABLETIME, V6_ADVRETRANSTIMER, V6_AUTONOMOUS, V6_IPF_IN_ACTION, V6_IPF_OUT_ACTION, V6_IPV6_ENABLE, V6_MANAGEDFLAG, V6_MAXRTRADVINTERVAL, V6_MINRTRADVINTERVAL, V6_ONLINK, V6_OTHERCONFIGFLAG, V6_PREFERREDLIFETIME, V6_PREFIX_ENABLE, V6_PREFIX_IP, V6_PREFIX_LEN, V6_PREFIX_MODE, V6_RDNSS1, V6_RDNSS2, V6_SENDADVERT, V6_ULAPREFIX, V6_ULAPREFIX_LEN, V6_ULAPREFIX_PREFER_TIME, V6_ULAPREFIX_VALID_TIME, V6_ULAPrefixEnable, V6_VALIDLIFETIME |
+| both | mib-cs | router DNS (DNS relay, WAN DNS servers) | DNS1, DNS2, DNS3, DNS_MODE |
+| 2iy3 | mib-cs | router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision | DNSV61, DNSV62, DNSV63, DNSV6_MODE, IPV6_LAN_IP_ADDR, LAN_IPV6_ADDR1, LAN_IPV6_ADDR2, LAN_IPV6_MODE1, LAN_IPV6_MODE2, LAN_IPV6_PREFIX_LEN1, LAN_IPV6_PREFIX_LEN2, LAN_IP_VERSION1, LAN_IP_VERSION2, V6_ADVCURHOPLIMIT, V6_ADVDEFAULTLIFETIME, V6_ADVLINKMTU, V6_ADVREACHABLETIME, V6_ADVRETRANSTIMER, V6_AUTONOMOUS, V6_IPF_IN_ACTION, V6_IPF_OUT_ACTION, V6_IPV6_ENABLE, V6_MANAGEDFLAG, V6_MAXRTRADVINTERVAL, V6_MINRTRADVINTERVAL, V6_ONLINK, V6_OTHERCONFIGFLAG, V6_PREFERREDLIFETIME, V6_PREFIX_ENABLE, V6_PREFIX_IP, V6_PREFIX_LEN, V6_PREFIX_MODE, V6_RDNSS1, V6_RDNSS2, V6_SENDADVERT, V6_ULAPREFIX, V6_ULAPREFIX_LEN, V6_ULAPREFIX_PREFER_TIME, V6_ULAPREFIX_VALID_TIME, V6_ULAPrefixEnable, V6_VALIDLIFETIME |
 | both | mib-cs | TR-069 over OMCI: out of scope | DUAL_MGMT_MODE |
 | both | mib-cs | web UI / telnet logins: odi is key-only SSH | E8BDUSER_NAME, E8BDUSER_PASSWORD, SUSER_NAME, SUSER_PASSWORD, USER_NAME, USER_PASSWORD |
 | both | mib-hs | EPON only; the image is GPON only | EPON_EXTONU_MODEL, EPON_ONU_MODEL, EPON_SILENT_MODE |
@@ -290,6 +283,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-hs | GPON/EPON auto-detect + reboot: off by design | PON_DETECT_ENABLE |
 | both | mib-hs | always GPON (EPON/fibre modes need hardware/firmware this image drops) | PON_MODE |
 | both | mib-cs | PPPoE: router | PROVINCE_TRAP_PPPOE_TRAFFIC |
+| both | mib-cs | scheduled reboot: owner decided not needed | REBOOT_TIME |
 | both | mib-hs | enables the Fiber Reset / factory-reset trigger: gone deliberately | RESTORE_DEFAULT_EN |
 | both | mib-rs | TR-069: out of scope | RS_CWMP_SESSION_END_TIME, RS_CWMP_SESSION_START_TIME |
 | both | mib-rs | web UI diagnostics runtime values | RS_PING_HOST, RS_PING_INTF, RS_TRACEROUTE_HOST, RS_TRACEROUTE_INTF |
@@ -353,6 +347,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | proc | PPPoE: router | /proc/rg/gpon_pppoe_status, /proc/rg/pppoe_bc_passthrought_to_bindingWan |
 | 2iy3 | proc | hybrid router mode | /proc/rg/hybrid_pptp_portmask |
 | 2iy3 | proc | router WAN | /proc/rg/wan_dmac2cvid_force_disabled |
+| 2iy3 | proc | /proc/rg rate limits overlap storm control; owner decision | /proc/rg/<rate limits> |
 | 2iy3 | proc | not enumerable offline (no kernel image in the dump); RG tuning/debug; re-audit from `ls /proc/rg` on a stick | /proc/rg/<other ~130 entries> |
 | both | proc | debug: mirror OMCI to a port; candidate for an odi debug command, not config | /proc/omci/omciMirror |
 | both | proc | device mode, written by omci_app: fixed bridge | /proc/omci/devMode |
