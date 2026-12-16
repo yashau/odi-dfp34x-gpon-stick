@@ -5,7 +5,8 @@
  * /var/config/odi.boots counts the boots in a row that did not become
  * healthy. `odi init` adds one at each boot; `odi daemon` sets it back to
  * 0 once the boot is healthy: the daemon has run SAFE_HEALTHY_S seconds
- * and something listens on ssh.port. When SAFE_AFTER boots in a row were
+ * and something listens on ssh.port. When system.safe_mode.boots (default
+ * SAFE_AFTER; 0 = never, the counter still counts) boots in a row were
  * not healthy, `odi init` ignores odi.toml and runs on the built-in
  * defaults (management on the default address, only the SSH keys baked
  * into the image, omci_app not started: the identity is in odi.toml).
@@ -28,6 +29,11 @@
 
 #define SAFE_AFTER 3
 #define SAFE_HEALTHY_S 120
+
+/* system.safe_mode.boots from odi.toml: unhealthy boots in a row before
+ * safe mode, 0 = never. SAFE_AFTER if the file is missing, does not
+ * parse, or the value is bad: never 0 by accident. */
+int safe_threshold(void);
 
 /* The counter: boots in a row that were not healthy (0 if no file). */
 int safe_boots(void);

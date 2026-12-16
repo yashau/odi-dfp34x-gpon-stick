@@ -969,6 +969,49 @@ void test_safe(void)
 	CHECK(atomic_write(odi_path(P_BOOTS), "junk\n", 5) == 0 && safe_boots() == 0);
 	CHECK(atomic_write(odi_path(P_BOOTS), "-7\n", 3) == 0 && safe_boots() == 0);
 
+	/* the threshold: system.safe_mode.boots in odi.toml; 0 = never; a file
+	 * that does not parse, or a bad value, means the default 3 */
+	{
+		static const struct {
+			const char *toml;
+			int after; /* boots before safe mode; 0 never */
+		} tc[] = {
+			{ NULL, 3 },
+			{ "[system.safe_mode]\nboots = 0\n", 0 },
+			{ "[system.safe_mode]\nboots = 1\n", 1 },
+			{ "[system.safe_mode]\nboots = 3\n", 3 },
+			{ "[system.safe_mode]\nboots = 5\n", 5 },
+			{ "[system.safe_mode]\nboots = 21\n", 3 },   /* out of range */
+			{ "[system.safe_mode]\nboots = -1\n", 3 },
+			{ "[system.safe_mode]\nboots = \"two\"\n", 3 }, /* wrong type */
+			{ "[system.safe_mode]\nboots = 0\n[[[broken\n", 3 }, /* does not parse */
+			{ "[identity]\ngpon_sn = \"ABCD12345678\"\n", 3 }, /* not set */
+		};
+		unsigned t;
+
+		for (t = 0; t < sizeof(tc) / sizeof(tc[0]); t++) {
+			int b, got = -1;
+
+			unlink(odi_path(P_STARTUP));
+			if (tc[t].toml)
+				atomic_write(odi_path(P_STARTUP), tc[t].toml, strlen(tc[t].toml));
+			safe_off();
+			for (b = 1; b <= 12 && got < 0; b++)
+				if (safe_boot(o, why, sizeof(why)))
+					got = b - 1; /* unhealthy boots before this one */
+			if (got < 0)
+				got = 0;
+			CHECK(got == tc[t].after);
+			if (got != tc[t].after)
+				fprintf(stderr, "  case %u: safe mode after %d boots, want %d\n", t, got,
+					tc[t].after);
+			CHECK(safe_boots() >= (tc[t].after ? tc[t].after + 1 : 12)); /* still counted */
+			CHECK(safe_threshold() == tc[t].after);
+		}
+		unlink(odi_path(P_STARTUP));
+		safe_off();
+	}
+
 	/* only [log] and [snmp] come from odi.toml, and only when valid */
 	{
 		static const char t[] = "[management]\naddress = \"10.9.9.9/24\"\n"

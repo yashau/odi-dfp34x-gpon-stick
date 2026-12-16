@@ -554,7 +554,7 @@ static void safe_banner(void)
 static int show_system(const struct hw_ro *ro)
 {
 	char why[160];
-	int n = safe_boots();
+	int n = safe_boots(), t;
 
 	if (safe_active(why, sizeof(why)))
 		printf("mode        SAFE MODE: %s\n"
@@ -563,7 +563,12 @@ static int show_system(const struct hw_ro *ro)
 		       "off and reboot\n", why);
 	else
 		printf("mode        normal\n");
-	printf("boots       %d in a row not healthy yet (safe mode after %d)\n", n, SAFE_AFTER);
+	t = safe_threshold();
+	if (t)
+		printf("boots       %d in a row not healthy yet (safe mode after %d)\n", n, t);
+	else
+		printf("boots       %d in a row not healthy yet (safe mode off: "
+		       "system.safe_mode.boots = 0)\n", n);
 	return fw_status(ro, stdout);
 }
 
