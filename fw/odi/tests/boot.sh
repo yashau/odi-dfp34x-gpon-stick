@@ -16,6 +16,9 @@ ok() { n=$((n + 1)); }
 bad() { n=$((n + 1)); fails=$((fails + 1)); echo "FAIL: $*" >&2; }
 run() {
 	want=$1; shift
+	# each init here follows a boot that was healthy, unless a test counts
+	# boots (safe mode): KEEP_BOOTS=1
+	[ "$1" != init ] || [ -n "${KEEP_BOOTS:-}" ] || rm -f "$ODI_CONFIG_DIR/odi.boots"
 	"$ODI" "$@" >"$T/out" 2>&1 </dev/null
 	rc=$?
 	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
@@ -558,6 +561,147 @@ has 'failed' "$T/out"
 ln -s "$ODI" "$T/nv"
 "$T/nv" setenv sw_tryactive 0 >"$T/out" 2>&1
 if [ $? = 1 ]; then ok; else bad "nv setenv sw_tryactive not refused"; fi
+
+# -- boot-loop safe mode: three boots in a row that were not healthy
+echo "root=31:5" >"$R/proc/cmdline"
+reboot
+rm -f "$T/cfg/odi.boots" "$T/run/safe-mode"
+printf '[identity]\ngpon_sn = "ABCD12345678"\n[management]\naddress = "10.9.9.9/24"\n[log]\ntargets = ["192.0.2.7"]\n' >"$T/cfg/odi.toml"
+for _ in 1 2 3; do
+	reboot
+	KEEP_BOOTS=1 run 0 init
+	lacks 'SAFE MODE' "$T/out"
+done
+has '^3$' "$T/cfg/odi.boots"
+reboot
+: >"$T/log"
+KEEP_BOOTS=1 run 0 init
+has 'SAFE MODE: 3 boots in a row were not healthy' "$T/out"
+has 'SAFE MODE: omci_app not started' "$T/out"
+has 'taken from odi.toml' "$T/out"
+lacks 'omci_restart' "$T/log"
+has '^4$' "$T/cfg/odi.boots"
+has '3 boots in a row' "$T/run/safe-mode"
+has '<2>odi init:   SAFE MODE: 3 boots' "$T/run/dev-kmsg"
+lacks '10.9.9.9' "$T/run/applied.toml"
+has '192.0.2.7' "$T/run/applied.toml"
+lacks 'ABCD12345678' "$T/run/applied.toml"
+has '10.9.9.9' "$T/cfg/odi.toml"
+run 0 show system
+has '^mode        SAFE MODE: 3 boots' "$T/out"
+run 0 show status
+has '^SAFE MODE   3 boots' "$T/out"
+# the config commands edit odi.toml; apply is refused
+run 0 set management.address 10.9.9.10/24
+run 1 config apply
+has 'SAFE MODE' "$T/out"
+run 0 config save
+has 'SAFE MODE: used once safe mode is off' "$T/out"
+has 'address = "10.9.9.10/24"' "$T/cfg/odi.toml"
+has 'gpon_sn = "ABCD12345678"' "$T/cfg/odi.toml"
+absent "$T/run/pending.toml"
+# the daemon: the trap's log line; a healthy boot in safe mode keeps the count
+mkdir -p "$R/proc/net"
+printf '  sl  local_address rem_address   st\n   0: 00000000:0016 00000000:0000 0A 0\n' >"$R/proc/net/tcp"
+ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
+has 'SAFE MODE: 3 boots in a row were not healthy.*\[safeMode@1187710599 boots="4"\]' "$T/out"
+has '^4$' "$T/cfg/odi.boots"
+# off: the next boot is a normal one
+run 0 system safe-mode off
+has 'next boot uses odi.toml' "$T/out"
+has '^0$' "$T/cfg/odi.boots"
+reboot
+: >"$T/log"
+KEEP_BOOTS=1 run 0 init
+lacks 'SAFE MODE' "$T/out"
+has 'omci_restart' "$T/log"
+has 'address = "10.9.9.10/24"' "$T/run/applied.toml"
+# a healthy boot clears the count
+ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
+has 'boot healthy: the boot-loop count is cleared' "$T/out"
+has '^0$' "$T/cfg/odi.boots"
+# not healthy yet (nothing on the SSH port): the count stays
+reboot
+KEEP_BOOTS=1 run 0 init
+rm "$R/proc/net/tcp"
+ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
+has '^1$' "$T/cfg/odi.boots"
+
+# -- system.safe_mode.boots = 0: counted, shown, never safe mode
+printf '[identity]\ngpon_sn = "ABCD12345678"\n[system.safe_mode]\nboots = 0\n' >"$T/cfg/odi.toml"
+rm -f "$T/cfg/odi.boots"
+for _ in 1 2 3 4 5; do
+	reboot
+	KEEP_BOOTS=1 run 0 init
+	lacks 'SAFE MODE' "$T/out"
+done
+has '^5$' "$T/cfg/odi.boots"
+run 0 show system
+has '^boots       5 in a row not healthy yet (safe mode off: system.safe_mode.boots = 0)$' "$T/out"
+# a file that does not parse: the default 3, not 0
+printf '[system.safe_mode]\nboots = 0\n[[[\n' >"$T/cfg/odi.toml"
+reboot
+KEEP_BOOTS=1 run 0 init
+has 'arrays of tables are not supported' "$T/out"
+has 'SAFE MODE: 5 boots in a row' "$T/out"
+run 0 show system
+has '(safe mode after 3)$' "$T/out"
+run 0 system safe-mode off
+printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
+
+# -- odi system backup / restore
+reboot
+run 0 init
+printf '<Config>\n<Value Name="ELAN_MAC_ADDR" Value="00e04c867001"/>\n</Config>\n' >"$T/cfg/lastgood_hs.xml"
+FAKE_CLOCK_FIXED=1797408000 run 0 system backup "$T/bk"
+has 'backup written to' "$T/out"
+has '^created 2026-12-16T08:00:00Z odi ' "$T/bk"
+has '^odi-backup 1$' "$T/bk"
+has '^file odi.toml ' "$T/bk"
+has '^file dropbear_ed25519_host_key ' "$T/bk"
+has '^file lastgood_hs.xml ' "$T/bk"
+has '^end [0-9a-f]\{32\}$' "$T/bk"
+if [ "$(stat -c %a "$T/bk")" = 600 ]; then ok; else bad "backup not mode 600"; fi
+# the same clock: the same bytes (the created line and the end checksum too)
+if FAKE_CLOCK_FIXED=1797408000 "$ODI" system backup >"$T/bk2" 2>"$T/out" &&
+	cmp -s "$T/bk" "$T/bk2"; then ok
+else bad "backup on stdout differs"; fi
+# the same files: nothing to change
+run 0 system restore --force "$T/bk"
+has 'odi.toml *the same' "$T/out"
+# a live change, undone by the restore (and saved)
+run 0 set log.level err
+run 0 config apply
+run 0 config save
+has 'level = "err"' "$T/cfg/odi.toml"
+run 0 system restore --force "$T/bk"
+has 'odi.toml *replaced' "$T/out"
+has 'log.level' "$T/out"
+lacks 'level = "err"' "$T/cfg/odi.toml"
+lacks 'level = "err"' "$T/run/applied.toml"
+absent "$T/run/restore"
+# stdin needs --force; a damaged backup restores nothing
+if "$ODI" system restore <"$T/bk" >"$T/out" 2>&1; then bad "restore from stdin without --force"
+else ok; fi
+has 'add --force' "$T/out"
+sed 's/ABCD12345678/ABCD12345679/' "$T/bk" >"$T/bad"
+cp "$T/cfg/odi.toml" "$T/before.toml"
+run 1 system restore --force "$T/bad"
+has 'checksum' "$T/out"
+has 'nothing restored' "$T/out"
+same "$T/cfg/odi.toml" "$T/before.toml"
+# a backup that moves management or the MAC goes through --confirm
+printf '[identity]\ngpon_sn = "ABCD12345678"\nmac = "02:00:00:00:00:01"\nmac_key = "%064d"\n[management]\naddress = "10.1.1.1/24"\n' 0 >"$T/cfg/odi.toml"
+run 0 system backup "$T/bk3"
+cp "$T/before.toml" "$T/cfg/odi.toml"
+run 1 system restore --force "$T/bk3"
+has 'restore it with --confirm' "$T/out"
+has 'identity.mac' "$T/out"
+same "$T/cfg/odi.toml" "$T/before.toml"
+run 0 system restore --force --confirm 5m "$T/bk3"
+has 'odi config confirm' "$T/out"
+has '10.1.1.1' "$T/run/applied.toml"
+run 0 config rollback
 
 # -- a laser pin write that fails is critical: console, kernel log, exit 1
 reboot

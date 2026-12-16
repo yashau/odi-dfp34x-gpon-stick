@@ -53,6 +53,8 @@ struct odi_stat {
 	unsigned rec_attempt;      /* actions in the current stall */
 	unsigned rec_actions;      /* all actions since the daemon started */
 	long long rec_next;        /* recovering: when the next action is due */
+	int safe_mode;             /* this boot runs in boot-loop safe mode (safe.h) */
+	int safe_boots;            /* the boot-loop count when it started */
 };
 
 enum { CFGEV_NONE, CFGEV_APPLIED, CFGEV_CONFIRMED, CFGEV_ROLLEDBACK };
@@ -74,6 +76,7 @@ enum {
 	TRAP_LINK_DROPPED,
 	TRAP_LINK_RESTORED,
 	TRAP_PON_RECOVERY,
+	TRAP_SAFE_MODE,
 	TRAP_N
 };
 
@@ -85,7 +88,7 @@ struct ev {
 
 /* Conditions with a raised/cleared state. EC_ALARM.. is a range of 7. */
 /* NOLINTNEXTLINE(cert-int09-c) */
-enum { EC_GPON, EC_ALARM, EC_OMCI = EC_ALARM + 7, EC_RXLOW, EC_LINK, EC_N };
+enum { EC_GPON, EC_ALARM, EC_OMCI = EC_ALARM + 7, EC_RXLOW, EC_LINK, EC_SAFE, EC_N };
 
 struct ev_det {
 	int started, seen_o5;

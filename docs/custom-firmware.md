@@ -432,7 +432,9 @@ In order:
    fails, **don't format it** (it holds the stick's identity and `MAC_KEY`):
    boot on the built-in defaults with SSH up, say so on the console, and
    leave `/var/run/odi/config-unmounted`, which makes `config save` refuse
-   (decided).
+   (decided). Mounted, the boot is counted in `/var/config/odi.boots`; the
+   fourth boot in a row that follows three unhealthy ones runs in
+   [safe mode](#safe-mode).
 4. **Clock.** There is no RTC: the clock starts at 1970. If
    `/var/config/odi.clock` holds a plausible time ahead of the clock, step
    to it and mark the clock "restored, not synced"; before the config is
@@ -987,7 +989,7 @@ Every command and key, generated from `odi` itself:
 [odi-reference.md](odi-reference.md).
 
 ```
-odi show [status|identity|pon|optics|omci|time]
+odi show [status|system|identity|pon|optics|omci|time]
 odi show counters [lan|pon] [--all] [--clear]
 odi show dns [<name>]               # the resolvers; resolve a name once
 odi log [-f] [-n <lines>]           # the log ring
@@ -1008,6 +1010,9 @@ odi import                          # lastgood*.xml -> pending config
 odi system firmware install --manifest <rootfs.bin.manifest> [<image>]   # stdin if no file
 odi system firmware install --commit
 odi system firmware status
+odi system safe-mode [off]          # the boot-loop count; off: the next boot is normal
+odi system backup [<file>]          # odi.toml, identity, host key, stock XML
+odi system restore [<file>] [--force] [--confirm <time>]
 odi init | daemon | sshd            # run by the image's init
 odi clock save                      # inittab at shutdown: the fake-hwclock
 flash get|set|all|default ...       # as /bin/flash: the shim
@@ -1077,6 +1082,7 @@ state. It all runs inside the daemon: no extra process, no thread, no exec.
 | `odiHostLinkDown` | the [host link drop](#host-link-drop) takes the link down; sent just before | `odiHostLinkRestored`, 5 s after the link is back so the host can receive it | no |
 | `odiPonRecovery` | a [PON stall recovery](#pon-stall-recovery) action, just after it; `odiEventAction` says which, `odiEventAttempt` counts them in this stall | — | no |
 | `odiConfigRollback` | a `config apply --confirm` was rolled back (the deadline, or `odi config rollback`) | — | no |
+| `odiSafeMode` | the stick booted in [safe mode](#safe-mode) (`odiSafeModeActive.0` true) | only by a reboot | yes |
 | `coldStart` | the daemon (the agent) started | — | no |
 
 A condition that is still active is reported again every `snmp.trap_repeat`
@@ -1262,6 +1268,72 @@ chip the 2IY3 doesn't load. What is left is the `sfp_main` kernel thread
 (SFP DDM emulation), which runs without any of them. So the daemon writes
 nothing for the host; the check is in
 [Testing on a stick](#snmp-traps-and-the-host-link-drop).
+
+## Safe mode
+
+A config that breaks the boot every time (a key that hangs a driver, a
+management address nobody can reach, `omci_app` taking the stick down) must
+not need the serial console to undo.
+
+- `/var/config/odi.boots` counts the boots in a row that were not
+  healthy. `odi init` adds one as soon as the config partition is mounted,
+  before anything that could hang; `odi daemon` sets it back to 0 once it
+  has run 120 s with something listening on `ssh.port`. A boot that ends
+  sooner, or never gets SSH up, stays counted, whatever ended it (the
+  watchdog, a panic, a power cycle by someone giving up).
+- After `system.safe_mode.boots` such boots (**3** by default; 0 = never,
+  the boots are still counted and shown; when `odi.toml` does not parse,
+  3), `odi init` runs in safe mode: `odi.toml` is not used; the stick runs on the built-in defaults, so management is on
+  `192.168.1.1/24` untagged with only the SSH keys baked into the image,
+  and **`omci_app` is not started** (the identity is in `odi.toml`, and
+  `omci_app` with a wrong serial is no use; started on defaults it would
+  also be one more thing that can crash). Only `[log]` and `[snmp]` are
+  taken from `odi.toml`, when they are valid, so the alarm reaches the
+  syslog server and the trap receivers.
+- Loud: `odi init` prints `SAFE MODE: 3 boots in a row were not healthy
+  ...` at kernel level crit; the daemon logs it at alert and sends
+  `odiSafeMode` (repeated every `snmp.trap_repeat` s); `odi show status`
+  starts with a `SAFE MODE` line, and `odi show system` says why, the count
+  and the banks.
+- The config commands still work, on `odi.toml`: `odi set` edits a pending
+  copy of it, `odi config show pending|startup` and `config diff` show it,
+  `odi config save` writes it. `config apply` is refused (the running
+  config is the defaults on purpose).
+- `odi system safe-mode off` sets the count to 0: the next boot uses
+  `odi.toml` again. A healthy boot in safe mode does not clear the count,
+  or a broken config would loop again.
+- With the config partition not mounted there is nothing to count: the
+  stick runs on defaults anyway.
+
+### Backup and restore
+
+`odi system backup [<file>]` puts what makes this stick this ONU into one
+file: `odi.toml` (with the GPON serial, PLOAM password, LOID,
+`identity.mac` and `mac_key`), the SSH host key, and the stock
+`lastgood_hs.xml` and `lastgood.xml` (factory MAC and hardware identity).
+The archive is text framing around the files: `odi-backup 1`, a `created`
+line with the time and odi version, a `file <name> <bytes> <md5>` line
+before each file, and `end <md5>` over everything before it. It holds
+secrets: written mode 600, never to a terminal (`ssh root@stick odi system
+backup > stick.odibk`).
+
+`odi system restore [<file>] [--force] [--confirm <time>]`:
+
+1. Checks everything before it writes anything: format and version, names
+   from the fixed list (anything else is refused), sizes, every file's MD5
+   and the archive's, and that the `odi.toml` in it parses and validates.
+   The files are staged in `/var/run/odi/restore` and removed afterwards.
+2. Shows each file (`replaced`, `the same`, `not in the backup`) and the
+   settings that change, and asks; `--force` skips the question, and a
+   backup on stdin needs it.
+3. Writes the host key and the XML, then hands the config to `config
+   apply`: settings that can cut off management, `identity.mac` and
+   `mac_key` among them (both together), need `--confirm <time>` as in any
+   apply, and roll back if not confirmed. With nothing waiting for
+   confirmation the restored config is saved to `odi.toml`.
+
+In safe mode a restore writes `odi.toml` for the next normal boot (and
+refuses a MAC change: the confirm guard needs a normal boot).
 
 ## OMCI hazards
 
@@ -1944,6 +2016,29 @@ don't power-cycle it: wait for `pon.recovery.stall` (300 s), then report
 ONU reached O5 after the `omci_app` restart, after the PON reset, or not
 at all is the evidence for the unverified PON reset.
 
+### Safe mode and backup
+
+Needs the new firmware and the console or SSH on the default address; the
+safe-mode part reboots the stick three times.
+
+**1. Backup.** `odi system backup > /var/tmp/b; head -3 /var/tmp/b; tail -1
+/var/tmp/b; ls -l /var/tmp/b`: `odi-backup 1`, a `created` line, `file
+odi.toml ...`, an `end` line, mode `-rw-------`. Copy it off the stick
+(`ssh root@stick odi system backup > stick.odibk`) and keep it.
+
+**2. Restore.** `odi set log.level err; odi config apply; odi system
+restore --force /var/tmp/b`: `odi.toml replaced`, `log.level` back,
+`saved to /var/config/odi.toml`. `rm /var/tmp/b`.
+
+**3. Safe mode.** With the console attached, power-cycle the stick three
+times, each within a minute of power-on (before the daemon has run 120 s).
+`cat /var/config/odi.boots` before each: 1, 2, 3. The fourth boot prints
+`SAFE MODE: 3 boots in a row were not healthy` on the console; then
+`odi show system` says SAFE MODE, `pidof omci_app` prints nothing, SSH
+works on 192.168.1.1 with the baked key, and a trap receiver or syslog
+server set up in `odi.toml` gets `odiSafeMode`. Then `odi system safe-mode
+off; reboot`: a normal boot, the PON back in O5. Report each step.
+
 ## Decisions
 
 Settled by the owner:
@@ -2047,6 +2142,17 @@ Settled for the trial guard, logging and time:
 24. **Syslog goes over UDP only**, no TCP (RFC 6587): the log ring already
     covers a receiver that is away for a while, and TCP would need a send
     queue per target and connection handling in RAM.
+25. **Safe mode takes `[log]` and `[snmp]` from `odi.toml`**, when they are
+    valid, and nothing else ([Safe mode](#safe-mode)): without them the
+    safe-mode alarm could not reach anyone.
+26. **`omci_app` stays off in safe mode**: the identity is in `odi.toml`, so
+    on the defaults it could not register, and it would be one more thing
+    that can crash.
+27. **Safe mode starts after `system.safe_mode.boots` unhealthy boots in a
+    row**, 3 by default; 0 turns it off (the boots are still counted and
+    shown). The count is read from `odi.toml` at boot; when that file does
+    not parse, the default 3 holds, not 0, so a broken config cannot switch
+    safe mode off ([Safe mode](#safe-mode)).
 
 ## Building
 

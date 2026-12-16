@@ -62,6 +62,9 @@ int cfg_set_tval(struct cfg *c, int k, const struct tval *v, char *err, size_t c
 int cfg_set_args(struct cfg *c, int k, int argc, char **argv, char *err, size_t cap);
 void cfg_unset(struct cfg *c, int k);
 
+/* dst's key k becomes src's (set or unset). 0, or -1 with err. */
+int cfg_copy_key(struct cfg *dst, const struct cfg *src, int k, char *err, size_t cap);
+
 /* Do a and b have the same effective value for key k? */
 int cfg_key_equal(const struct cfg *a, const struct cfg *b, int k);
 /* Same unknown keys with the same values? */

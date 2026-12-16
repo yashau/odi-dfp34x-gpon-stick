@@ -1862,6 +1862,8 @@ int main(void)
 	test_dns();
 	test_sntp();
 	test_clock();
+	test_safe();
+	test_backup();
 	test_guard_state();
 	test_snmp();
 	test_health();

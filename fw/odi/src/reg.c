@@ -589,6 +589,8 @@ const struct key reg_keys[] = {
 	  "trial boot of a new bank: seconds to prove healthy, else reboot to the committed bank"),
 	B("system.trial_omci", AC_REBOOT, BK_BOOT, 0, "true",
 	  "trial boot: omci_app must be running to count as healthy"),
+	I("system.safe_mode.boots", AC_REBOOT, BK_BOOT, 0, 0, 20, "3",
+	  "boots in a row that were not healthy before safe mode; 0 = never"),
 };
 
 const int reg_nkeys = (int)(sizeof(reg_keys) / sizeof(reg_keys[0]));

@@ -11,7 +11,7 @@ IMPORTS
         FROM SNMPv2-CONF;
 
 odiMIB MODULE-IDENTITY
-    LAST-UPDATED "202612160000Z"
+    LAST-UPDATED "202612161200Z"
     ORGANIZATION "odi-dfp34x-gpon-stick"
     CONTACT-INFO
         "https://github.com/yashau/odi-dfp34x-gpon-stick"
@@ -30,6 +30,9 @@ odiMIB MODULE-IDENTITY
         Values read through the Realtek RTDRV interface are unverified
         until checked on a stick (docs/custom-firmware.md, Testing on a
         stick)."
+    REVISION "202612161200Z"
+    DESCRIPTION
+        "odiSafeModeActive and odiSafeMode (boot-loop safe mode)."
     REVISION "202612160000Z"
     DESCRIPTION
         "PON stall recovery: odiGponRecoveryState,
@@ -371,6 +374,16 @@ odiHostLinkDropped OBJECT-TYPE
         (pon.link_drop)."
     ::= { odiSystem 12 }
 
+odiSafeModeActive OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "This boot runs in boot-loop safe mode: odi.toml was ignored
+        after several boots in a row that were not healthy; the stick
+        runs on the built-in defaults until odi system safe-mode off."
+    ::= { odiSystem 13 }
+
 -- Objects sent in notifications only
 
 odiEventAlarm OBJECT-TYPE
@@ -507,6 +520,14 @@ odiPonRecovery NOTIFICATION-TYPE
         took a recovery action. Sent just after the action."
     ::= { odiTraps 12 }
 
+odiSafeMode NOTIFICATION-TYPE
+    OBJECTS     { odiSafeModeActive, odiEventRepeat }
+    STATUS      current
+    DESCRIPTION
+        "The stick booted in boot-loop safe mode (odi.toml ignored).
+        Repeated while it lasts; it ends only with a reboot."
+    ::= { odiTraps 13 }
+
 -- Conformance
 
 odiCompliances OBJECT IDENTIFIER ::= { odiConformance 1 }
@@ -534,7 +555,8 @@ odiStatusGroup OBJECT-GROUP
         odiVersion, odiFirmwareVersion, odiRunningBank,
         odiCommittedBank, odiFirmwareTrial, odiDaemonUptime,
         odiOmciAppRunning, odiOmciAppRestarts, odiConfigState,
-        odiConfigLastEvent, odiConfigLastEventTime, odiHostLinkDropped
+        odiConfigLastEvent, odiConfigLastEventTime, odiHostLinkDropped,
+        odiSafeModeActive
     }
     STATUS      current
     DESCRIPTION
@@ -554,7 +576,7 @@ odiNotificationGroup NOTIFICATION-GROUP
         odiGponDown, odiGponUp, odiAlarmRaised, odiAlarmCleared,
         odiOmciAppDown, odiOmciAppUp, odiConfigRollback,
         odiRxPowerLow, odiRxPowerNormal, odiHostLinkDown,
-        odiHostLinkRestored, odiPonRecovery
+        odiHostLinkRestored, odiPonRecovery, odiSafeMode
     }
     STATUS      current
     DESCRIPTION

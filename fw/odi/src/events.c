@@ -110,6 +110,9 @@ int ev_detect(struct ev_det *d, const struct odi_stat *s, const struct ev_cfg *c
 	/* no repeats: the link that would carry them is down */
 	n = cond(d, EC_LINK, s->link_dropped != 0, TRAP_LINK_DROPPED, TRAP_LINK_RESTORED, 0, 0, c,
 		 now, out, n, max);
+	/* safe mode lasts the whole boot: raised once, repeated, never cleared */
+	n = cond(d, EC_SAFE, s->safe_mode != 0, TRAP_SAFE_MODE, TRAP_SAFE_MODE, 0, 1, c, now, out,
+		 n, max);
 	return n;
 }
 

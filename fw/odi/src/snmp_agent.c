@@ -19,6 +19,7 @@
 #include "fw.h"
 #include "log.h"
 #include "metrics.h"
+#include "safe.h"
 #include "show.h"
 #include "snmp_mib.h"
 #include "util.h"
@@ -404,6 +405,16 @@ static void report(const struct ev *ev, unsigned grace)
 		log_sd(sd, sizeof(sd), "hostLinkRestored", LOG_SD_END);
 		odi_log(LS_NOTICE, "hostLinkRestored", sd, "host link restored");
 		break;
+	case TRAP_SAFE_MODE: {
+		char why[128] = "";
+
+		safe_active(why, sizeof(why));
+		snprintf(v1, sizeof(v1), "%d", s->safe_boots);
+		log_sd(sd, sizeof(sd), "safeMode", "boots", v1, LOG_SD_END);
+		odi_log(LS_ALERT, "safeMode", sd,
+			"SAFE MODE: %s; odi.toml is not used (odi show system)%s", why, rep);
+		break;
+	}
 	case TRAP_PON_RECOVERY: {
 		char v3[24], v4[24];
 
@@ -490,6 +501,8 @@ void agent_start(const struct hw *h, FILE *o)
 	memset(&ev_stat, 0, sizeof(ev_stat));
 	memset(&ld, 0, sizeof(ld));
 	ev_stat.omci_pid = -1;
+	ev_stat.safe_mode = safe_active(NULL, 0);
+	ev_stat.safe_boots = safe_boots();
 	restored_at = -1;
 	last_cfg_state = -1;
 	ev_init(&det, mono_now());
