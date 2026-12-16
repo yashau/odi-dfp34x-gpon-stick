@@ -88,17 +88,23 @@ if grep -qi 'level=error' "$T/prom.log"; then bad "prometheus errors"; grep -i '
 code 404 "http://127.0.0.1:$PORT/"
 code 404 "http://127.0.0.1:$PORT/metrics?x=1"
 code 405 -X POST "http://127.0.0.1:$PORT/metrics"
-code 400 -H 'Transfer-Encoding: chunked' "http://127.0.0.1:$PORT/metrics"
-# curl can't send another version on HTTP/1 framing: a raw request
-# (the CR LFs are added here: $(...) would strip a trailing newline)
-raw() { # request line -> status code of the answer
+# Raw requests, for what curl won't send as is (another version on HTTP/1
+# framing; Transfer-Encoding without its chunked body). A literal \r\n
+# in the argument is a line break; the blank line is added here ($(...)
+# would strip a trailing newline).
+raw() { # head without the blank line -> status code of the answer
 	python3 -c 'import socket,sys
 s=socket.create_connection(("127.0.0.1",int(sys.argv[1])),5)
-s.sendall(sys.argv[2].encode()+b"\r\n\r\n")
+s.sendall(sys.argv[2].replace("\\r\\n","\r\n").encode()+b"\r\n\r\n")
 print(s.recv(64).split(b" ")[1].decode())' "$PORT" "$1" 2>/dev/null
 }
-got=$(raw 'GET /metrics HTTP/2.0')
-if [ "$got" = 505 ]; then ok; else bad "HTTP/2.0 request line: $got, want 505"; fi
+rawcode() { # expected-status head
+	got=$(raw "$2")
+	if [ "$got" = "$1" ]; then ok; else bad "raw $2: $got, want $1"; fi
+}
+rawcode 400 'GET /metrics HTTP/1.1\r\nTransfer-Encoding: chunked'
+rawcode 200 'GET /metrics HTTP/1.1\r\nHost: x'
+rawcode 505 'GET /metrics HTTP/2.0'
 
 # a source outside allowed_sources: closed, no answer
 start 'allowed_sources = ["10.0.0.0/8"]
