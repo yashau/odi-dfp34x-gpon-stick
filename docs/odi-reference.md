@@ -13,7 +13,7 @@ Every command and config key of the stick's `odi`, straight from its source.
 ## Commands
 
 ```
-odi show [status|identity|pon|optics|omci|time]
+odi show [status|system|identity|pon|optics|omci|time]
 odi show dns [<name>]         resolvers; resolve a name once
 odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)
 odi show counters [lan|pon] [--all] [--clear]
@@ -29,6 +29,9 @@ odi import                    stock lastgood*.xml -> pending config
 odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no file)
 odi system firmware install --commit
 odi system firmware status
+odi system safe-mode [off]    boot-loop safe mode; off: next boot normal
+odi system backup [<file>]    odi.toml, identity, host key, stock XML
+odi system restore [<file>] [--force] [--confirm <time>]
 odi probe [-v]                read-only RTDRV layout check
 odi version                   odi's version and the image's manifest
 odi init | daemon | sshd      (run by the image's init)
@@ -223,3 +226,9 @@ Defaults are TOML values, as in `odi.toml`.
 | `system.watchdog` | bool | `true`, `false` | `true` | reboot | hardware watchdog |
 | `system.trial_timeout` | integer | 60 to 3600 | `180` | reboot | trial boot of a new bank: seconds to prove healthy, else reboot to the committed bank |
 | `system.trial_omci` | bool | `true`, `false` | `true` | reboot | trial boot: omci_app must be running to count as healthy |
+
+### [system.safe_mode]
+
+| Key | Type | Values | Default | Applies | Description |
+|---|---|---|---|---|---|
+| `system.safe_mode.boots` | integer | 0 to 20 | `3` | reboot | boots in a row that were not healthy before safe mode; 0 = never |

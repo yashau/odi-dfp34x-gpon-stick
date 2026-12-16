@@ -13,9 +13,12 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "../src/backup.h"
 #include "../src/clock.h"
 #include "../src/dns.h"
 #include "../src/log.h"
+#include "../src/md5.h"
+#include "../src/safe.h"
 #include "../src/sntp.h"
 #include "../src/util.h"
 #include "check.h"
@@ -990,4 +993,262 @@ void test_clock(void)
 	odi_path_reset();
 	rmtree(dir);
 	fclose(o);
+}
+
+/* Boot-loop safe mode: the counter, the threshold, what clears it, and
+ * the [log]/[snmp] tables taken over from odi.toml. */
+void test_safe(void)
+{
+	static struct cfg st, c;
+	FILE *o = fopen("/dev/null", "w");
+	char dir[256], cfgdir[300], why[128], e[128];
+	int k;
+
+	tmpdir(dir, sizeof(dir), "odi-safe");
+	snprintf(cfgdir, sizeof(cfgdir), "%s/cfg", dir);
+	mkdir(cfgdir, 0700);
+	setenv("ODI_RUN_DIR", dir, 1);
+	setenv("ODI_CONFIG_DIR", cfgdir, 1);
+	odi_path_reset();
+
+	CHECK(safe_boots() == 0 && !safe_active(NULL, 0));
+	for (k = 0; k < SAFE_AFTER; k++) /* boots 1..3 run normally */
+		CHECK(safe_boot(o, why, sizeof(why)) == 0 && safe_boots() == k + 1);
+	CHECK(safe_boot(o, why, sizeof(why)) == 1 && safe_boots() == SAFE_AFTER + 1);
+	CHECK(strstr(why, "3 boots in a row") != NULL);
+	/* a healthy boot clears the count, but not in safe mode */
+	CHECK(safe_mark(why) == 0 && safe_active(e, sizeof(e)) && !strcmp(e, why));
+	CHECK(safe_healthy() == 0 && safe_boots() == SAFE_AFTER + 1);
+	unlink(odi_path(P_SAFE));
+	CHECK(safe_healthy() == 1 && safe_boots() == 0);
+	CHECK(safe_healthy() == 0); /* nothing to do: no write */
+	CHECK(safe_boot(o, why, sizeof(why)) == 0 && safe_off() == 0 && safe_boots() == 0);
+	/* a damaged count file is read as a number or 0, never negative */
+	CHECK(atomic_write(odi_path(P_BOOTS), "junk\n", 5) == 0 && safe_boots() == 0);
+	CHECK(atomic_write(odi_path(P_BOOTS), "-7\n", 3) == 0 && safe_boots() == 0);
+
+	/* the threshold: system.safe_mode.boots in odi.toml; 0 = never; a file
+	 * that does not parse, or a bad value, means the default 3 */
+	{
+		static const struct {
+			const char *toml;
+			int after; /* boots before safe mode; 0 never */
+		} tc[] = {
+			{ NULL, 3 },
+			{ "[system.safe_mode]\nboots = 0\n", 0 },
+			{ "[system.safe_mode]\nboots = 1\n", 1 },
+			{ "[system.safe_mode]\nboots = 3\n", 3 },
+			{ "[system.safe_mode]\nboots = 5\n", 5 },
+			{ "[system.safe_mode]\nboots = 21\n", 3 }, /* out of range */
+			{ "[system.safe_mode]\nboots = -1\n", 3 },
+			{ "[system.safe_mode]\nboots = \"two\"\n", 3 }, /* wrong type */
+			{ "[system.safe_mode]\nboots = 0\n[[[broken\n", 3 }, /* does not parse */
+			{ "[identity]\ngpon_sn = \"ABCD12345678\"\n", 3 }, /* not set */
+		};
+		unsigned t;
+
+		for (t = 0; t < sizeof(tc) / sizeof(tc[0]); t++) {
+			int b, got = -1;
+
+			unlink(odi_path(P_STARTUP));
+			if (tc[t].toml)
+				atomic_write(odi_path(P_STARTUP), tc[t].toml, strlen(tc[t].toml));
+			safe_off();
+			for (b = 1; b <= 12 && got < 0; b++)
+				if (safe_boot(o, why, sizeof(why)))
+					got = b - 1; /* unhealthy boots before this one */
+			if (got < 0)
+				got = 0;
+			CHECK(got == tc[t].after);
+			if (got != tc[t].after)
+				fprintf(stderr, "  case %u: safe mode after %d boots, want %d\n", t,
+					got, tc[t].after);
+			CHECK(safe_boots() >= (tc[t].after ? tc[t].after + 1 : 12)); /* still counted */
+			CHECK(safe_threshold() == tc[t].after);
+		}
+		unlink(odi_path(P_STARTUP));
+		safe_off();
+	}
+
+	/* only [log] and [snmp] come from odi.toml, and only when valid */
+	{
+		static const char t[] = "[management]\naddress = \"10.9.9.9/24\"\n"
+					"[log]\ntargets = [\"192.0.2.7\"]\nformat = \"rfc3164\"\n"
+					"[snmp]\nenable = true\ncommunity = \"c0mm\"\n"
+					"trap_receivers = [\"192.0.2.8\"]\n";
+
+		cfg_init(&st);
+		CHECK(cfg_load_text(&st, t, strlen(t), "t", NULL, e, sizeof(e)) == 0);
+	}
+	safe_config(&c, &st, o);
+	CHECK_STR(cfg_str(&c, K("management.address")),
+		  cfg_str(cfg_defaults(), K("management.address")));
+	CHECK(cfg_list_n(&c, K("log.targets")) == 1);
+	CHECK_STR(cfg_list_item(&c, K("log.targets"), 0), "192.0.2.7");
+	CHECK_STR(cfg_str(&c, K("log.format")), "rfc3164");
+	CHECK(cfg_int(&c, K("snmp.enable")) == 1);
+	CHECK_STR(cfg_str(&c, K("snmp.community")), "c0mm");
+	CHECK_STR(cfg_list_item(&c, K("snmp.trap_receivers"), 0), "192.0.2.8");
+	CHECK(cfg_validate(&c, e, sizeof(e)) == 0);
+	/* no startup config: plain defaults */
+	safe_config(&c, NULL, o);
+	CHECK(cfg_list_n(&c, K("log.targets")) == 0 && cfg_int(&c, K("snmp.enable")) == 0);
+
+	unsetenv("ODI_CONFIG_DIR");
+	unsetenv("ODI_RUN_DIR");
+	odi_path_reset();
+	rmtree(dir);
+	fclose(o);
+}
+
+/* The backup archive: a round trip, then every kind of damage. */
+static int bk_from(const char *a, size_t n, const char *stage, struct bk_info *i, char *e, size_t cap)
+{
+	char *copy = malloc(n ? n : 1); /* fmemopen takes a non-const buffer */
+	FILE *f;
+	int r;
+
+	if (!copy)
+		return -2;
+	memcpy(copy, a, n);
+	if (!(f = fmemopen(copy, n, "rb"))) {
+		free(copy);
+		return -2;
+	}
+	r = bk_read(f, stage, i, e, cap);
+	fclose(f);
+	free(copy);
+	return r;
+}
+
+static void bk_damage(const char *a, size_t n, const char *from, const char *to, const char *want,
+		      const char *stage)
+{
+	static char b[8192];
+	struct bk_info i;
+	char e[256] = "";
+	const char *p = memmem(a, n, from, strlen(from));
+	size_t j, k, m, fl = strlen(from), tl = strlen(to);
+
+	CHECK(p != NULL);
+	if (!p)
+		return;
+	k = (size_t)(p - a);
+	m = 0;
+	memcpy(b, a, k);
+	m += k;
+	for (j = 0; j < tl; j++) /* the text only, no NUL: b is an archive, not a string */
+		b[m++] = to[j];
+	memcpy(b + m, p + fl, n - k - fl);
+	m += n - k - fl;
+	CHECK(bk_from(b, m, stage, &i, e, sizeof(e)) == -1 && strstr(e, want));
+	if (!strstr(e, want))
+		fprintf(stderr, "  damage %s -> %s: %s\n", from, to, e);
+}
+
+void test_backup(void)
+{
+	static char a[8192], b[8192];
+	struct bk_info info = { 0 };
+	char dir[256], cfgdir[300], stage[320], sp[400], e[256];
+	FILE *f;
+	size_t n, k;
+	int it;
+
+	tmpdir(dir, sizeof(dir), "odi-backup");
+	snprintf(cfgdir, sizeof(cfgdir), "%s/cfg", dir);
+	snprintf(stage, sizeof(stage), "%s/stage", dir);
+	mkdir(cfgdir, 0700);
+	setenv("ODI_RUN_DIR", dir, 1);
+	setenv("ODI_CONFIG_DIR", cfgdir, 1);
+	odi_path_reset();
+	CHECK(atomic_write(odi_path(P_STARTUP), "[identity]\ngpon_sn = \"ABCD12345678\"\n", 36) == 0);
+	CHECK(atomic_write(odi_path(P_HOSTKEY), "KEY\n\0bin", 8) == 0);
+	CHECK(atomic_write(odi_path(P_XML_HS), "<Config>\n</Config>", 18) == 0);
+
+	f = fmemopen(a, sizeof(a), "wb");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	CHECK(bk_write(f, "2026-12-16T10:00:00Z odi test", e, sizeof(e)) == 0);
+	n = (size_t)ftell(f);
+	fclose(f);
+	CHECK(!strncmp(a, "odi-backup 1\ncreated 2026-12-16T10:00:00Z odi test\nfile odi.toml 36 ",
+		       66));
+	CHECK(memmem(a, n, "file lastgood.xml", 17) == NULL); /* not there: not in it */
+	CHECK(bk_from(a, n, stage, &info, e, sizeof(e)) == 0);
+	CHECK(info.have[BKF_TOML] && info.have[BKF_HOSTKEY] && info.have[BKF_XML_HS] &&
+	      !info.have[BKF_XML_CS]);
+	CHECK_STR(info.created, "2026-12-16T10:00:00Z odi test");
+	bk_stage_path(stage, BKF_HOSTKEY, sp, sizeof(sp));
+	{
+		char k8[16];
+		FILE *g = fopen(sp, "rb");
+
+		CHECK(g && fread(k8, 1, sizeof(k8), g) == 8 && !memcmp(k8, "KEY\n\0bin", 8));
+		if (g)
+			fclose(g);
+	}
+
+	bk_damage(a, n, "odi-backup 1", "odi-backup 2", "format 2", stage);
+	bk_damage(a, n, "odi-backup 1", "tar", "not an odi backup", stage);
+	bk_damage(a, n, "created ", "made ", "no created line", stage);
+	bk_damage(a, n, "ABCD1234", "ABCD1235", "odi.toml checksum", stage);
+	bk_damage(a, n, "file lastgood_hs.xml", "file passwd", "unknown file passwd", stage);
+	bk_damage(a, n, "file odi.toml 36", "file odi.toml 3600000", "larger than 128 KiB", stage);
+	bk_damage(a, n, "file odi.toml 36", "file odi.toml 3x", "bad line", stage);
+	bk_damage(a, n, "\nend ", "\nend 0", "checksum", stage);
+	bk_damage(a, n, "</Config>", "</Config>\n", "bad line", stage);
+	/* the whole-archive checksum catches a consistent edit of one file */
+	{
+		struct md5 m;
+		char hex[33], *p;
+		size_t off;
+
+		memcpy(b, a, n);
+		p = memmem(b, n, "ABCD12345678", 12);
+		off = (size_t)(p - b);
+		b[off + 11] = '9';
+		md5_init(&m);
+		md5_update(&m, "[identity]\ngpon_sn = \"ABCD12345679\"\n", 36);
+		md5_hex(&m, hex);
+		p = memmem(b, n, "file odi.toml 36 ", 17);
+		memcpy(p + 17, hex, 32);
+		CHECK(bk_from(b, n, stage, &info, e, sizeof(e)) == -1 &&
+		      strstr(e, "damaged backup: checksum"));
+	}
+	/* cut short anywhere, data after the end, a duplicate, no odi.toml */
+	for (k = 0; k < n; k += 7)
+		CHECK(bk_from(a, k, stage, &info, e, sizeof(e)) == -1);
+	memcpy(b, a, n);
+	b[n] = 'x';
+	CHECK(bk_from(b, n + 1, stage, &info, e, sizeof(e)) == -1 && strstr(e, "after the end"));
+	unlink(odi_path(P_STARTUP));
+	f = fmemopen(b, sizeof(b), "wb");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	CHECK(bk_write(f, "x", e, sizeof(e)) == 0);
+	k = (size_t)ftell(f);
+	fclose(f);
+	CHECK(bk_from(b, k, stage, &info, e, sizeof(e)) == -1 && strstr(e, "no odi.toml"));
+	/* random damage: never accepted unless the bytes are unchanged, never a crash */
+	for (it = 0; it < 20000; it++) {
+		int j, nm = 1 + (int)(rnd32() % 3), changed = 0;
+
+		memcpy(b, a, n);
+		for (j = 0; j < nm; j++) {
+			size_t at = rnd32() % n;
+			char c = (char)(rnd32() & 0xff);
+
+			changed |= b[at] != c;
+			b[at] = c;
+		}
+		/* a damaged archive must not be accepted */
+		CHECK(!(changed && bk_from(b, n, stage, &info, e, sizeof(e)) == 0 && memcmp(a, b, n)));
+	}
+	unsetenv("ODI_CONFIG_DIR");
+	unsetenv("ODI_RUN_DIR");
+	odi_path_reset();
+	rmtree(dir);
 }

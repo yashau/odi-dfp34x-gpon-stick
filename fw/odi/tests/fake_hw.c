@@ -436,6 +436,8 @@ static long long fk_clock_now(void *ctx)
 	struct timespec ts;
 
 	(void)ctx;
+	if (getenv("FAKE_CLOCK_FIXED")) /* a stopped clock: tests that compare output */
+		return str_num(getenv("FAKE_CLOCK_FIXED"), 0, 4102444800LL) * 1000000;
 	clock_gettime(CLOCK_REALTIME, &ts);
 	return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000 + clock_off();
 }

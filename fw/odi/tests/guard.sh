@@ -25,6 +25,9 @@ ok() { n=$((n + 1)); }
 bad() { n=$((n + 1)); fails=$((fails + 1)); echo "FAIL: $*" >&2; }
 run() {
 	want=$1; shift
+	# each init here follows a boot that was healthy, unless a test counts
+	# boots (safe mode): KEEP_BOOTS=1
+	[ "$1" != init ] || [ -n "${KEEP_BOOTS:-}" ] || rm -f "$ODI_CONFIG_DIR/odi.boots"
 	# bounded: a guard holding a lock must fail the test, not hang it
 	timeout 30 "$ODI" "$@" >"$T/out" 2>&1 </dev/null
 	rc=$?

@@ -303,6 +303,24 @@ static int val_equal(const struct cfg *a, const struct val *x, const struct cfg 
 	return !x->len || !memcmp(a->pool + x->off, b->pool + y->off, x->len);
 }
 
+int cfg_copy_key(struct cfg *dst, const struct cfg *src, int k, char *err, size_t cap)
+{
+	const struct val *x = &src->v[k];
+	struct tval t;
+
+	if (!x->set) {
+		cfg_unset(dst, k);
+		return 0;
+	}
+	memset(&t, 0, sizeof(t));
+	t.type = x->type;
+	t.i = x->i;
+	t.s = src->pool + x->off;
+	t.n = x->n;
+	t.len = x->type == TV_STR ? (size_t)x->len - 1 : x->len;
+	return cfg_set_tval(dst, k, &t, err, cap);
+}
+
 int cfg_key_equal(const struct cfg *a, const struct cfg *b, int k)
 {
 	const struct cfg *oa, *ob;

@@ -25,7 +25,8 @@ void unlock_run(void);
 int load(struct cfg *c, int which);
 /* applied.toml, else the startup config, else defaults. 0 or -1. */
 int load_applied(struct cfg *c);
-/* pending.toml (*have = 1), else as load_applied. 0 or -1. */
+/* pending.toml (*have = 1), else as load_applied; in safe mode, else
+ * the startup config (safe.h). 0 or -1. */
 int load_pending(struct cfg *c, int *have);
 /* Atomic write of a config copy; 0 or 1 (printed). */
 int write_cfg(int which, const struct cfg *c);

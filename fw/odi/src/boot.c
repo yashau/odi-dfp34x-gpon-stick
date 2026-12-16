@@ -16,6 +16,7 @@
 #include "ctl.h"
 #include "import.h"
 #include "omci.h"
+#include "safe.h"
 #include "util.h"
 
 #define STEP(o, name) fprintf(o, "odi init: %s\n", name)
@@ -94,7 +95,7 @@ static int step_config_fs(const struct hw *h, FILE *o)
 
 /* 2-4. rst2dfl, first-boot import, a confirm across the reboot, then
  * the startup config (or defaults) becomes the applied config. */
-static int step_config(const struct hw *h, FILE *o, int cfg_ok, struct cfg *c)
+static int step_config(const struct hw *h, FILE *o, int cfg_ok, int safe, struct cfg *c)
 {
 	char e[256];
 	int r, fails = 0;
@@ -136,8 +137,17 @@ static int step_config(const struct hw *h, FILE *o, int cfg_ok, struct cfg *c)
 			return -1;
 		fails += r != 0;
 	}
-	r = load(c, P_STARTUP);
-	if (r < 0 || (r == 0 && cfg_validate(c, e, sizeof(e)))) {
+	if (safe) {
+		/* odi.toml stays as it is: the owner fixes it (config save) */
+		r = load(&cb, P_STARTUP);
+		safe_config(c, r == 0 ? &cb : NULL, o);
+		r = 2;
+	} else {
+		r = load(c, P_STARTUP);
+	}
+	if (r == 2) {
+		/* safe mode: c holds the defaults */
+	} else if (r < 0 || (r == 0 && cfg_validate(c, e, sizeof(e)))) {
 		if (r == 0)
 			fprintf(o, "odi init:   odi.toml: %s\n", e);
 		fprintf(o, "odi init:   running on built-in defaults\n");
@@ -259,9 +269,9 @@ static int init_steps(const struct hw *h, FILE *o)
 {
 	struct cfg *c = &ca;
 	struct omci_argv av;
-	char e[160], num[16];
+	char e[160], num[16], why[128];
 	unsigned char mac[6], *macp = NULL;
-	int fails = 0, cfg_ok, r;
+	int fails = 0, cfg_ok, safe = 0, r;
 
 	setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts", 0);
 	if (ensure_dir(odi_path(P_RUNDIR)))
@@ -270,10 +280,19 @@ static int init_steps(const struct hw *h, FILE *o)
 
 	cfg_ok = step_config_fs(h, o) == 0;
 	fails += !cfg_ok;
+	unlink(odi_path(P_SAFE));
+	if (cfg_ok && (safe = safe_boot(o, why, sizeof(why)))) {
+		fprintf(o, "odi init:   SAFE MODE: %s\n", why);
+		fprintf(o,
+			"odi init:   SAFE MODE: odi.toml is not used: built-in defaults, the baked "
+			"SSH keys, no omci_app; fix the config and run odi system safe-mode off\n");
+		if (safe_mark(why))
+			fails += bad(o, odi_path(P_SAFE), errno);
+	}
 	/* before omci_app and the daemons: their lines carry this time */
 	STEP(o, "clock");
 	fails += clock_restore(h, o);
-	if ((r = step_config(h, o, cfg_ok, c)) < 0)
+	if ((r = step_config(h, o, cfg_ok, safe, c)) < 0)
 		return -1;
 	fails += r;
 	guard_configure((unsigned)cfg_int(c, K("system.trial_timeout")),
@@ -331,7 +350,9 @@ static int init_steps(const struct hw *h, FILE *o)
 
 	STEP(o, "OMCI");
 	fails += apply_omci_files(c, h, o) != 0;
-	if (omci_build_argv(c, &av, e, sizeof(e))) {
+	if (safe) {
+		fprintf(o, "odi init:   SAFE MODE: omci_app not started\n");
+	} else if (omci_build_argv(c, &av, e, sizeof(e))) {
 		fprintf(o, "odi init:   omci_app not started: %s\n", e);
 		fails++;
 	} else if (h->omci_restart(h->ctx, av.argv, e, sizeof(e))) {
@@ -389,8 +410,10 @@ static ssize_t tee_write(void *c, const char *b, size_t n)
 			continue;
 		}
 		tee_buf[tee_n] = 0;
-		kmsg_line(strstr(tee_buf, "failed") || strstr(tee_buf, "NOT ") ? 3 : 6, "%s",
-			  tee_buf);
+		kmsg_line(strstr(tee_buf, "SAFE MODE")                           ? 2
+			  : strstr(tee_buf, "failed") || strstr(tee_buf, "NOT ") ? 3
+										 : 6,
+			  "%s", tee_buf);
 		tee_n = 0;
 		if (b[k] != '\n')
 			tee_buf[tee_n++] = b[k];
