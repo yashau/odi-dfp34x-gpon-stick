@@ -218,6 +218,43 @@ static int step_guard(const struct hw *h, FILE *o)
 	return 0;
 }
 
+/* Stock startup's two laser pin writes, made the same way, at the same
+ * point, on both sticks (docs/custom-firmware.md decision 17). After
+ * startELan succeeds, /bin/startup (run from rc32, once omci_app is up)
+ * does system("diag debug gpio set pin %d databit 0") for pin 0, then
+ * pin 13: 2IY3 402cb8 (a2 = 0) and 402cdc (a2 = 13), 2C3 402fa0 and
+ * 402fe8, format string at 0x3a54 / 0x3cb8. That diag command (2C3
+ * handler 539d9c) checks pin < 72 and value < 2 and makes one call,
+ * rtk_gpio_databit_set(pin, value). Pins 13 and 0 are the laser's TX
+ * disable and TX power (insert_europa.sh: TXDIS_PIN=13 TXPWR_PIN=0).
+ * The pins' power-on state is not in the dumps, so a failed write may
+ * leave the laser off and the PON short of O5: loud on the console,
+ * the kernel log at KERN_CRIT, and a failure for the trial guard. */
+static int step_laser_pins(const struct hw *h, FILE *o)
+{
+	static const int pins[] = { 0, 13 };
+	uint8_t buf[RT_BUF_MAX];
+	char e[48], line[160], kmsg[176];
+	unsigned k;
+	int rc, fails = 0;
+
+	STEP(o, "laser pins");
+	for (k = 0; k < sizeof(pins) / sizeof(pins[0]); k++) {
+		rt_enc_gpio_data_set(buf, pins[k], 0);
+		if (!(rc = rt_do_set(&h->rt, RT_GPIO_DATA_SET, buf)))
+			continue;
+		snprintf(line, sizeof(line),
+			 "rtk_gpio_databit_set pin %d databit 0 failed: %s; the laser may stay "
+			 "off and the PON short of O5",
+			 pins[k], rt_strerr(rc, e, sizeof(e)));
+		fprintf(o, "odi init:   CRIT: %s\n", line);
+		snprintf(kmsg, sizeof(kmsg), "<2>odi: %s\n", line);
+		(void)h->write_proc(h->ctx, "/dev/kmsg", kmsg);
+		fails++;
+	}
+	return fails != 0;
+}
+
 static int init_steps(const struct hw *h, FILE *o)
 {
 	struct cfg *c = &ca;
@@ -303,6 +340,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	} else {
 		fprintf(o, "odi init:   omci_app started\n");
 	}
+	fails += step_laser_pins(h, o);
 
 	STEP(o, "SSH");
 	fails += apply_sshkeys(c, o) != 0;
