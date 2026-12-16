@@ -1605,6 +1605,42 @@ None of it reboots the stick except check 6. Wrap calls in `timeout` as
 above. In the commands, `192.0.2.10` stands for that host and `ntp.example`
 for an NTP server the stick can reach: put in your own.
 
+Settled from the binaries (the 2IY3 V1.1.4 and 2C3 V1.0 rootfs dumps, and
+the busybox source the image builds), so not tested here:
+
+- **`omci_app` writes with stdio**: `fprintf`, `fputs` and `putchar` on
+  stdout and stderr, in both builds. Neither it nor the libraries it loads
+  (`libomci_*`, `libpr`, `librtk`) imports `syslog`, `setvbuf` or `fcntl`.
+  So its fds 1 and 2 keep the `O_NONBLOCK` odi opens the FIFO with: when
+  `odi daemon` is down, a full pipe makes its writes fail with `EAGAIN`
+  instead of stalling it. uClibc 0.9.30.3, the stick's libc, line-buffers
+  stdout only on a tty. On the FIFO, stdout lines therefore arrive in
+  bursts, whenever `omci_app` flushes (it imports `fflush`) or its buffer
+  fills; stderr lines arrive at once.
+- **`omci_app` can log to a file instead**: its `dup2` sits with the
+  log-to-file code in `libomci_mib` (`logFileName`, "Open logfile %s
+  fail"), which `omcicli` turns on and which is off by default. With it on,
+  the output goes to that file and not to the ring.
+- **`reboot` and `poweroff` save the clock first.** BusyBox 1.38.0's applets
+  signal init. Init then runs the `::shutdown:` lines in order, waiting for
+  each, before it sends SIGTERM to anything
+  (`run_shutdown_and_kill_processes`, init/init.c). So `odi clock save`
+  runs while the config partition is mounted and `odi daemon` is still up,
+  then `sync`, then `umount -a -r`.
+
+Only a stick can show these, and why:
+
+- **The `/proc/kmsg` line format** (check 1). The kernel images (k0/k1) are
+  not in the dumps, so whether `CONFIG_PRINTK_TIME` adds `[   12.345678]`
+  to each line is unknown. `log_parse_kmsg` takes lines with and without
+  it (unit-tested), so check 1 only reports which.
+- **How often `omci_app` flushes stdout** (check 2). That depends on where
+  its code calls `fflush`, which takes a disassembly to find; on a stick
+  the timing shows it at once.
+- **Kernel time keeping and the network**: `adjtime` slewing on this
+  kernel, real NTP servers and syslog collectors (checks 3 to 5), and a
+  JFFS2 write finishing during shutdown (check 6).
+
 **1. The ring.** `odi log -n 30` replaces stock `logread`. Expected: the
 kernel's boot lines (`kern.*`, uptime in brackets), `odi init`'s lines
 (`daemon.info odi: odi init: ...`), `odi daemon: started`, dropbear's lines
@@ -1621,9 +1657,9 @@ shows `user.notice probe: hello` within a second (busybox `logger` sends to
 
 **2. `omci_app` output.** `odi log | grep omci_app` shows what it printed
 (registration, MIB, OLT messages) with its pid. Then `ls -l
-/proc/$(pidof omci_app)/fd/1`: `pipe:[...]` (the FIFO). Report whether
-`omci_app` ever printed anything (some builds are silent) and whether the
-PON still reaches O5 as before.
+/proc/$(pidof omci_app)/fd/1`: `pipe:[...]` (the FIFO). Report whether its
+lines come one by one or in bursts (buffered stdout, see above) and whether
+the PON still reaches O5 as before.
 
 **3. Remote syslog.**
 
