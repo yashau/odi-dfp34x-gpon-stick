@@ -214,6 +214,44 @@ static void reboot_line(FILE *out)
 	fprintf(out, "%-12sneeded for: %s\n", "reboot", buf);
 }
 
+/* MAC table: ageing, the LAN port's learning limit, flush on link down.
+ * A limit at the chip maximum is how the chip (and OMCI) says none. */
+static void mac_table_line(const struct hw_ro *h, FILE *out)
+{
+	static uint8_t b[RT_BUF_MAX];
+	uint32_t max = 0, lim;
+	int rc;
+
+	fprintf(out, "%-12s", "mac table");
+	rt_enc(b, RT_L2_AGING_GET);
+	if ((rc = rt_do_get(&h->rt, RT_L2_AGING_GET, b)))
+		fprintf(out, "ageing %s", rterr(rc));
+	else
+		fprintf(out, "ageing %u.%u s", rt_dec_l2_aging(b) / 10, rt_dec_l2_aging(b) % 10);
+	rt_enc(b, RT_DEVINFO);
+	if (!rt_do_get(&h->rt, RT_DEVINFO, b))
+		max = rt_dec_devinfo_learn_max(b);
+	rt_enc_l2_limit_get(b, RT_L2_LIMIT_GET, RT_PORT_LAN);
+	if ((rc = rt_do_get(&h->rt, RT_L2_LIMIT_GET, b)))
+		fprintf(out, ", learning limit %s", rterr(rc));
+	else if ((lim = rt_dec_l2_limit(b)) == max)
+		fprintf(out, ", learning limit none");
+	else {
+		fprintf(out, ", learning limit %u", lim);
+		rt_enc_l2_limit_get(b, RT_L2_LIMACT_GET, RT_PORT_LAN);
+		if (!rt_do_get(&h->rt, RT_L2_LIMACT_GET, b))
+			fprintf(out, " then %s",
+				rt_dec_l2_limact(b) < 3 ? en_limit_action[rt_dec_l2_limact(b)]
+							: "copy");
+	}
+	rt_enc(b, RT_L2_FLUSH_GET);
+	if ((rc = rt_do_get(&h->rt, RT_L2_FLUSH_GET, b)))
+		fprintf(out, ", flush on link down %s", rterr(rc));
+	else
+		fprintf(out, ", flush on link down %s", rt_dec_l2_flush(b) ? "on" : "off");
+	fprintf(out, "%s\n", UNV(RT_L2_AGING_GET));
+}
+
 int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 {
 	char buf[128];
@@ -231,6 +269,7 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 		fprintf(out, " on br0.%lld\n", cfg_int(applied, K("management.vlan")));
 	else
 		fprintf(out, " on br0\n");
+	mac_table_line(h, out);
 	pid = h->find_pid(h->ctx, "omci_app");
 	if (pid)
 		fprintf(out, "%-12srunning (pid %d)\n", "omci_app", pid);
@@ -490,8 +529,23 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	}
 	rt_enc(b, RT_DEVINFO);
 	if (!pcall(h, RT_DEVINFO, b, "", NULL, verbose, out))
-		fprintf(out, "    value shared meters=%u (@0xb4)\n",
-			meters = rt_dec_devinfo_meters(b));
+		fprintf(out, "    value shared meters=%u (@0xb4) learning max=%u (@0x160)\n",
+			meters = rt_dec_devinfo_meters(b), rt_dec_devinfo_learn_max(b));
+	rt_enc(b, RT_L2_AGING_GET);
+	if (!pcall(h, RT_L2_AGING_GET, b, "", "diag l2-table get aging-time", verbose, out))
+		fprintf(out, "    value aging=%u (@0x38, 0.1 s)\n", rt_dec_l2_aging(b));
+	rt_enc_l2_limit_get(b, RT_L2_LIMIT_GET, RT_PORT_LAN);
+	if (!pcall(h, RT_L2_LIMIT_GET, b, "port 0", "diag l2-table get limit-learning port 0 count",
+		   verbose, out))
+		fprintf(out, "    value count=%u (@0x2c)\n", rt_dec_l2_limit(b));
+	rt_enc_l2_limit_get(b, RT_L2_LIMACT_GET, RT_PORT_LAN);
+	if (!pcall(h, RT_L2_LIMACT_GET, b, "port 0",
+		   "diag l2-table get limit-learning port 0 action", verbose, out))
+		fprintf(out, "    value action=%u (@0x30; 0 forward, 1 drop, 2 trap, 3 copy)\n",
+			rt_dec_l2_limact(b));
+	rt_enc(b, RT_L2_FLUSH_GET);
+	if (!pcall(h, RT_L2_FLUSH_GET, b, "", "diag l2-table get link-down-flush state", verbose, out))
+		fprintf(out, "    value enable=%u (@0x0)\n", rt_dec_l2_flush(b));
 	if (meters > 0 && meters <= 1024) {
 		snprintf(args, sizeof(args), "meter %u", meters - 1);
 		snprintf(diag, sizeof(diag), "diag meter get entry %u", meters - 1);

@@ -30,6 +30,11 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_RG_INTF_FIND] = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
 	[RT_PORT_ADMIN_GET] = { "rtk_port_adminEnable_get", 'g', 11442, 260, 0 },
+	/* MAC table: switch.aging, learning_limit(_action), flush_on_link_down */
+	[RT_L2_AGING_GET] = { "rtk_l2_aging_get", 'g', 10830, 516, 0 },
+	[RT_L2_LIMIT_GET] = { "rtk_l2_portLimitLearningCnt_get", 'g', 10828, 516, 0 },
+	[RT_L2_LIMACT_GET] = { "rtk_l2_portLimitLearningCntAction_get", 'g', 10829, 516, 0 },
+	[RT_L2_FLUSH_GET] = { "rtk_l2_flushLinkDownPortAddrEnable_get", 'g', 10819, 516, 0 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
 	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
 	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
@@ -39,6 +44,10 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_STORM_EN_SET] = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
 	[RT_MAXPKT_SET] = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
 	[RT_PORT_ADMIN_SET] = { "rtk_port_adminEnable_set", 's', 11439, 260, 0 },
+	[RT_L2_AGING_SET] = { "rtk_l2_aging_set", 's', 10829, 516, 0 },
+	[RT_L2_LIMIT_SET] = { "rtk_l2_portLimitLearningCnt_set", 's', 10827, 516, 0 },
+	[RT_L2_LIMACT_SET] = { "rtk_l2_portLimitLearningCntAction_set", 's', 10828, 516, 0 },
+	[RT_L2_FLUSH_SET] = { "rtk_l2_flushLinkDownPortAddrEnable_set", 's', 10820, 516, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -388,6 +397,74 @@ void rt_enc_port_admin_set(uint8_t *buf, int port, int enable)
 	rt_enc(buf, RT_PORT_ADMIN_SET);
 	rt_put32(buf, (uint32_t)port);
 	rt_put32(buf + 0x18, (uint32_t)enable);
+}
+
+/* The largest learning limit, which the chip takes as "unlimited":
+ * rtk_switch_devInfo_t's L2 learning maximum. The 2C3's pf_rtk.ko
+ * (pf_rtl96xx_SetMacLearnLimit) reads it from a deviceInfo struct at
+ * sp+0x10 as 0x170(sp), so 0x160; the RTDRV buffer is that struct. */
+uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x160);
+}
+
+/* L2 (all 516 bytes; gets: buffer sp+0x24, sets: sp+0x20).
+ * aging_set: time 0x58(sp) (adc70) -> 0x38; aging_get reads 0x5c(sp)
+ * (b02f4) -> 0x38. The unit is 0.1 s: pf_rtk.ko's
+ * pf_rtl96xx_SetMacAgeTime passes OMCI's seconds times 10. */
+void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths)
+{
+	rt_enc(buf, RT_L2_AGING_SET);
+	rt_put32(buf + 0x38, tenths);
+}
+uint32_t rt_dec_l2_aging(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x38);
+}
+
+/* portLimitLearningCnt_get: port 0x58(sp) (b0454) -> 0x34, count read
+ * from 0x50(sp) (b04b4) -> 0x2c. The action get: port 0x58(sp) (b0374),
+ * action from 0x54(sp) (b03d4) -> 0x30. */
+void rt_enc_l2_limit_get(uint8_t *buf, enum rt_call c, int port)
+{
+	rt_enc(buf, c);
+	rt_put32(buf + 0x34, (uint32_t)port);
+}
+uint32_t rt_dec_l2_limit(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x2c);
+}
+uint32_t rt_dec_l2_limact(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x30);
+}
+
+/* portLimitLearningCnt_set: port 0x54(sp) (addd0) -> 0x34, count
+ * 0x4c(sp) (addd8) -> 0x2c. The action set: port 0x54(sp) (add1c),
+ * action 0x50(sp) (add24) -> 0x30. */
+void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count)
+{
+	rt_enc(buf, RT_L2_LIMIT_SET);
+	rt_put32(buf + 0x34, (uint32_t)port);
+	rt_put32(buf + 0x2c, count);
+}
+void rt_enc_l2_limact_set(uint8_t *buf, int port, int action)
+{
+	rt_enc(buf, RT_L2_LIMACT_SET);
+	rt_put32(buf + 0x34, (uint32_t)port);
+	rt_put32(buf + 0x30, (uint32_t)action);
+}
+
+/* flushLinkDownPortAddrEnable: set 0x20(sp) (ae350) -> 0, get reads
+ * 0x24(sp) (b0db0) -> 0. */
+void rt_enc_l2_flush_set(uint8_t *buf, int enable)
+{
+	rt_enc(buf, RT_L2_FLUSH_SET);
+	rt_put32(buf, (uint32_t)enable);
+}
+uint32_t rt_dec_l2_flush(const uint8_t *buf)
+{
+	return rt_be32(buf);
 }
 
 /* SFF-8472 A2h scaling; librtk's _get_data_by_type does the same for

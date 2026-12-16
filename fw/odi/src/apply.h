@@ -30,6 +30,11 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 /* Individual backends (exported for tests). 0 or -1. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+/* MAC table keys. from NULL (boot): record the chip's own ageing and
+ * flush in P_L2CHIP, then set only the keys off their defaults.
+ * Otherwise set only the keys that differ from `from`; a key back at
+ * its default gets the recorded chip value (or unlimited). */
+int apply_l2(const struct cfg *from, const struct cfg *to, const struct rtio_rw *rt, FILE *out);
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);

@@ -113,16 +113,21 @@ same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
 has '^0 00000080 3$' "$T/cfg/omci_custom_opt.conf"
 has '^3 00100000 c$' "$T/cfg/omci_custom_opt.conf"
 has 'write /proc/watchdog/watchdog_flag 1' "$T/log"
+# MAC table: the chip's own values recorded, none set at their defaults
+has '^3000 1$' "$T/run/l2-chip"
+lacks 'set 10829 len 516\|set 10827 len 516\|set 10820 len 516' "$T/log"
 # the next boot does not import again, and the host key is kept
 cp "$T/cfg/odi.toml" "$T/before"
 : >"$T/cfg/dropbear_ed25519_host_key"
 reboot
 run 0 set system.watchdog false
+run 0 set switch.aging 600
 run 0 config apply
 run 0 config save
 reboot
 run 0 init
 lacks 'imported' "$T/out"
+has 'MAC ageing 600 s' "$T/out"
 lacks 'dropbearkey' "$T/log"
 lacks 'watchdog_flag' "$T/log"
 
