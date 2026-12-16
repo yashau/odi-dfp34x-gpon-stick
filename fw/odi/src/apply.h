@@ -54,4 +54,9 @@ int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out);
  * provisioning can change them); -1 if they can't be read. */
 int storm_drift(const struct cfg *c, const struct rtio *ro);
 
+/* MAC table keys off their defaults whose chip value differs from what c
+ * asks for (the 2C3's OMCI rewrites ageing and the limit); -1 if they
+ * can't be read. apply_l2(cfg_defaults(), c, ...) sets them again. */
+int l2_drift(const struct cfg *c, const struct rtio *ro);
+
 #endif
