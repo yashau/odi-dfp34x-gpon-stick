@@ -1,14 +1,15 @@
 # Key-only SSH for the 2IY3
 
 The 2IY3's firmware has telnet only. This adds a current dropbear (server and
-`dropbearkey`, key login only, ed25519/RSA host keys, curve25519, AES-CTR and
-ChaCha20-Poly1305) to the stick's own rootfs, plus the repo's [rc40](../stick/rc40)
+`dropbearkey`, key login only, ed25519 host and user keys only, key exchange
+by curve25519 or the post-quantum hybrids mlkem768x25519 and sntrup761x25519,
+AES-CTR and ChaCha20-Poly1305) to the stick's own rootfs, plus the repo's [rc40](../stick/rc40)
 boot hook. The result is the stock firmware with three additions:
 
 | File | Purpose |
 |------|---------|
-| `/bin/dropbearmulti` (+ `dropbear`, `dropbearkey` links) | static, about 400 KB, fits the rootfs partition with room to spare after LZMA |
-| `/etc/dropbear/authorized_keys` | your public keys, baked in (rebuild to change them) |
+| `/bin/dropbearmulti` (+ `dropbear`, `dropbearkey` links) | static, about 340 KB, fits the rootfs partition with room to spare after LZMA |
+| `/etc/dropbear/authorized_keys` | your public keys, baked in (rebuild to change them); ssh-ed25519 only, the build refuses any other type |
 | `/etc/init.d/rc40`, `/etc/init.d/rc41` | boot hook for `/var/config/rc.local`; [rc41](../stick/rc41) starts dropbear |
 
 The host key is generated on first boot and kept in the config partition
