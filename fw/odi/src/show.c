@@ -2,6 +2,7 @@
  * RTDRV call not yet verified on a stick are tagged [unverified]. */
 #include "show.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -36,9 +37,11 @@ int env_load(const struct hw_ro *h, struct envpair *ep)
 {
 	static char mtd[2048];
 	static const char *const names[2] = { "\"env\"", "\"env2\"" };
-	char *line;
+	const char *line;
 	int k;
 
+	/* cppcheck-suppress ctunullpointerOutOfMemory ; callers pass a static or an mmap() checked
+	 * against MAP_FAILED, which cppcheck models as a malloc that may return NULL */
 	ep->found[0] = ep->found[1] = 0;
 	ep->e[0].hdr = ep->e[1].hdr = 0;
 	ep->pick = -1;
@@ -47,9 +50,9 @@ int env_load(const struct hw_ro *h, struct envpair *ep)
 	for (line = mtd; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
 		unsigned long size;
 		int idx;
-		char *nm;
+		const char *nm;
 
-		if (sscanf(line, "mtd%d: %lx", &idx, &size) != 2 || !(nm = strchr(line, '"')))
+		if (mtd_line(line, &idx, &size, &nm))
 			continue;
 		for (k = 0; k < 2; k++) {
 			size_t nl = strlen(names[k]);
@@ -104,7 +107,8 @@ static void pon_lines(const struct hw_ro *h, FILE *out)
 	if ((rc = rt_pon_status(&h->rt, &st)))
 		fprintf(out, "%-12s(%s)\n", "pon", rterr(rc));
 	else
-		fprintf(out, "%-12s%s%s\n", "pon", st < 8 ? rt_pon_state_names[st] : "?", UNV(RT_PON_STATUS));
+		fprintf(out, "%-12s%s%s\n", "pon", st < 8 ? rt_pon_state_names[st] : "?",
+			UNV(RT_PON_STATUS));
 	alarms_line(h, out);
 	if ((rc = rt_link(&h->rt, &mode, &sd, &sync)))
 		fprintf(out, "%-12s(%s)\n", "pon link", rterr(rc));
@@ -119,7 +123,7 @@ static void pon_lines(const struct hw_ro *h, FILE *out)
 
 static void optic_value(const struct hw_ro *h, int type, const char *label, FILE *out)
 {
-	static const char *const unit[] = { "", "", "C", "V", "mA", "dBm", "dBm" };
+	static const char *const unit[RT_TRCV_NTYPES] = { "", "", "C", "V", "mA", "dBm", "dBm" };
 	uint8_t raw[24];
 	double v;
 	int rc;
@@ -133,14 +137,17 @@ static void optic_value(const struct hw_ro *h, int type, const char *label, FILE
 		int k;
 
 		for (k = 0; k < 24; k++)
-			s[k] = raw[k] >= 0x20 && raw[k] < 0x7f ? (char)raw[k] : 0;
+			s[k] = (char)(raw[k] >= 0x20 && raw[k] < 0x7f ? raw[k] : 0); /* ASCII */
 		s[24] = 0;
 		for (k = (int)strlen(s); k > 0 && s[k - 1] == ' '; k--)
 			s[k - 1] = 0;
 		fprintf(out, "%-12s%s%s\n", label, s, UNV(RT_TRCV));
 		return;
 	}
-	rt_trcv_value(type, raw, &v);
+	if (type >= RT_TRCV_NTYPES || rt_trcv_value(type, raw, &v)) {
+		fprintf(out, "%-12s(no scaling for type %d)\n", label, type);
+		return;
+	}
 	fprintf(out, "%-12s%.2f %s  (raw %02x%02x)%s\n", label, v, unit[type], raw[0], raw[1],
 		UNV(RT_TRCV));
 }
@@ -150,7 +157,7 @@ static void banks_line(const struct hw_ro *h, FILE *out)
 	static struct envpair ep;
 	const struct envblob *e;
 	const char *v;
-	static const char *const keys[] = { "sw_active", "sw_commit", "sw_tryactive",
+	static const char *const keys[] = { "sw_active",   "sw_commit",   "sw_tryactive",
 					    "sw_version0", "sw_version1", NULL };
 	int k;
 
@@ -182,7 +189,7 @@ static void confirm_line(FILE *out)
 		if (!strncmp(buf, "state=", 6) && strncmp(buf + 6, "idle", 4))
 			armed = buf[6] == 'a' ? 1 : 2;
 		if (!strncmp(buf, "deadline=", 9))
-			deadline = atoll(buf + 9);
+			deadline = str_num(buf + 9, LLONG_MIN, LLONG_MAX);
 	}
 	fclose(f);
 	if (!armed)
@@ -202,7 +209,7 @@ static void reboot_line(FILE *out)
 	n = fread(buf, 1, sizeof(buf) - 1, f);
 	fclose(f);
 	buf[n] = 0;
-	for (p = buf; (p = strchr(p, '\n')); )
+	for (p = buf; (p = strchr(p, '\n'));)
 		*p = ' ';
 	fprintf(out, "%-12sneeded for: %s\n", "reboot", buf);
 }
@@ -233,7 +240,8 @@ static void host_port_line(const struct hw_ro *h, FILE *out)
 	fprintf(out, "%-12sforced %s Mb/s %s duplex, pause tx %s rx %s, link %s%s\n", "host port",
 		m.w[RT_MA_SPEED] < 6 ? speed[m.w[RT_MA_SPEED]] : "?",
 		m.w[RT_MA_DUPLEX] ? "full" : "half", m.w[RT_MA_TXFC] ? "on" : "off",
-		m.w[RT_MA_RXFC] ? "on" : "off", m.w[RT_MA_LINK] ? "up" : "down", UNV(RT_MACFORCE_GET));
+		m.w[RT_MA_RXFC] ? "on" : "off", m.w[RT_MA_LINK] ? "up" : "down",
+		UNV(RT_MACFORCE_GET));
 }
 
 int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
@@ -268,10 +276,10 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 int show_identity(const struct hw_ro *h, const struct cfg *c, FILE *out)
 {
 	static const char *const keys[] = {
-		"identity.gpon_sn", "identity.vendor_id", "identity.ploam_password",
-		"identity.loid", "identity.loid_password", "identity.hw_serial",
-		"identity.onu_model", "identity.hw_version", "identity.vendor_product_code",
-		"identity.mac", "identity.mac_key", NULL
+		"identity.gpon_sn",   "identity.vendor_id",     "identity.ploam_password",
+		"identity.loid",      "identity.loid_password", "identity.hw_serial",
+		"identity.onu_model", "identity.hw_version",    "identity.vendor_product_code",
+		"identity.mac",       "identity.mac_key",       NULL
 	};
 	char v[160], sn[13];
 	int k, rc;
@@ -295,8 +303,8 @@ int show_pon(const struct hw_ro *h, FILE *out)
 
 int show_optics(const struct hw_ro *h, FILE *out)
 {
-	static const char *const label[] = { "vendor", "part", "temperature", "voltage",
-					     "bias", "tx power", "rx power" };
+	static const char *const label[] = { "vendor", "part",     "temperature", "voltage",
+					     "bias",   "tx power", "rx power" };
 	int t;
 
 	for (t = 0; t < RT_TRCV_NTYPES; t++)
@@ -307,8 +315,12 @@ int show_optics(const struct hw_ro *h, FILE *out)
 int show_counters(const struct hw_ro *h, unsigned ports, int all, FILE *out)
 {
 	static const int brief[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 23, 26, 30, 31, -1 };
-	static const struct { int port; const char *name; } pt[] = {
-		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	static const struct {
+		int port;
+		const char *name;
+	} pt[] = {
+		{ RT_PORT_LAN, "lan" },
+		{ RT_PORT_PON, "pon" },
 	};
 	int p, i, rc = 0;
 
@@ -352,7 +364,8 @@ int show_omci(const struct hw_ro *h, const struct cfg *c, FILE *out)
 	}
 	fprintf(out, "%-12s", "command");
 	for (i = 0; i < a.argc; i++) {
-		int secret = i > 0 && (!strcmp(a.argv[i - 1], "-p") || !strcmp(a.argv[i - 1], "-w"));
+		int secret = i > 0 &&
+			     (!strcmp(a.argv[i - 1], "-p") || !strcmp(a.argv[i - 1], "-w"));
 
 		fprintf(out, "%s%s", i ? " " : "", secret ? "***" : a.argv[i]);
 	}
@@ -370,7 +383,8 @@ static void hexwords(const uint8_t *b, unsigned len, FILE *out)
 	for (o = 0; o + 4 <= len; o += 4) {
 		if (!b[o] && !b[o + 1] && !b[o + 2] && !b[o + 3])
 			continue;
-		fprintf(out, "%s@0x%x=%02x%02x%02x%02x", any ? " " : "", o, b[o], b[o + 1], b[o + 2], b[o + 3]);
+		fprintf(out, "%s@0x%x=%02x%02x%02x%02x", any ? " " : "", o, b[o], b[o + 1],
+			b[o + 2], b[o + 3]);
 		any = 1;
 	}
 	if (!any)
@@ -416,13 +430,15 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	static uint8_t b[RT_BUF_MAX];
 	static struct envpair ep;
 	static const char *const tname[] = { "vendor", "part", "temp", "volt", "bias", "tx", "rx" };
-	static const char *const tdiag[] = { "vendor-name", "part-number", "temperature",
-					     "voltage", "bias-current", "tx-power", "rx-power" };
+	static const char *const tdiag[] = { "vendor-name", "part-number",  "temperature",
+					     "voltage",     "bias-current", "tx-power",
+					     "rx-power" };
 	uint32_t mode = 0, meters = 0, u, v;
 	char args[48], diag[96];
 	int t, p, rc;
 
-	fprintf(out, "odi probe: read-only RTDRV gets; compare each decoded value with the diag command shown.\n\n");
+	fprintf(out, "odi probe: read-only RTDRV gets; compare each decoded value with the diag "
+		     "command shown.\n\n");
 	rt_enc(b, RT_PON_STATUS);
 	if (!pcall(h, RT_PON_STATUS, b, "", "diag gpon get onu-state", verbose, out)) {
 		u = rt_dec_pon_status(b);
@@ -431,7 +447,8 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	for (t = 1; t < 8; t++) {
 		snprintf(args, sizeof(args), "type %d %s", t, rt_alarm_names[t]);
 		rt_enc_alarm(b, t);
-		if (!pcall(h, RT_ALARM, b, args, t == 1 ? "diag gpon get alarm-status" : NULL, verbose, out))
+		if (!pcall(h, RT_ALARM, b, args, t == 1 ? "diag gpon get alarm-status" : NULL,
+			   verbose, out))
 			fprintf(out, "    value status=%u\n", rt_dec_alarm(b));
 	}
 	rt_enc(b, RT_SERIAL);
@@ -472,7 +489,8 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 			snprintf(diag, sizeof(diag), "diag mib dump counter port %d", port);
 			rt_enc_stat_get(b, port, t);
 			if (!pcall(h, RT_STAT_GET, b, args, diag, verbose, out))
-				fprintf(out, "    value %llu (@0x10 u64)\n", (unsigned long long)rt_dec_stat(b));
+				fprintf(out, "    value %llu (@0x10 u64)\n",
+					(unsigned long long)rt_dec_stat(b));
 		}
 		snprintf(args, sizeof(args), "port %d", port);
 		snprintf(diag, sizeof(diag), "diag vlan get pvid port %d", port);
@@ -485,8 +503,8 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 			fprintf(out, "    value len=%u (@0x24c)\n", rt_dec_maxpkt(b));
 	}
 	rt_enc_macforce_st_get(b, RT_PORT_LAN);
-	if (!pcall(h, RT_MACFORCE_ST_GET, b, "port 0", "diag port get mac-force port 0 (2C3: Force)",
-		   verbose, out))
+	if (!pcall(h, RT_MACFORCE_ST_GET, b, "port 0",
+		   "diag port get mac-force port 0 (2C3: Force)", verbose, out))
 		fprintf(out, "    value state=%u (@0x18)\n", rt_dec_macforce_st(b));
 	rt_enc_macforce_get(b, RT_PORT_LAN);
 	if (!pcall(h, RT_MACFORCE_GET, b, "port 0", "diag port get mac-force port 0 (2C3)", verbose,
@@ -494,13 +512,16 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 		struct rt_macab m;
 
 		rt_dec_macforce(b, &m);
-		fprintf(out, "    value speed=%u duplex=%u fiber=%u link=%u txfc=%u rxfc=%u nway=%u "
-			     "(@0xcc..)\n", m.w[RT_MA_SPEED], m.w[RT_MA_DUPLEX], m.w[RT_MA_FIBER],
-			m.w[RT_MA_LINK], m.w[RT_MA_TXFC], m.w[RT_MA_RXFC], m.w[RT_MA_NWAY]);
+		fprintf(out,
+			"    value speed=%u duplex=%u fiber=%u link=%u txfc=%u rxfc=%u nway=%u "
+			"(@0xcc..)\n",
+			m.w[RT_MA_SPEED], m.w[RT_MA_DUPLEX], m.w[RT_MA_FIBER], m.w[RT_MA_LINK],
+			m.w[RT_MA_TXFC], m.w[RT_MA_RXFC], m.w[RT_MA_NWAY]);
 	}
 	rt_enc(b, RT_DEVINFO);
 	if (!pcall(h, RT_DEVINFO, b, "", NULL, verbose, out))
-		fprintf(out, "    value shared meters=%u (@0xb4)\n", meters = rt_dec_devinfo_meters(b));
+		fprintf(out, "    value shared meters=%u (@0xb4)\n",
+			meters = rt_dec_devinfo_meters(b));
 	if (meters > 0 && meters <= 1024) {
 		snprintf(args, sizeof(args), "meter %u", meters - 1);
 		snprintf(diag, sizeof(diag), "diag meter get entry %u", meters - 1);
@@ -511,14 +532,17 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 		}
 		rt_enc_meter_mode_get(b, (int)meters - 1);
 		if (!pcall(h, RT_METER_MODE_GET, b, args, NULL, verbose, out))
-			fprintf(out, "    value mode=%u (@0x34; 0 bits, 1 packets)\n", rt_dec_meter_mode(b));
+			fprintf(out, "    value mode=%u (@0x34; 0 bits, 1 packets)\n",
+				rt_dec_meter_mode(b));
 	}
 	rt_enc(b, RT_STORM_EN_GET);
-	if (!pcall(h, RT_STORM_EN_GET, b, "", "diag storm-control get broadcast (each type)", verbose, out)) {
+	if (!pcall(h, RT_STORM_EN_GET, b, "", "diag storm-control get broadcast (each type)",
+		   verbose, out)) {
 		uint8_t en[RT_STORM_NTYPES];
 
 		rt_dec_storm_en(b, en);
-		fprintf(out, "    value uc=%u umc=%u mc=%u bc=%u dhcp=%u arp=%u igmp=%u (@0x20..0x26)\n",
+		fprintf(out,
+			"    value uc=%u umc=%u mc=%u bc=%u dhcp=%u arp=%u igmp=%u (@0x20..0x26)\n",
 			en[0], en[1], en[2], en[3], en[4], en[5], en[6]);
 	}
 	for (p = 0; p < 2; p++) {
@@ -543,8 +567,8 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	rt_enc(b, RT_RG_INIT_GET);
 	pcall(h, RT_RG_INIT_GET, b, "", "stock Init_rg_api's struct (Todo: RG init)", 1, out);
 	rt_enc(b, RT_RG_INTF_FIND);
-	pcall(h, RT_RG_INTF_FIND, b, "index 0 @0x188", "stock Init_RG_ELan's interface (Todo: RG LAN)",
-	      1, out);
+	pcall(h, RT_RG_INTF_FIND, b, "index 0 @0x188",
+	      "stock Init_RG_ELan's interface (Todo: RG LAN)", 1, out);
 	rc = env_load(h, &ep);
 	fprintf(out, "U-Boot environment (/proc/mtd \"env\", \"env2\"):\n");
 	for (t = 0; t < 2 && !rc; t++) {
@@ -555,8 +579,9 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 			continue;
 		}
 		fprintf(out, "    %s: %s", t ? "env2" : "env",
-			e->hdr ? (e->hdr == 5 ? "redundant layout (crc + flags)" : "single layout (crc)") :
-			"no CRC match");
+			e->hdr
+			    ? (e->hdr == 5 ? "redundant layout (crc + flags)" : "single layout (crc)")
+			    : "no CRC match");
 		if (e->hdr)
 			fprintf(out, ", crc %s-endian, flags %u, sw_active=%s sw_commit=%s",
 				e->big_endian ? "big" : "little", e->flags,

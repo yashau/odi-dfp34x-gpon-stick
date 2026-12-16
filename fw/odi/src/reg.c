@@ -14,8 +14,8 @@ const char *const en_omci_debug[] = { "off", "err", "warn", "info", "dbg", NULL 
 const char *const en_vlan_mode[] = { "auto", "transparent", "pvid", NULL };
 /* LAN_SDS_MODE 1, 3 and 7 are known; 4-6 are the 2.5G modes, not yet
  * told apart (README "SFP host interface"), so they keep their numbers. */
-const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force",
-				    "mode4", "mode5", "mode6", NULL };
+const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force", "mode4",
+				    "mode5",      "mode6",     NULL };
 static const int sds_values[] = { 1, 3, 7, 4, 5, 6 };
 const char *const en_storm_unit[] = { "pps", "kbps", NULL };
 const char *const en_host_speed[] = { "auto", "1000", "100", "10", NULL };
@@ -184,10 +184,9 @@ int chk_ipv4_or_empty(const char *s, char *m, size_t cap)
 /* One authorized_keys line: "<type> <base64> [comment]", no options. */
 int chk_ssh_key(const char *s, char *m, size_t cap)
 {
-	static const char *const types[] = {
-		"ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-nistp256 ",
-		"ecdsa-sha2-nistp384 ", "ecdsa-sha2-nistp521 ", NULL
-	};
+	static const char *const types[] = { "ssh-ed25519 ",         "ssh-rsa ",
+					     "ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ",
+					     "ecdsa-sha2-nistp521 ", NULL };
 	const char *b;
 	int k, n = 0;
 
@@ -233,18 +232,18 @@ int sds_mode_value(const char *name)
 
 const char *reg_class_name(int c)
 {
-	return c == AC_LIVE ? "live" : c == AC_OMCI ? "omci-restart" :
-	       c == AC_REBOOT ? "reboot" : "?";
+	return c == AC_LIVE     ? "live"
+	       : c == AC_OMCI   ? "omci-restart"
+	       : c == AC_REBOOT ? "reboot"
+				: "?";
 }
 
 #define S(p, cls, bk, fl, len, chk, def, help) \
 	{ p, VT_STR, cls, bk, fl, 0, 0, len, NULL, chk, def, help }
 #define I(p, cls, bk, fl, lo, hi, def, help) \
 	{ p, VT_INT, cls, bk, fl, lo, hi, 0, NULL, NULL, def, help }
-#define B(p, cls, bk, fl, def, help) \
-	{ p, VT_BOOL, cls, bk, fl, 0, 1, 0, NULL, NULL, def, help }
-#define E(p, cls, bk, fl, en, def, help) \
-	{ p, VT_ENUM, cls, bk, fl, 0, 0, 0, en, NULL, def, help }
+#define B(p, cls, bk, fl, def, help) { p, VT_BOOL, cls, bk, fl, 0, 1, 0, NULL, NULL, def, help }
+#define E(p, cls, bk, fl, en, def, help) { p, VT_ENUM, cls, bk, fl, 0, 0, 0, en, NULL, def, help }
 #define L(p, cls, bk, fl, lo, hi, len, chk, def, help) \
 	{ p, VT_LIST, cls, bk, fl, lo, hi, len, NULL, chk, def, help }
 
@@ -253,14 +252,12 @@ const struct key reg_keys[] = {
 	  "GPON serial (GPON_SN), omci_app -s"),
 	S("identity.ploam_password", AC_OMCI, BK_OMCI, KF_SECRET, 36, chk_token, "\"\"",
 	  "PLOAM password (GPON_PLOAM_PASSWD), omci_app -p"),
-	S("identity.loid", AC_OMCI, BK_OMCI, 0, 24, chk_token, "\"\"",
-	  "LOID, omci_app -l"),
+	S("identity.loid", AC_OMCI, BK_OMCI, 0, 24, chk_token, "\"\"", "LOID, omci_app -l"),
 	S("identity.loid_password", AC_OMCI, BK_OMCI, KF_SECRET, 12, chk_token, "\"\"",
 	  "LOID password, omci_app -w"),
 	S("identity.vendor_id", AC_OMCI, BK_OMCI, 0, 4, chk_vendor_id, "\"\"",
 	  "PON_VENDOR_ID; empty = the first 4 characters of gpon_sn"),
-	S("identity.hw_serial", AC_OMCI, BK_OMCI, 0, 32, chk_printable, "\"\"",
-	  "HW_SERIAL_NO"),
+	S("identity.hw_serial", AC_OMCI, BK_OMCI, 0, 32, chk_printable, "\"\"", "HW_SERIAL_NO"),
 	S("identity.onu_model", AC_OMCI, BK_OMCI, 0, 63, chk_printable, "\"IGD\"",
 	  "GPON_ONU_MODEL (stock default IGD)"),
 	S("identity.hw_version", AC_OMCI, BK_OMCI, 0, 31, chk_printable, "\"RTL960x\"",
@@ -269,15 +266,14 @@ const struct key reg_keys[] = {
 	  "OMCI_VENDOR_PRODUCT_CODE (stock default 15)"),
 	S("identity.mac", AC_REBOOT, BK_BOOT, KF_CONFIRM, 17, chk_mac, "\"auto\"",
 	  "ELAN_MAC_ADDR; \"auto\" = the stick's own. Change with mac_key, under --confirm"),
-	S("identity.mac_key", AC_REBOOT, BK_BOOT, KF_CONFIRM | KF_SECRET, 64,
-	  chk_mac_key, "\"auto\"", "MAC_KEY matching identity.mac; omci_app stops if it does not"),
+	S("identity.mac_key", AC_REBOOT, BK_BOOT, KF_CONFIRM | KF_SECRET, 64, chk_mac_key,
+	  "\"auto\"", "MAC_KEY matching identity.mac; omci_app stops if it does not"),
 
 	E("omci.olt_mode", AC_OMCI, BK_OMCI, 0, en_olt_mode, "\"generic\"",
 	  "OMCI_OLT_MODE: software version and OMCC tables"),
 	L("omci.sw_version", AC_OMCI, BK_OMCI, 0, 2, 2, 14, chk_printable, "[\"\", \"\"]",
 	  "OMCI_SW_VER1/2; empty = from olt_mode"),
-	I("omci.omcc_version", AC_OMCI, BK_OMCI, 0, 0, 255, "0",
-	  "OMCC_VER; 0 = from olt_mode"),
+	I("omci.omcc_version", AC_OMCI, BK_OMCI, 0, 0, 255, "0", "OMCC_VER; 0 = from olt_mode"),
 	I("omci.tm_option", AC_OMCI, BK_OMCI, 0, 0, 2, "2", "OMCI_TM_OPT"),
 	I("omci.veip_slot", AC_OMCI, BK_OMCI, 0, 0, 255, "255",
 	  "omci_app -slot_veip (OMCI_VEIP_SLOT_ID, stock default 255)"),

@@ -28,8 +28,10 @@ static int bad(FILE *o, const char *what, int rc)
 /* MTD number of the partition called name in /proc/mtd, or -1. */
 static int mtd_by_name(const struct hw *h, const char *name)
 {
-	char mtd[2048], q[24], *line, *p;
+	char mtd[2048], q[24];
+	const char *line, *p;
 	long n = h->read_file(h->ctx, "/proc/mtd", mtd, sizeof(mtd) - 1);
+	unsigned long size;
 	int idx;
 
 	if (n <= 0)
@@ -37,8 +39,7 @@ static int mtd_by_name(const struct hw *h, const char *name)
 	mtd[n] = 0;
 	snprintf(q, sizeof(q), "\"%s\"", name);
 	for (line = mtd; line; line = (p = strchr(line, '\n')) ? p + 1 : NULL)
-		if (sscanf(line, "mtd%d:", &idx) == 1 && (p = strchr(line, '"')) &&
-		    !strncmp(p, q, strlen(q)))
+		if (!mtd_line(line, &idx, &size, &p) && !strncmp(p, q, strlen(q)))
 			return idx;
 	return -1;
 }
@@ -53,8 +54,8 @@ static int cmdline_has(const struct hw *h, const char *word)
 		return 0;
 	c[n] = 0;
 	for (p = c; (p = strstr(p, word)); p++)
-		if ((p == c || p[-1] == ' ') && (p[strlen(word)] == ' ' || p[strlen(word)] == '\n' ||
-						 !p[strlen(word)]))
+		if ((p == c || p[-1] == ' ') &&
+		    (p[strlen(word)] == ' ' || p[strlen(word)] == '\n' || !p[strlen(word)]))
 			return 1;
 	return 0;
 }
@@ -76,7 +77,6 @@ static int step_config_fs(const struct hw *h, FILE *o)
 	STEP(o, "config partition");
 	unlink(odi_path(P_CFGFAIL));
 	if (m < 0) {
-		rc = -ENODEV;
 		fprintf(o, "odi init:   no \"config\" partition in /proc/mtd\n");
 	} else {
 		snprintf(dev, sizeof(dev), "/dev/mtdblock%d", m);
@@ -166,7 +166,8 @@ static int wproc(const struct hw *h, FILE *o, const char *path, const char *val)
  * runomci.sh does. */
 static int debug_copy(int which)
 {
-	char line[128], *p;
+	char line[128];
+	const char *p;
 	FILE *f = fopen(odi_path(which), "r");
 	int keep = 0;
 
@@ -201,15 +202,26 @@ static int copy_if_changed(const struct hw *h, FILE *o, const char *src, int dst
 	return 0;
 }
 
+static int hexval(char c)
+{
+	return c >= '0' && c <= '9'   ? c - '0'
+	       : c >= 'a' && c <= 'f' ? c - 'a' + 10
+	       : c >= 'A' && c <= 'F' ? c - 'A' + 10
+				      : -1;
+}
+
+/* "00:11:22:aa:bb:cc" */
 static int parse_mac(const char *s, unsigned char m[6])
 {
-	unsigned v[6];
 	int k;
 
-	if (sscanf(s, "%2x:%2x:%2x:%2x:%2x:%2x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6)
-		return -1;
-	for (k = 0; k < 6; k++)
-		m[k] = (unsigned char)v[k];
+	for (k = 0; k < 6; k++, s += 3) {
+		int hi = hexval(s[0]), lo = hi < 0 ? -1 : hexval(s[1]);
+
+		if (lo < 0 || s[2] != (k < 5 ? ':' : 0))
+			return -1;
+		m[k] = (unsigned char)(hi << 4 | lo);
+	}
 	return 0;
 }
 
@@ -234,12 +246,14 @@ static int step_guard(const struct hw *h, FILE *o)
 	}
 	if (guard_arm(h, bank, (unsigned)cfg_int(d, K("system.trial_timeout")),
 		      (int)cfg_int(d, K("system.trial_omci")), (int)cfg_int(d, K("ssh.port")))) {
-		fprintf(o, "odi init:   trial boot of bank %d, but the guard did not start: %s\n", bank,
-			strerror(errno));
+		fprintf(o, "odi init:   trial boot of bank %d, but the guard did not start: %s\n",
+			bank, strerror(errno));
 		return 1;
 	}
-	fprintf(o, "odi init:   trial boot of bank %d: rebooting to the committed bank unless "
-		   "healthy in time\n", bank);
+	fprintf(o,
+		"odi init:   trial boot of bank %d: rebooting to the committed bank unless "
+		"healthy in time\n",
+		bank);
 	return 0;
 }
 
@@ -329,8 +343,9 @@ static int init_steps(const struct hw *h, FILE *o)
 	STEP(o, "SSH");
 	fails += apply_sshkeys(c, o) != 0;
 	if (!exists(P_HOSTKEY)) {
-		char *argv[] = { (char *)ODI_DROPBEARKEY, (char *)"-t", (char *)"ed25519",
-				 (char *)"-f", (char *)odi_path(P_HOSTKEY), NULL };
+		char *argv[] = { exec_arg(ODI_DROPBEARKEY),     exec_arg("-t"),
+				 exec_arg("ed25519"),           exec_arg("-f"),
+				 exec_arg(odi_path(P_HOSTKEY)), NULL };
 
 		if ((r = h->run(h->ctx, argv)) != 0) {
 			fprintf(o, "odi init:   dropbearkey failed (%d)\n", r);
@@ -361,8 +376,15 @@ int odi_init(const struct hw *h, FILE *o)
 int odi_sshd(const struct hw *h)
 {
 	char port[8];
-	char *argv[] = { (char *)ODI_DROPBEAR, (char *)"-F", (char *)"-E", (char *)"-s",
-			 (char *)"-p", port, (char *)"-r", (char *)odi_path(P_HOSTKEY), NULL };
+	char *argv[] = { exec_arg(ODI_DROPBEAR),
+			 exec_arg("-F"),
+			 exec_arg("-E"),
+			 exec_arg("-s"),
+			 exec_arg("-p"),
+			 port,
+			 exec_arg("-r"),
+			 exec_arg(odi_path(P_HOSTKEY)),
+			 NULL };
 	int k;
 
 	(void)h;

@@ -31,8 +31,57 @@ This:
 Downloads are cached in `fw/dl/`. CI (`.github/workflows/ci.yml`) runs the same
 script, with the image cached between runs.
 
-Host-side tools (Python, shellcheck, actionlint) are pinned in `mise.toml`;
-`tools/check-shell.sh` runs `sh -n` and shellcheck on every shell script.
+Host-side tools (Python, shellcheck, actionlint, clang-format) are pinned in
+`mise.toml`; `tools/check-shell.sh` runs `sh -n` and shellcheck on every shell
+script.
+
+## Checking odi
+
+`fw/odi` (the `odi` program) is built with a strict warning set under
+`-Werror`, for the MIPS cross build and for every host build, with both GCC
+and clang. The Makefile has one target per check, and each one fails on any
+finding. The checks run in the lint image, `fw/lint/Dockerfile`. It holds
+GCC 15, clang/LLVM 21 (clang-tidy, scan-build, the sanitizer runtimes,
+libFuzzer, llvm-cov), cppcheck, Valgrind and AFL++, each pinned to a version
+from a dated Ubuntu snapshot. `fw/lint.sh` builds the image if it is missing
+and runs make targets in it:
+
+```sh
+fw/lint.sh                    # everything CI runs (make check)
+fw/lint.sh lint               # analyze, tidy, scan, cppcheck
+fw/lint.sh sanitize           # clang ASan+UBSan, MSan, Valgrind
+fw/lint.sh fuzz-ci            # every fuzzer for FUZZ_TIME seconds (60)
+fw/lint.sh cov                # coverage report
+fw/lint.sh fuzz FUZZER=xml FUZZ_TIME=3600   # one long fuzzing run
+```
+
+| Target | What it does |
+| --- | --- |
+| `test` | unit and the shell suites (`SUITES`: `tests/cli.sh`, `boot.sh`, `guard.sh`) with GCC ASan+UBSan (no recovery), `_FORTIFY_SOURCE=3`, `-fstack-protector-strong`; replays every fuzz seed; checks `coverage.tsv` (`tests/coverage.sh`). `fw/build.sh` runs it too. |
+| `analyze` | GCC `-fanalyzer` on every file, built both with fake and with real hardware. |
+| `tidy` | clang-tidy with `fw/odi/.clang-tidy`. Each disabled check has a comment saying why. |
+| `scan` | clang's scan-build with the security, unix and nullability checkers. |
+| `cppcheck` | `--enable=all --inconclusive`; `fw/odi/cppcheck.supp` gives the reason for each suppression. |
+| `format-check` / `format` | clang-format with `fw/odi/.clang-format`. These run on the host with mise's clang-format, not in the lint image: `mise exec -- make -C fw/odi format`. |
+| `test-clang`, `test-msan`, `test-valgrind` | the suites under clang ASan+UBSan (with implicit-conversion, local-bounds, nullability), MSan, and Valgrind memcheck (leaks, fds, origins). `sanitize` runs all three. |
+| `fuzz-ci`, `fuzz`, `afl` | libFuzzer harnesses `fuzz/fuzz_*.c`, one per untrusted-input parser: TOML config, vendor XML import, U-Boot env, the RTDRV and procfs decoders, CLI argv, SNMP request datagrams, image manifests. `fuzz` runs one for as long as you like, `afl` runs it under AFL++. |
+| `cov` | llvm-cov over the host suites: `build/cov/report.txt`, `build/cov/html/`. |
+
+Results land in `fw/odi/build/` (git-ignored). Fuzzers keep the inputs they
+find in `build/fuzz/corpus/<name>/` and write crashes to
+`build/fuzz/crash-*`. A crash is a bug: fix it, and add the input to
+`fw/odi/fuzz/corpus/<name>/` (synthetic data only), so that `make test`
+replays it from then on. The checked-in seeds are small, made-up inputs.
+
+`fw/lint.sh` runs the container with `seccomp=unconfined`. MSan needs
+`personality(ADDR_NO_RANDOMIZE)`, and Docker's default seccomp profile
+refuses that call. With GCC and the clang-format from mise on the host,
+`make -C fw/odi test format-check` runs without Docker.
+
+CI runs each group as its own job: static, sanitize, fuzz and coverage. The
+format check runs in the lint job, with mise. The
+lint image is cached the same way as the builder image. The coverage HTML and
+the fuzz logs are uploaded as artifacts.
 
 ## Image
 

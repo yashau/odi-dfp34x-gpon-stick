@@ -55,8 +55,9 @@ struct dstate {
 static int reload(struct dstate *d, FILE *o)
 {
 	struct stat st;
-	long long m = stat(odi_path(P_APPLIED), &st) == 0 ? (long long)st.st_mtime * 1000000000LL +
-								 st.st_mtim.tv_nsec : -1;
+	long long m = stat(odi_path(P_APPLIED), &st) == 0
+			  ? (long long)st.st_mtime * 1000000000LL + st.st_mtim.tv_nsec
+			  : -1;
 
 	if (d->have_cfg && m == d->applied_mtime)
 		return 0;
@@ -73,7 +74,6 @@ static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
 {
 	uint32_t mode, sd, sync;
 	uint8_t b[RT_BUF_MAX];
-	int rc;
 
 	if (!cfg_int(&ca, K("pon.cdr_reset")) || rt_link(&h->rt.ro, &mode, &sd, &sync))
 		return;
@@ -85,7 +85,7 @@ static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
 		return;
 	}
 	rt_enc(b, RT_CDR_RESET);
-	if ((rc = rt_do_set(&h->rt, RT_CDR_RESET, b)) == 0 && d->cdr_resets++ == 0)
+	if (rt_do_set(&h->rt, RT_CDR_RESET, b) == 0 && d->cdr_resets++ == 0)
 		fprintf(o, "odi daemon: PON signal without sync: resetting the SerDes CDR\n");
 }
 
@@ -120,8 +120,8 @@ static void pass_storm(const struct hw *h, FILE *o)
 	if (!cfg_int(&ca, K("switch.enforce_storm_control")))
 		return;
 	if ((n = storm_drift(&ca, &h->rt.ro)) > 0) {
-		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n", n,
-			n == 1 ? "" : "s");
+		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n",
+			n, n == 1 ? "" : "s");
 		apply_storm(&ca, &h->rt, o);
 	}
 }

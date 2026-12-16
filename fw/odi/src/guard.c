@@ -3,7 +3,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -29,7 +31,7 @@ int guard_trial(const struct hw_ro *h, int *bank, char *err, size_t cap)
 		snprintf(err, cap, "the U-Boot environment has no sw_commit");
 		return -1;
 	}
-	return atoi(c) != b.running;
+	return str_num(c, INT_MIN, INT_MAX) != b.running;
 }
 
 int guard_load(struct gstate *g)
@@ -53,17 +55,20 @@ int guard_load(struct gstate *g)
 				if (!strcmp(v, gname[k]))
 					g->st = k;
 		} else if (!strcmp(line, "bank")) {
-			g->bank = atoi(v);
+			g->bank = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "armed")) {
-			g->armed = atoll(v);
+			/* may be negative (a young monotonic clock, or a test
+			 * faking elapsed time); bounded to +-2^62 so that
+			 * armed + timeout and now - armed cannot overflow */
+			g->armed = str_num(v, LLONG_MIN / 2, LLONG_MAX / 2);
 		} else if (!strcmp(line, "timeout")) {
-			g->timeout = (unsigned)strtoul(v, NULL, 10);
+			g->timeout = (unsigned)str_num(v, 0, UINT_MAX);
 		} else if (!strcmp(line, "omci")) {
-			g->omci = atoi(v);
+			g->omci = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "port")) {
-			g->port = atoi(v);
+			g->port = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "initpid")) {
-			g->initpid = atoi(v);
+			g->initpid = (int)str_num(v, INT_MIN, INT_MAX);
 		} else if (!strcmp(line, "why")) {
 			snprintf(g->why, sizeof(g->why), "%s", v);
 		}
@@ -75,9 +80,11 @@ int guard_load(struct gstate *g)
 int guard_save(const struct gstate *g)
 {
 	char t[400];
-	int n = snprintf(t, sizeof(t), "state=%s\nbank=%d\narmed=%lld\ntimeout=%u\nomci=%d\nport=%d\n"
-			 "initpid=%d\nwhy=%s\n", gname[g->st], g->bank, g->armed, g->timeout, g->omci,
-			 g->port, g->initpid, g->why);
+	int n = snprintf(t, sizeof(t),
+			 "state=%s\nbank=%d\narmed=%lld\ntimeout=%u\nomci=%d\nport=%d\n"
+			 "initpid=%d\nwhy=%s\n",
+			 gname[g->st], g->bank, g->armed, g->timeout, g->omci, g->port, g->initpid,
+			 g->why);
 
 	return atomic_write(odi_path(P_GUARD), t, (size_t)n) < 0 ? -1 : 0;
 }
@@ -91,20 +98,25 @@ static int listening(const struct hw_ro *h, int port)
 
 	for (f = 0; f < 2; f++) {
 		long n = h->read_file(h->ctx, files[f], buf, sizeof(buf) - 1);
-		char *line, *p;
+		const char *line, *p;
 
 		if (n <= 0)
 			continue;
 		buf[n] = 0;
 		for (line = buf; line; line = (p = strchr(line, '\n')) ? p + 1 : NULL) {
-			unsigned lport, st;
-			char *c = strchr(line, ':');
+			unsigned long lport, st;
+			const char *c = strchr(line, ':'), *q;
+			char *end;
 
-			/* "  0: 00000000:0016 00000000:0000 0A ..." */
+			/* "  0: 00000000:0016 00000000:0000 0A ...": the local
+			 * port, then (after the remote address) the state */
 			if (!c || !(c = strchr(c + 1, ':')))
 				continue;
-			if (sscanf(c + 1, "%x %*[0-9A-Fa-f]:%*x %x", &lport, &st) == 2 &&
-			    (int)lport == port && st == 0x0a)
+			lport = strtoul(c + 1, &end, 16);
+			if (end == c + 1 || *end != ' ' || !(q = strchr(end + 1, ' ')))
+				continue;
+			st = strtoul(q, &end, 16);
+			if (end != q && port >= 0 && lport == (unsigned long)port && st == 0x0a)
 				return 1;
 		}
 	}
@@ -120,7 +132,7 @@ void guard_health(const struct hw_ro *h, const struct gstate *g, struct ghealth 
 	if (f) {
 		if (fgets(b, sizeof(b), f)) {
 			x->init_done = 1;
-			x->init_rc = atoi(b);
+			x->init_rc = (int)str_num(b, INT_MIN, INT_MAX);
 		}
 		fclose(f);
 	}
@@ -134,8 +146,11 @@ static void missing(const struct gstate *g, const struct ghealth *x, char *out, 
 	size_t o = 0;
 
 	out[0] = 0;
-#define ADD(cond, s) do { if (!(cond) && o < cap) \
-	o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", s); } while (0)
+#define ADD(cond, s)                                                                       \
+	do {                                                                               \
+		if (!(cond) && o < cap)                                                    \
+			o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", s); \
+	} while (0)
 	ADD(x->init_done, "odi init not finished");
 	ADD(x->ssh, "nothing listening on the SSH port");
 	ADD(x->daemon, "odi daemon not running");
@@ -166,16 +181,20 @@ int guard_decide(const struct gstate *g, const struct ghealth *x, int init_gone,
 	return GA_WAIT;
 }
 
-static void kmsg(const char *fmt, const char *a, int n)
+static void kmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void kmsg(const char *fmt, ...)
 {
 	int fd = open("/dev/kmsg", O_WRONLY);
 	char t[256];
+	va_list ap;
 	int len;
 
 	if (fd < 0)
 		return;
 	len = snprintf(t, sizeof(t), "odi: trial guard: ");
-	len += snprintf(t + len, sizeof(t) - (size_t)len, fmt, a, n);
+	va_start(ap, fmt);
+	len += vsnprintf(t + len, sizeof(t) - (size_t)len, fmt, ap);
+	va_end(ap);
 	if (len > 0 && write(fd, t, (size_t)len < sizeof(t) ? (size_t)len : sizeof(t) - 1) < 0) {
 		/* the kernel log is best effort */
 	}
@@ -186,7 +205,7 @@ static void guard_loop(const struct hw *h)
 {
 	struct hw_ro ro = hw_readonly(h);
 	const char *e = getenv("ODI_GUARD_TICK_MS");
-	long ms = e ? atol(e) : 5000;
+	long ms = e ? (long)str_num(e, 1, 3600000) : 5000;
 	struct timespec ts;
 	struct gstate g;
 	struct ghealth x;
@@ -206,15 +225,15 @@ static void guard_loop(const struct hw *h)
 			return;
 		}
 		guard_health(&ro, &g, &x);
-		a = guard_decide(&g, &x, getppid() != g.initpid, mono_now(),
-				 why, sizeof(why));
+		a = guard_decide(&g, &x, getppid() != g.initpid, mono_now(), why, sizeof(why));
 		if (a == GA_OK) {
 			if (++good < 2)
 				continue;
 			g.st = G_HEALTHY;
 			guard_save(&g);
-			kmsg("bank %s%d is healthy; make it permanent with "
-			     "`odi system firmware install --commit`\n", "", g.bank);
+			kmsg("bank %d is healthy; make it permanent with "
+			     "`odi system firmware install --commit`\n",
+			     g.bank);
 			return;
 		}
 		good = 0;
@@ -258,11 +277,10 @@ int guard_arm(const struct hw *h, int bank, unsigned timeout, int omci, int port
 		dup2(fd, 0);
 		dup2(fd, 1);
 		dup2(fd, 2);
-		if (fd > 2)
-			close(fd);
 	}
-	/* Nothing else from odi init, above all not the run-directory lock
-	 * (a guard holding it would block every odi command, --commit too). */
+	/* Nothing else from odi init (the /dev/null fd above included), above
+	 * all not the run-directory lock (a guard holding it would block every
+	 * odi command, --commit too). */
 	for (fd = 3; fd < 256; fd++)
 		close(fd);
 	guard_loop(h);
@@ -308,7 +326,8 @@ void guard_status(const struct hw_ro *h, int running, int commit, FILE *o)
 		fprintf(o, "trial       no (bank %d is committed)\n", running);
 		return;
 	}
-	fprintf(o, "trial       yes: bank %d runs once; a reboot returns to bank %d\n", running, commit);
+	fprintf(o, "trial       yes: bank %d runs once; a reboot returns to bank %d\n", running,
+		commit);
 	if (guard_load(&g)) {
 		fprintf(o, "guard       not armed (no %s)\n", odi_path(P_GUARD));
 		return;
@@ -321,20 +340,16 @@ void guard_status(const struct hw_ro *h, int running, int commit, FILE *o)
 		fprintf(o, "guard       armed: reboots in %lld s unless healthy (timeout %u s)\n",
 			left > 0 ? left : 0, g.timeout);
 		fprintf(o, "  health    init %s, ssh %s, daemon %s, omci_app %s%s\n",
-			!x.init_done ? "running" : x.init_rc ? "failed" : "ok",
+			!x.init_done ? "running"
+			: x.init_rc  ? "failed"
+				     : "ok",
 			x.ssh ? "ok" : "missing", x.daemon ? "ok" : "missing",
 			x.omci ? "ok" : "missing", g.omci ? "" : " (not required)");
 		break;
 	}
-	case G_HEALTHY:
-		fprintf(o, "guard       stood down: the boot was healthy\n");
-		break;
-	case G_COMMITTED:
-		fprintf(o, "guard       stopped: committed\n");
-		break;
-	default:
-		fprintf(o, "guard       rebooting: %s\n", g.why);
-		break;
+	case G_HEALTHY: fprintf(o, "guard       stood down: the boot was healthy\n"); break;
+	case G_COMMITTED: fprintf(o, "guard       stopped: committed\n"); break;
+	default: fprintf(o, "guard       rebooting: %s\n", g.why); break;
 	}
 	if (g.st == G_ARMED || g.st == G_HEALTHY)
 		fprintf(o, "  keep it:  odi system firmware install --commit\n");
