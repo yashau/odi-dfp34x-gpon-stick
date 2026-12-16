@@ -20,6 +20,8 @@ OUT_DIR=$(absdir "$(dirname "$3")"); OUT_FILE=$(basename "$3")
 
 export MSYS_NO_PATHCONV=1
 
+# Before the build: dropbear takes ed25519 keys only.
+sh "$REPO/fw/scripts/check-keys.sh" "$2"
 sh "$REPO/fw/build.sh" image
 IMAGE=$(sh "$REPO/fw/build.sh" tag)
 mkdir -p "$REPO/fw/dl"
