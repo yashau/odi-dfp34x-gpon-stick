@@ -34,6 +34,8 @@ enum {
 	P_CLOCK,       /* fake-hwclock: the time saved across a reboot (flash) */
 	P_OMCIOUT,     /* FIFO with omci_app's stdout and stderr */
 	P_RESOLV,      /* resolv.conf; /etc/resolv.conf links here */
+	P_BOOTS,       /* config dir: boots in a row that were not healthy (safe.h) */
+	P_SAFE,        /* run dir: this boot is in safe mode; holds the reason */
 	P_NPATHS
 };
 

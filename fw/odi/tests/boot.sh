@@ -16,6 +16,9 @@ ok() { n=$((n + 1)); }
 bad() { n=$((n + 1)); fails=$((fails + 1)); echo "FAIL: $*" >&2; }
 run() {
 	want=$1; shift
+	# each init here follows a boot that was healthy, unless a test counts
+	# boots (safe mode): KEEP_BOOTS=1
+	[ "$1" != init ] || [ -n "${KEEP_BOOTS:-}" ] || rm -f "$ODI_CONFIG_DIR/odi.boots"
 	"$ODI" "$@" >"$T/out" 2>&1 </dev/null
 	rc=$?
 	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
@@ -440,6 +443,71 @@ has 'failed' "$T/out"
 ln -s "$ODI" "$T/nv"
 "$T/nv" setenv sw_tryactive 0 >"$T/out" 2>&1
 if [ $? = 1 ]; then ok; else bad "nv setenv sw_tryactive not refused"; fi
+
+# -- boot-loop safe mode: three boots in a row that were not healthy
+echo "root=31:5" >"$R/proc/cmdline"
+reboot
+rm -f "$T/cfg/odi.boots" "$T/run/safe-mode"
+printf '[identity]\ngpon_sn = "ABCD12345678"\n[management]\naddress = "10.9.9.9/24"\n[log]\ntargets = ["192.0.2.7"]\n' >"$T/cfg/odi.toml"
+for _ in 1 2 3; do
+	reboot
+	KEEP_BOOTS=1 run 0 init
+	lacks 'SAFE MODE' "$T/out"
+done
+has '^3$' "$T/cfg/odi.boots"
+reboot
+: >"$T/log"
+KEEP_BOOTS=1 run 0 init
+has 'SAFE MODE: 3 boots in a row were not healthy' "$T/out"
+has 'SAFE MODE: omci_app not started' "$T/out"
+has 'taken from odi.toml' "$T/out"
+lacks 'omci_restart' "$T/log"
+has '^4$' "$T/cfg/odi.boots"
+has '3 boots in a row' "$T/run/safe-mode"
+has '<2>odi init:   SAFE MODE: 3 boots' "$T/run/dev-kmsg"
+lacks '10.9.9.9' "$T/run/applied.toml"
+has '192.0.2.7' "$T/run/applied.toml"
+lacks 'ABCD12345678' "$T/run/applied.toml"
+has '10.9.9.9' "$T/cfg/odi.toml"
+run 0 show system
+has '^mode        SAFE MODE: 3 boots' "$T/out"
+run 0 show status
+has '^SAFE MODE   3 boots' "$T/out"
+# the config commands edit odi.toml; apply is refused
+run 0 set management.address 10.9.9.10/24
+run 1 config apply
+has 'SAFE MODE' "$T/out"
+run 0 config save
+has 'SAFE MODE: used once safe mode is off' "$T/out"
+has 'address = "10.9.9.10/24"' "$T/cfg/odi.toml"
+has 'gpon_sn = "ABCD12345678"' "$T/cfg/odi.toml"
+absent "$T/run/pending.toml"
+# the daemon: the trap's log line; a healthy boot in safe mode keeps the count
+mkdir -p "$R/proc/net"
+printf '  sl  local_address rem_address   st\n   0: 00000000:0016 00000000:0000 0A 0\n' >"$R/proc/net/tcp"
+ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
+has 'SAFE MODE: 3 boots in a row were not healthy.*\[safeMode boots="4"\]' "$T/out"
+has '^4$' "$T/cfg/odi.boots"
+# off: the next boot is a normal one
+run 0 system safe-mode off
+has 'next boot uses odi.toml' "$T/out"
+has '^0$' "$T/cfg/odi.boots"
+reboot
+: >"$T/log"
+KEEP_BOOTS=1 run 0 init
+lacks 'SAFE MODE' "$T/out"
+has 'omci_restart' "$T/log"
+has 'address = "10.9.9.10/24"' "$T/run/applied.toml"
+# a healthy boot clears the count
+ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
+has 'boot healthy: the boot-loop count is cleared' "$T/out"
+has '^0$' "$T/cfg/odi.boots"
+# not healthy yet (nothing on the SSH port): the count stays
+reboot
+KEEP_BOOTS=1 run 0 init
+rm "$R/proc/net/tcp"
+ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
+has '^1$' "$T/cfg/odi.boots"
 
 echo "boot: $n checks, $fails failed"
 [ "$fails" = 0 ]

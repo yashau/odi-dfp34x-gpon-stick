@@ -24,6 +24,7 @@
 #include "import.h"
 #include "log.h"
 #include "omci.h"
+#include "safe.h"
 #include "show.h"
 #include "util.h"
 
@@ -36,7 +37,7 @@
 static int usage(void)
 {
 	fputs("usage:\n"
-	      "  odi show [status|identity|pon|optics|omci|time]\n"
+	      "  odi show [status|system|identity|pon|optics|omci|time]\n"
 	      "  odi show dns [<name>]         resolvers; resolve a name once\n"
 	      "  odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n"
 	      "  odi show counters [lan|pon] [--all] [--clear]\n"
@@ -52,6 +53,7 @@ static int usage(void)
 	      "  odi system firmware install --md5 <padded md5> [<image>]  (stdin if no file)\n"
 	      "  odi system firmware install --commit\n"
 	      "  odi system firmware status\n"
+	      "  odi system safe-mode [off]    boot-loop safe mode; off: next boot normal\n"
 	      "  odi probe [-v]                read-only RTDRV layout check\n"
 	      "  odi init | daemon | sshd      (run by the image's init)\n"
 	      "  odi clock save                (at shutdown: the fake-hwclock)\n", stderr);
@@ -192,6 +194,10 @@ static int cmd_apply(int argc, char **argv)
 		} else
 			return usage();
 	}
+	if (safe_active(e, sizeof(e)))
+		return err1("SAFE MODE (%s): the running config is the defaults and odi.toml is not "
+			    "applied; fix it with odi set and odi config save, then odi system "
+			    "safe-mode off and reboot", e);
 	if (lock_run() || load_pending(&cb, &have) || load_applied(&ca))
 		return 1;
 	if (!have) {
@@ -294,6 +300,25 @@ static int cmd_confirm(void)
 /* At boot, before the config is loaded (`odi init config` will call
  * this): a confirm armed before the reboot becomes a trial; a trial that
  * was never confirmed puts the old startup config back. */
+/* Safe mode: the pending edits of odi.toml go to odi.toml. */
+static int save_safe(const struct cfg *c, int have)
+{
+	char e[256];
+
+	if (!have) {
+		printf("nothing to save (no pending changes to odi.toml)\n");
+		return 0;
+	}
+	if (cfg_validate(c, e, sizeof(e)))
+		return err1("%s", e);
+	if (write_cfg(P_STARTUP, c))
+		return 1;
+	unlink(odi_path(P_PENDING));
+	printf("saved to %s (SAFE MODE: used once safe mode is off and the stick reboots)\n",
+	       odi_path(P_STARTUP));
+	return 0;
+}
+
 static int cmd_save(void)
 {
 	struct cstate s;
@@ -309,6 +334,8 @@ static int cmd_save(void)
 		return err1("the config partition is not mounted (see the boot log); not saving");
 	if (load_pending(&cb, &have))
 		return 1;
+	if (safe_active(NULL, 0))
+		return save_safe(&cb, have);
 	if (have)
 		fprintf(stderr, "odi: note: pending changes are not saved; apply them first\n");
 	if (load_applied(&ca))
@@ -513,6 +540,30 @@ static int cmd_log(int argc, char **argv)
 	return 0;
 }
 
+static void safe_banner(void)
+{
+	char why[160];
+
+	if (safe_active(why, sizeof(why)))
+		printf("SAFE MODE   %s; odi.toml is not used (odi show system)\n", why);
+}
+
+static int show_system(const struct hw_ro *ro)
+{
+	char why[160];
+	int n = safe_boots();
+
+	if (safe_active(why, sizeof(why)))
+		printf("mode        SAFE MODE: %s\n"
+		       "            running on the defaults with the baked SSH keys, no omci_app;\n"
+		       "            odi set + odi config save fix odi.toml, then odi system safe-mode "
+		       "off and reboot\n", why);
+	else
+		printf("mode        normal\n");
+	printf("boots       %d in a row not healthy yet (safe mode after %d)\n", n, SAFE_AFTER);
+	return fw_status(ro, stdout);
+}
+
 static int cmd_show(int argc, char **argv)
 {
 	struct hw *hw = odi_hw();
@@ -562,8 +613,12 @@ static int cmd_show(int argc, char **argv)
 		return show_optics(&ro, stdout);
 	if (load_applied(&ca))
 		return 1;
-	if (!strcmp(area, "status"))
+	if (!strcmp(area, "system"))
+		return show_system(&ro);
+	if (!strcmp(area, "status")) {
+		safe_banner();
 		return show_status(&ro, &ca, stdout);
+	}
 	if (!strcmp(area, "identity"))
 		return show_identity(&ro, &ca, stdout);
 	if (!strcmp(area, "omci"))
@@ -621,6 +676,22 @@ static int cmd_system(int argc, char **argv)
 	const char *md5 = NULL, *file = NULL;
 	int i, fd = 0, rc, commit = 0;
 
+	if (argc >= 1 && !strcmp(argv[0], "safe-mode")) {
+		if (argc == 1)
+			return show_system(&ro);
+		if (argc != 2 || strcmp(argv[1], "off"))
+			return usage();
+		if (lock_run())
+			return 1;
+		if (access(odi_path(P_CFGFAIL), F_OK) == 0)
+			return err1("the config partition is not mounted; nothing to clear");
+		if (safe_off())
+			return err1("%s: %s", odi_path(P_BOOTS), strerror(errno));
+		printf(safe_active(NULL, 0) ? "boot-loop count cleared: the next boot uses odi.toml "
+					      "(reboot to leave safe mode)\n"
+					    : "boot-loop count cleared\n");
+		return 0;
+	}
 	if (argc < 2 || strcmp(argv[0], "firmware"))
 		return usage();
 	if (!strcmp(argv[1], "status") && argc == 2)

@@ -47,6 +47,8 @@ struct odi_stat {
 	unsigned cfg_rollbacks;    /* rollbacks seen by the daemon */
 	int bank_running, bank_committed; /* -1 unknown */
 	int link_dropped;          /* host link down by odi (until it settles) */
+	int safe_mode;             /* this boot runs in boot-loop safe mode (safe.h) */
+	int safe_boots;            /* the boot-loop count when it started */
 };
 
 enum { CFGEV_NONE, CFGEV_APPLIED, CFGEV_CONFIRMED, CFGEV_ROLLEDBACK };
@@ -58,7 +60,7 @@ enum {
 	TRAP_COLDSTART = 0, /* SNMPv2-MIB coldStart, not ours */
 	TRAP_GPON_DOWN = 1, TRAP_GPON_UP, TRAP_ALARM_RAISED, TRAP_ALARM_CLEARED,
 	TRAP_OMCI_DOWN, TRAP_OMCI_UP, TRAP_CONFIG_ROLLBACK, TRAP_RX_LOW, TRAP_RX_NORMAL,
-	TRAP_LINK_DROPPED, TRAP_LINK_RESTORED, TRAP_N
+	TRAP_LINK_DROPPED, TRAP_LINK_RESTORED, TRAP_SAFE_MODE, TRAP_N
 };
 
 struct ev {
@@ -68,7 +70,7 @@ struct ev {
 };
 
 /* Conditions with a raised/cleared state. */
-enum { EC_GPON, EC_ALARM, EC_OMCI = EC_ALARM + 7, EC_RXLOW, EC_LINK, EC_N };
+enum { EC_GPON, EC_ALARM, EC_OMCI = EC_ALARM + 7, EC_RXLOW, EC_LINK, EC_SAFE, EC_N };
 
 struct ev_det {
 	int started, seen_o5;

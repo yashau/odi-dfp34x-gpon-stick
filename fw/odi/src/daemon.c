@@ -42,7 +42,9 @@
 #include "ctl.h"
 #include "dns.h"
 #include "events.h"
+#include "guard.h"
 #include "logd.h"
+#include "safe.h"
 #include "snmp_agent.h"
 #include "sntp.h"
 #include "util.h"
@@ -64,6 +66,8 @@ struct dstate {
 	int pon_state;   /* last seen, -1 unknown */
 };
 
+static long long started_ms, healthy_ms;
+static int health_done;
 static struct logd logs;
 static struct dnsc dns;
 static struct sntpc ntp;
@@ -172,6 +176,26 @@ static void pass_storm(const struct hw *h, FILE *o)
 	}
 }
 
+/* Boot-loop safe mode (safe.h): once the daemon has run healthy_ms with
+ * something listening on ssh.port, the boot was healthy. */
+static void pass_health(const struct hw *h, long long now)
+{
+	struct hw_ro ro = hw_readonly(h);
+	struct gstate g;
+	struct ghealth x;
+
+	if (health_done || now - started_ms < healthy_ms)
+		return;
+	memset(&g, 0, sizeof(g));
+	g.port = (int)cfg_int(&ca, K("ssh.port"));
+	guard_health(&ro, &g, &x);
+	if (!x.ssh)
+		return;
+	health_done = 1;
+	if (safe_healthy() > 0)
+		odi_log(LS_INFO, "boot", NULL, "boot healthy: the boot-loop count is cleared");
+}
+
 /* One pass: the timed work, every tick. */
 static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 {
@@ -199,6 +223,8 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 		unlock_run();
 	}
 	agent_pass(h, n, locked ? &s : NULL, reloaded, o);
+	if (n % 5 == 0)
+		pass_health(h, now);
 	dns_tick(&dns, now);
 	sntp_tick(&ntp, h, &dns, now);
 	if (n % 60 == 0 && clock_save(h, 1) > 0)
@@ -272,6 +298,10 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 	ntp.synced = t.st == TS_SYNCED; /* a restarted daemon: slew from now on */
 	logd_start(&logs, h, &ca, o);
 	fprintf(o, "odi daemon: started\n");
+	started_ms = mono_ms();
+	health_done = safe_active(NULL, 0); /* safe mode is cleared by hand only */
+	healthy_ms = (getenv("ODI_SAFE_HEALTHY_S") ? atoll(getenv("ODI_SAFE_HEALTHY_S")) :
+		      SAFE_HEALTHY_S) * 1000;
 	agent_start(h, o);
 	next = mono_ms();
 	for (n = 1; !stop && (!passes || n <= passes);) {

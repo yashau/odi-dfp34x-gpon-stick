@@ -13,6 +13,7 @@
 #include "../src/clock.h"
 #include "../src/dns.h"
 #include "../src/log.h"
+#include "../src/safe.h"
 #include "../src/sntp.h"
 #include "../src/util.h"
 #include "check.h"
@@ -927,6 +928,68 @@ void test_clock(void)
 	CHECK_STR(t.server, "time.example:123");
 	CHECK_STR(t.err, "no reply");
 	fake_reset();
+	unsetenv("ODI_CONFIG_DIR");
+	unsetenv("ODI_RUN_DIR");
+	odi_path_reset();
+	rmtree(dir);
+	fclose(o);
+}
+
+/* Boot-loop safe mode: the counter, the threshold, what clears it, and
+ * the [log]/[snmp] tables taken over from odi.toml. */
+void test_safe(void)
+{
+	static struct cfg st, c;
+	FILE *o = fopen("/dev/null", "w");
+	char dir[256], cfgdir[300], why[128], e[128];
+	int k;
+
+	tmpdir(dir, sizeof(dir), "odi-safe");
+	snprintf(cfgdir, sizeof(cfgdir), "%s/cfg", dir);
+	mkdir(cfgdir, 0700);
+	setenv("ODI_RUN_DIR", dir, 1);
+	setenv("ODI_CONFIG_DIR", cfgdir, 1);
+	odi_path_reset();
+
+	CHECK(safe_boots() == 0 && !safe_active(NULL, 0));
+	for (k = 0; k < SAFE_AFTER; k++) /* boots 1..3 run normally */
+		CHECK(safe_boot(o, why, sizeof(why)) == 0 && safe_boots() == k + 1);
+	CHECK(safe_boot(o, why, sizeof(why)) == 1 && safe_boots() == SAFE_AFTER + 1);
+	CHECK(strstr(why, "3 boots in a row") != NULL);
+	/* a healthy boot clears the count, but not in safe mode */
+	CHECK(safe_mark(why) == 0 && safe_active(e, sizeof(e)) && !strcmp(e, why));
+	CHECK(safe_healthy() == 0 && safe_boots() == SAFE_AFTER + 1);
+	unlink(odi_path(P_SAFE));
+	CHECK(safe_healthy() == 1 && safe_boots() == 0);
+	CHECK(safe_healthy() == 0); /* nothing to do: no write */
+	CHECK(safe_boot(o, why, sizeof(why)) == 0 && safe_off() == 0 && safe_boots() == 0);
+	/* a damaged count file is read as a number or 0, never negative */
+	CHECK(atomic_write(odi_path(P_BOOTS), "junk\n", 5) == 0 && safe_boots() == 0);
+	CHECK(atomic_write(odi_path(P_BOOTS), "-7\n", 3) == 0 && safe_boots() == 0);
+
+	/* only [log] and [snmp] come from odi.toml, and only when valid */
+	{
+		static const char t[] = "[management]\naddress = \"10.9.9.9/24\"\n"
+					"[log]\ntargets = [\"192.0.2.7\"]\nformat = \"rfc3164\"\n"
+					"[snmp]\nenable = true\ncommunity = \"c0mm\"\n"
+					"trap_receivers = [\"192.0.2.8\"]\n";
+
+		cfg_init(&st);
+		CHECK(cfg_load_text(&st, t, strlen(t), "t", NULL, e, sizeof(e)) == 0);
+	}
+	safe_config(&c, &st, o);
+	CHECK_STR(cfg_str(&c, K("management.address")), cfg_str(cfg_defaults(), K("management.address")));
+	CHECK(cfg_list_n(&c, K("log.targets")) == 1);
+	CHECK_STR(cfg_list_item(&c, K("log.targets"), 0), "192.0.2.7");
+	CHECK_STR(cfg_str(&c, K("log.format")), "rfc3164");
+	CHECK(cfg_int(&c, K("snmp.enable")) == 1);
+	CHECK_STR(cfg_str(&c, K("snmp.community")), "c0mm");
+	CHECK_STR(cfg_list_item(&c, K("snmp.trap_receivers"), 0), "192.0.2.8");
+	CHECK(cfg_validate(&c, e, sizeof(e)) == 0);
+	/* no startup config: plain defaults */
+	safe_config(&c, NULL, o);
+	CHECK(cfg_list_n(&c, K("log.targets")) == 0 && cfg_int(&c, K("snmp.enable")) == 0);
+
 	unsetenv("ODI_CONFIG_DIR");
 	unsetenv("ODI_RUN_DIR");
 	odi_path_reset();

@@ -1448,6 +1448,7 @@ int main(void)
 	test_dns();
 	test_sntp();
 	test_clock();
+	test_safe();
 	test_snmp();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
