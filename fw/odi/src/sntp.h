@@ -86,9 +86,9 @@ struct sntpc {
 void sntp_init(struct sntpc *c);
 void sntp_config(struct sntpc *c, const struct cfg *cfg);
 /* Each pass: send a query that is due, time out one that is late. */
-void sntp_tick(struct sntpc *c, const struct hw *h, struct dnsc *d, long long now_ms);
+void sntp_tick(struct sntpc *c, const struct hw *h, struct dnsc *d, long long now);
 /* The socket is readable. 1 if the clock was synced (stepped or slewed). */
-int sntp_input(struct sntpc *c, const struct hw *h, long long now_ms);
+int sntp_input(struct sntpc *c, const struct hw *h, long long now);
 void sntp_close(struct sntpc *c);
 
 #endif

@@ -109,7 +109,7 @@ static void pass_pon_state(const struct hw *h, struct dstate *d)
 
 		snprintf(now, sizeof(now), "O%u", (unsigned)st);
 		snprintf(prev, sizeof(prev), "O%d", d->pon_state);
-		log_sd(sd, sizeof(sd), "gpon", "state", now, "prev", prev, NULL);
+		log_sd(sd, sizeof(sd), "gpon", "state", now, "prev", prev, LOG_SD_END);
 		odi_log(st == 5 || d->pon_state == 5 ? LS_NOTICE : LS_INFO, "gpon", sd,
 			"PON state %s -> %s", rt_pon_state_names[d->pon_state],
 			rt_pon_state_names[st]);
@@ -207,7 +207,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 }
 
 /* The readable sockets and files. */
-static void input(const struct hw *h, struct pollfd *pf, int n)
+static void input(const struct hw *h, const struct pollfd *pf, int n)
 {
 	int k;
 

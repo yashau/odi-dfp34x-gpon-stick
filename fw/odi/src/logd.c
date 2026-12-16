@@ -154,7 +154,8 @@ void logd_config(struct logd *l, const struct cfg *c)
 
 int logd_pollfds(const struct logd *l, struct pollfd *pf, int max)
 {
-	int fds[3] = { l->devlog, l->kmsg, l->omci }, k, n = 0;
+	const int fds[3] = { l->devlog, l->kmsg, l->omci };
+	int k, n = 0;
 
 	for (k = 0; k < 3 && n < max; k++)
 		if (fds[k] >= 0) {
@@ -165,6 +166,8 @@ int logd_pollfds(const struct logd *l, struct pollfd *pf, int max)
 	return n;
 }
 
+/* read_lines() callback: omci_line_in edits its line, so s is not const */
+/* cppcheck-suppress constParameterCallback */
 static void kmsg_line_in(struct logd *l, char *s)
 {
 	struct lrec r;
@@ -290,12 +293,15 @@ void logd_forward(struct logd *l, struct dnsc *d, long long now)
 	for (k = 0; k < l->nt; k++) {
 		struct logd_target *t = &l->t[k];
 		struct sockaddr_in to;
-		const char *why;
+		const char *why = NULL;
 		int sent = 0;
 
 		if (!t->host[0] || dns_get(d, t->host, &t->addr, now, &why) != 0) {
 			t->ok = 0;
-			snprintf(t->err, sizeof(t->err), "%s", t->host[0] ? why : "bad target");
+			snprintf(t->err, sizeof(t->err), "%s",
+				 !t->host[0] ? "bad target"
+				 : why       ? why
+					     : "resolving");
 			continue;
 		}
 		memset(&to, 0, sizeof(to));

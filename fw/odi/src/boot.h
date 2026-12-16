@@ -25,11 +25,11 @@
 /* Every boot step in order; returns the number of steps that failed
  * (each failure is printed and the rest still run), or -1 if the boot
  * was handed to a reboot (an unconfirmed trial was rolled back). */
-int odi_init(const struct hw *h, FILE *o);
+int odi_init(const struct hw *h, FILE *out);
 
 /* The resident loop. passes > 0 runs that many 1-second passes without
  * sleeping (tests); 0 runs until SIGTERM. */
-int odi_daemon(const struct hw *h, int passes, FILE *o);
+int odi_daemon(const struct hw *h, int passes, FILE *echo);
 
 /* exec dropbear with the configured port and host key; returns only on
  * failure. */

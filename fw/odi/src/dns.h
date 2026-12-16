@@ -62,13 +62,12 @@ void dns_config(struct dnsc *d, const struct cfg *c);
  * (perhaps the last good one while a refresh runs), 1 while the first
  * query is out, -1 if it failed (why in err, if not NULL). Starts a
  * query when one is due. */
-int dns_get(struct dnsc *d, const char *name, unsigned long *addr, long long now_ms,
-	    const char **err);
+int dns_get(struct dnsc *d, const char *name, unsigned long *addr, long long now, const char **err);
 /* Time out queries (trying the next resolver). */
-void dns_tick(struct dnsc *d, long long now_ms);
+void dns_tick(struct dnsc *d, long long now);
 /* The sockets to poll, and one readable. */
 int dns_pollfds(const struct dnsc *d, struct pollfd *pf, int max);
-void dns_input(struct dnsc *d, int fd, long long now_ms);
+void dns_input(struct dnsc *d, int fd, long long now);
 void dns_close(struct dnsc *d);
 /* resolv.conf (the resolvers on port 53) for the rest of the system. */
 int dns_write_resolv(const struct dnsc *d);

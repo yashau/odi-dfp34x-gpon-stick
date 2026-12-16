@@ -199,6 +199,8 @@ int ring_get(const struct ring *r, uint32_t *pos, struct lrec *rec, int *lost)
 		rd(r, *pos, b, 2);
 		len = (uint32_t)b[0] << 8 | b[1];
 		if (len < REC_HDR || len > LOG_REC_MAX || len > head - *pos) {
+			/* the writer (another process) moved the tail meanwhile */
+			/* cppcheck-suppress knownConditionTrueFalse */
 			if (h->tail != tail)
 				continue;
 			*pos = head; /* damaged: skip to the end */
@@ -396,7 +398,7 @@ static void put_field(struct ob *o, const char *s, size_t max)
 	char t[256];
 	size_t n;
 
-	for (n = 0; s[n] && n < max && n < sizeof(t); n++) {
+	for (n = 0; n < max && n < sizeof(t) && s[n]; n++) {
 		t[n] = s[n];
 		if ((unsigned char)s[n] <= 32 || (unsigned char)s[n] >= 127)
 			t[n] = '_';
@@ -412,12 +414,13 @@ static void put_text(struct ob *o, const char *s)
 	char t[LOG_MSG_MAX + 1];
 	size_t n;
 
-	for (n = 0; s[n] && n < LOG_MSG_MAX; n++) {
+	for (n = 0; n < LOG_MSG_MAX && s[n]; n++) {
 		t[n] = s[n];
 		if ((unsigned char)s[n] < 32 || s[n] == 127)
 			t[n] = ' ';
 	}
-	put(o, t, n);
+	if (n)
+		put(o, t, n);
 }
 
 size_t log_fmt5424(const struct lrec *r, const char *host, char *out, size_t cap)
@@ -459,7 +462,7 @@ static void put_tag(struct ob *o, const struct lrec *r)
 	char t[33];
 	size_t n;
 
-	for (n = 0; r->app[n] && n < 32; n++) {
+	for (n = 0; n < 32 && r->app[n]; n++) {
 		unsigned char c = (unsigned char)r->app[n];
 
 		t[n] = r->app[n];
@@ -571,8 +574,8 @@ void log_parse_kmsg(const char *s, struct lrec *r, long long *kts_ms)
 				if (fd < 3)
 					frac = frac * 10 + (*p - '0');
 		if (d && *p == ']') {
-			while (fd < 3)
-				frac *= 10, fd++;
+			for (; fd < 3; fd++)
+				frac *= 10;
 			*kts_ms = sec * 1000 + frac;
 			s = p + 1;
 			if (*s == ' ')
