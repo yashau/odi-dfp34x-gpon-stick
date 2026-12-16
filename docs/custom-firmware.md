@@ -627,6 +627,9 @@ priority = 0               # -iot_pri
 
 [host]
 sds_mode = "sgmii-mac"     # what stock ships (LAN_SDS_MODE 3); reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|mode4|mode5|mode6 (1, 3, 7, 4, 5, 6)
+speed = "auto"             # live + confirm; auto|1000|100|10; auto = the MAC is not forced (stock)
+duplex = "auto"            # auto|full|half; when another host key forces, auto = full
+flow_control = "auto"      # auto|on|off; when another host key forces, auto = as the MAC has it
 
 [management]               # live + confirm
 address = "192.168.1.1/24"
@@ -729,6 +732,7 @@ calls above. v1 = exposed in the first release.
 | `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | omci | yes |
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
 | `host.sds_mode` | `LAN_SDS_MODE` | `/proc/lan_sds/lan_sds_cfg` | reboot + confirm | yes |
+| `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
 | `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` (RG LAN interface: Todo) | live + confirm | yes |
 | `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
 | `switch.storm_control` | (`Init_rg_api` defaults) | shared meter, `stormControlEnable`, per-port calls | live | yes |
@@ -785,7 +789,8 @@ flash get|set|all|default ...       # as /bin/flash: the shim
 ```
 
 `show` and `probe` never exec anything and never write: `status` is
-`ponStatus_get`, alarms, link, serial, optics, the SerDes mode, the management
+`ponStatus_get`, alarms, link, serial, optics, the SerDes mode, whether the
+host port's MAC is forced (and to what), the management
 address, `omci_app`'s pid, the bank variables from the U-Boot environment and
 any pending confirm or reboot. `counters` reads the port MIB with
 `rtk_stat_port_get` (`--clear` is the one exception: it resets the port's
@@ -1259,6 +1264,7 @@ what `odi` decodes.
 | `portPvid_get` | `diag vlan get pvid port 0` (and `2`) | same PVID |
 | `maxPktLenByPort_get` | `diag switch get max-pkt-len port 0` (and `2`) | same length |
 | `deviceInfo_get` | — | `shared meters` is a small nonzero count (tens); 0 or a huge number means the offset is wrong |
+| `macForceAbilityState_get`, `macForceAbility_get` (port 0) | 2C3: `diag port get mac-force port 0`; the 2IY3's `diag` has no such command | `state` and the words match `diag`'s Force, Speed (0 = 10, 1 = 100, 2 = 1000), Duplex, Link, TX_FC, RX_FC, NWAY columns; on a stock stick `state=0` |
 | `shareMeter_get`, `shareMeterMode_get` | `diag meter get entry <N>` | same rate and unit for the meter shown |
 | `stormControlEnable_get` | `diag storm-control get broadcast` and the other types | each type's enable bit matches |
 | `stormControlPortEnable_get`, `MeterIdx_get` | `diag storm-control get <type> port 0` | same enable state and meter index |
@@ -1306,6 +1312,31 @@ which drops the PON session for a few seconds: ask the owner first.
 4. **`omci.fake_ok` is unverified**: with the OMCI log on (`omci.log =
    "parsed"`), compare a provisioning with `fake_ok = 1` and `0` and report
    which requests are answered differently.
+
+### Host port speed, duplex and flow control
+
+These **change** the host link: `rtk_port_macForceAbility_set` and
+`macForceAbilityState_set` are unverified (layout from both sticks'
+`librtk.so`, field order from the 2C3's `diag`). Ask the owner first, and
+always under `--confirm`, so a host that loses the link gets the old setting
+back at the deadline.
+
+1. Check the gets first (the `macForce` rows of the probe table above).
+2. On a host port that can be set to 1000 full with auto-negotiation off:
+   ```sh
+   odi set host.speed 1000
+   odi set host.flow_control off
+   odi config apply --confirm 5m
+   ```
+   Expected: `odi show status` says `host port   forced 1000 Mb/s full
+   duplex, pause tx off rx off, link up`; the host still links and SSH works;
+   `odi show counters lan` shows no new `dot3InPauseFrames`. Then `odi config
+   confirm`, or let it lapse.
+3. `odi unset host.speed; odi unset host.flow_control; odi config apply
+   --confirm 5m`: `host port   not forced`, the link as before.
+
+Report the `odi show status` lines, the host's view of the link (speed,
+duplex, pause), and any step that lost the link.
 
 ### 2.5G host link (SerDes trial)
 
