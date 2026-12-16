@@ -15,7 +15,9 @@
  *               MAC trial (there its exit means mac_check failed and
  *               the confirm rolls back)
  *   every 10 s  storm control re-asserted if OMCI changed the port
- *               enables (switch.enforce_storm_control)
+ *               enables (switch.enforce_storm_control); the MAC table
+ *               keys likewise (switch.enforce_mac_table: the 2C3's
+ *               pf_rtk.ko writes the OLT's ageing and limit to the chip)
  *   every 60 s  fake-hwclock: the clock saved once a day (clock.h)
  *   every pass  the status snapshot, events (syslog, SNMP traps) and the
  *               host link drop, outside the lock (snmp_agent.c); SNMP
@@ -173,6 +175,19 @@ static void pass_storm(const struct hw *h, FILE *o)
 	}
 }
 
+static void pass_l2(const struct hw *h, FILE *o)
+{
+	int n;
+
+	if (!cfg_int(&ca, K("switch.enforce_mac_table")))
+		return;
+	if ((n = l2_drift(&ca, &h->rt.ro)) > 0) {
+		fprintf(o, "odi daemon: %d MAC table setting%s changed (OMCI?); re-asserting\n", n,
+			n == 1 ? "" : "s");
+		apply_l2(cfg_defaults(), &ca, &h->rt, o);
+	}
+}
+
 /* One pass: the timed work, every tick. */
 static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 {
@@ -195,8 +210,10 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 			}
 			pass_omci(h, d, &s, o);
 		}
-		if (n % 10 == 0)
+		if (n % 10 == 0) {
 			pass_storm(h, o);
+			pass_l2(h, o);
+		}
 		unlock_run();
 	}
 	agent_pass(h, n, locked ? &s : NULL, reloaded, o);

@@ -290,7 +290,7 @@ run 0 show optics
 has 'rx power    -20.00 dBm' "$T/out"
 run 0 show identity
 run 0 show status
-has 'mac table   ageing 300.0 s, learning limit none, flush on link down on  \[unverified\]' "$T/out"
+has 'mac table   ageing 300.0 s, learning limit none, flush on link down on$' "$T/out"
 FAKE_L2_LIMIT=64 "$ODI" show status >"$T/out" 2>&1
 has 'learning limit 64 then drop' "$T/out"
 run 0 show counters lan

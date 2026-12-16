@@ -9,8 +9,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
 | 2iy3 | 172 | 48 | 217 | 1261 | 1698 |
-| 2c3 | 165 | 43 | 209 | 971 | 1388 |
-| either (rows) | 182 | 61 | 217 | 1286 | 1746 |
+| 2c3 | 166 | 43 | 209 | 971 | 1389 |
+| either (rows) | 183 | 61 | 217 | 1286 | 1747 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -34,7 +34,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
 | daemon | 1 | 2 | 0 | 6 |
-| odi | 16 | 0 | 0 | 0 |
+| odi | 17 | 0 | 0 | 0 |
 | serdes | 12 | 5 | 0 | 0 |
 | rtdrv | 33 | 20 | 191 | 946 |
 
@@ -162,6 +162,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `ssh.authorized_keys` | odi dropbear authorized_keys |
 | `management.gateway` | odi default route for management |
 | `switch.enforce_storm_control` | odi storm-control re-assert loop (examples rc.local) |
+| `switch.enforce_mac_table` | 2c3 odi MAC table re-assert (pf_rtk.ko writes the OLT ageing and limit to the chip) |
 | `system.trial_timeout` | odi trial guard: health deadline of a new bank |
 | `system.trial_omci` | odi trial guard: omci_app required for a healthy trial |
 | `management.dns` | odi DNS resolvers for odi's host names |
