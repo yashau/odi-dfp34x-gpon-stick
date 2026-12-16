@@ -533,6 +533,12 @@ const struct key reg_keys[] = {
 	  "seconds out of O5 before the host link is taken down"),
 	I("pon.link_drop.hold_down", AC_LIVE, BK_DAEMON, 0, 0, 3600, "30",
 	  "minimum seconds between host link changes (against flapping)"),
+	B("pon.recovery.enable", AC_LIVE, BK_DAEMON, 0, "false",
+	  "recover a PON stuck in O2..O4: restart omci_app, then reset the PON, backing off"),
+	I("pon.recovery.stall", AC_LIVE, BK_DAEMON, 0, 60, 3600, "300",
+	  "seconds in O2..O4 (with omci_app running) before the first recovery action"),
+	I("pon.recovery.max_backoff", AC_LIVE, BK_DAEMON, 0, 60, 86400, "3600",
+	  "cap on the doubling wait between recovery actions, seconds"),
 
 	B("snmp.enable", AC_LIVE, BK_DAEMON, 0, "false",
 	  "SNMPv2c agent and traps in odi daemon (read-only; needs snmp.community)"),
@@ -569,6 +575,14 @@ const struct key reg_keys[] = {
 	  "minutes between syncs after the first"),
 	I("ntp.step_ms", AC_LIVE, BK_DAEMON, 0, 1, 3600000, "128",
 	  "a larger offset steps the clock, a smaller one is slewed with adjtime"),
+
+	B("metrics.enable", AC_LIVE, BK_DAEMON, 0, "false",
+	  "Prometheus /metrics over plain HTTP in odi daemon (read-only)"),
+	S("metrics.listen", AC_LIVE, BK_DAEMON, 0, 15, chk_ipv4_or_empty, "\"\"",
+	  "address /metrics listens on; empty = all"),
+	I("metrics.port", AC_LIVE, BK_DAEMON, 0, 1, 65535, "9100", "TCP port of /metrics"),
+	L("metrics.allowed_sources", AC_LIVE, BK_DAEMON, 0, 0, 8, 18, chk_source, "[]",
+	  "addresses or a.b.c.d/n allowed to scrape; empty = any"),
 
 	B("system.watchdog", AC_REBOOT, BK_BOOT, 0, "true", "hardware watchdog"),
 	I("system.trial_timeout", AC_REBOOT, BK_BOOT, 0, 60, 3600, "180",

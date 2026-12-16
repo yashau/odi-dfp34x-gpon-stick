@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 172 | 48 | 217 | 1261 | 1698 |
-| 2c3 | 166 | 43 | 209 | 971 | 1389 |
-| either (rows) | 183 | 61 | 217 | 1286 | 1747 |
+| 2iy3 | 176 | 48 | 217 | 1259 | 1700 |
+| 2c3 | 170 | 43 | 209 | 969 | 1391 |
+| either (rows) | 187 | 61 | 217 | 1284 | 1749 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -34,9 +34,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
 | daemon | 1 | 2 | 0 | 6 |
-| odi | 17 | 0 | 0 | 0 |
+| odi | 19 | 0 | 0 | 0 |
 | serdes | 12 | 5 | 0 | 0 |
-| rtdrv | 33 | 20 | 191 | 946 |
+| rtdrv | 35 | 20 | 191 | 944 |
 
 ### Class b: proposed keys, by batch
 
@@ -175,6 +175,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `snmp.sys_name,snmp.sys_location,snmp.sys_contact` | odi SNMP system group |
 | `snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low` | odi event traps (GPON, alarms, OMCI app, config, RX power) |
 | `pon.link_drop.enable,pon.link_drop.grace,pon.link_drop.hold_down` | odi host link drop while the PON is down |
+| `pon.recovery.enable,pon.recovery.stall,pon.recovery.max_backoff` | odi PON stall recovery (stuck in O2..O4: omci_app restart, PON re-activation, backoff) |
+| `metrics.enable,metrics.listen,metrics.port,metrics.allowed_sources` | odi Prometheus /metrics (plain HTTP, GET only) |
+| `pon.recovery.enable` | rtdrv rtk_gpon_activate, rtdrv rtk_gpon_deActivate |
 | `switch.aging` | rtdrv rtk_l2_aging_get, rtdrv rtk_l2_aging_set |
 | `switch.flush_on_link_down` | rtdrv rtk_l2_flushLinkDownPortAddrEnable_get, rtdrv rtk_l2_flushLinkDownPortAddrEnable_set |
 | `switch.learning_limit_action` | rtdrv rtk_l2_portLimitLearningCntAction_get, rtdrv rtk_l2_portLimitLearningCntAction_set |
@@ -384,7 +387,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | 802.1X port authentication: the host/router side; a GPON ONU authenticates by serial/PLOAM/LOID | rtk_dot1x_guestVlanBehavior_get, rtk_dot1x_guestVlanBehavior_set, rtk_dot1x_guestVlan_get, rtk_dot1x_guestVlan_set, rtk_dot1x_init, rtk_dot1x_macBasedDirection_get, rtk_dot1x_macBasedDirection_set, rtk_dot1x_macBasedEnable_get, rtk_dot1x_macBasedEnable_set, rtk_dot1x_portBasedAuthStatus_get, rtk_dot1x_portBasedAuthStatus_set, rtk_dot1x_portBasedDirection_get, rtk_dot1x_portBasedDirection_set, rtk_dot1x_portBasedEnable_get, rtk_dot1x_portBasedEnable_set, rtk_dot1x_trapPri_get, rtk_dot1x_trapPri_set, rtk_dot1x_unauthPacketOper_get, rtk_dot1x_unauthPacketOper_set |
 | both | rtdrv | EPON only | rtk_epon_churningKey_get, rtk_epon_churningKey_set, rtk_epon_churningStatus_get, rtk_epon_dbgInfo_get, rtk_epon_dsFecState_get, rtk_epon_dsFecState_set, rtk_epon_fecState_get, rtk_epon_fecState_set, rtk_epon_forceLaserState_get, rtk_epon_forceLaserState_set, rtk_epon_forcePRBS_get, rtk_epon_forcePRBS_set, rtk_epon_init, rtk_epon_intrMask_get, rtk_epon_intrMask_set, rtk_epon_intr_disableAll, rtk_epon_intr_get, rtk_epon_laserTime_get, rtk_epon_laserTime_set, rtk_epon_llidEntryNum_get, rtk_epon_llid_entry_get, rtk_epon_llid_entry_set, rtk_epon_losState_get, rtk_epon_mibCounter_get, rtk_epon_mibGlobal_reset, rtk_epon_mibLlidIdx_reset, rtk_epon_mpcpTimeoutVal_get, rtk_epon_mpcpTimeoutVal_set, rtk_epon_multiLlidMode_get, rtk_epon_multiLlidMode_set, rtk_epon_opticalPolarity_get, rtk_epon_opticalPolarity_set, rtk_epon_registerReq_get, rtk_epon_registerReq_set, rtk_epon_syncTime_get, rtk_epon_thresholdReport_get, rtk_epon_thresholdReport_set, rtk_epon_usFecState_get, rtk_epon_usFecState_set |
 | both | rtdrv | board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config | rtk_gpio_databit_get, rtk_gpio_databit_set, rtk_gpio_init, rtk_gpio_intrStatus_clean, rtk_gpio_intrStatus_get, rtk_gpio_intr_get, rtk_gpio_intr_set, rtk_gpio_mode_get, rtk_gpio_mode_set, rtk_gpio_state_get, rtk_gpio_state_set |
-| both | rtdrv | GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine) | rtk_gpon_activate, rtk_gpon_autoBoh_set, rtk_gpon_autoDisTx_set, rtk_gpon_autoTcont_set, rtk_gpon_berTimerEnable_set, rtk_gpon_broadcastPass_set, rtk_gpon_dbruBlockSize_set, rtk_gpon_deActivate, rtk_gpon_deinitial, rtk_gpon_dsFlow_set, rtk_gpon_eqdOffset_set, rtk_gpon_extMsg_set, rtk_gpon_initial, rtk_gpon_macEntry_add, rtk_gpon_macEntry_del, rtk_gpon_macFilterMode_set, rtk_gpon_mcForceMode_set, rtk_gpon_multicastAddrCheck_set, rtk_gpon_nonMcastPass_set, rtk_gpon_parameter_set, rtk_gpon_powerLevel_set, rtk_gpon_rdi_set, rtk_gpon_rogueOnt_set, rtk_gpon_tcont_create, rtk_gpon_tcont_destroy, rtk_gpon_usFlow_set |
+| both | rtdrv | GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine) | rtk_gpon_autoBoh_set, rtk_gpon_autoDisTx_set, rtk_gpon_autoTcont_set, rtk_gpon_berTimerEnable_set, rtk_gpon_broadcastPass_set, rtk_gpon_dbruBlockSize_set, rtk_gpon_deinitial, rtk_gpon_dsFlow_set, rtk_gpon_eqdOffset_set, rtk_gpon_extMsg_set, rtk_gpon_initial, rtk_gpon_macEntry_add, rtk_gpon_macEntry_del, rtk_gpon_macFilterMode_set, rtk_gpon_mcForceMode_set, rtk_gpon_multicastAddrCheck_set, rtk_gpon_nonMcastPass_set, rtk_gpon_parameter_set, rtk_gpon_powerLevel_set, rtk_gpon_rdi_set, rtk_gpon_rogueOnt_set, rtk_gpon_tcont_create, rtk_gpon_tcont_destroy, rtk_gpon_usFlow_set |
 | both | rtdrv | test/debug; forcing the laser can disturb every ONU on the PON | rtk_gpon_debug_set, rtk_gpon_omci_tx, rtk_gpon_test_get, rtk_gpon_test_set, rtk_gpon_txForceIdle_get, rtk_gpon_txForceIdle_set, rtk_gpon_txForceLaser_get, rtk_gpon_txForceLaser_set, rtk_gpon_txForcePRBS_get, rtk_gpon_txForcePRBS_set, rtk_gpon_unit_test |
 | both | rtdrv | raw I2C bus access/setup: debug, and a wrong write can corrupt the optics | rtk_i2c_addrWidth_get, rtk_i2c_addrWidth_set, rtk_i2c_clock_get, rtk_i2c_clock_set, rtk_i2c_dataWidth_get, rtk_i2c_dataWidth_set, rtk_i2c_enable_get, rtk_i2c_enable_set, rtk_i2c_init, rtk_i2c_noWait_write, rtk_i2c_read, rtk_i2c_width_get, rtk_i2c_width_set, rtk_i2c_write |
 | both | rtdrv | kernel interrupt plumbing | rtk_intr_gphyStatus_clear, rtk_intr_gphyStatus_get, rtk_intr_imr_get, rtk_intr_imr_restore, rtk_intr_imr_set, rtk_intr_ims_clear, rtk_intr_ims_get, rtk_intr_init, rtk_intr_isr_counter_dump, rtk_intr_isr_get, rtk_intr_isr_set, rtk_intr_linkdownStatus_clear, rtk_intr_linkdownStatus_get, rtk_intr_linkupStatus_clear, rtk_intr_linkupStatus_get, rtk_intr_polarity_get, rtk_intr_polarity_set, rtk_intr_speedChangeStatus_clear, rtk_intr_speedChangeStatus_get |
