@@ -53,6 +53,9 @@ has '^odi_gpon_state 5$' "$T/scrape"
 has '^odi_optics_rx_power_dbm -20.00$' "$T/scrape"
 has '^odi_gpon_recovery_state{state="idle"} 1$' "$T/scrape"
 has '^odi_info{version="dev",firmware="V2.0.0-odi"} 1$' "$T/scrape"
+# pull first: on a cold cache docker's "Unable to find image" and pull
+# progress go to stderr, which the capture below would read as warnings
+docker pull -q "$IMAGE" >/dev/null || bad "docker pull $IMAGE"
 if docker run --rm -i --entrypoint promtool "$IMAGE" check metrics <"$T/scrape" >"$T/promtool" 2>&1
 then ok; else bad "promtool check metrics"; cat "$T/promtool" >&2; fi
 [ -s "$T/promtool" ] && { bad "promtool warnings"; cat "$T/promtool" >&2; }
