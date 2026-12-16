@@ -22,6 +22,9 @@ const char *const en_storm_unit[] = { "pps", "kbps", NULL };
 const char *const en_limit_action[] = { "forward", "drop", "trap", NULL };
 /* "chip": odi leaves the chip's own value (read at boot) */
 const char *const en_chip_onoff[] = { "chip", "on", "off", NULL };
+const char *const en_host_speed[] = { "auto", "1000", "100", "10", NULL };
+const char *const en_host_duplex[] = { "auto", "full", "half", NULL };
+const char *const en_host_fc[] = { "auto", "on", "off", NULL };
 
 static int msg(char *m, size_t cap, const char *s)
 {
@@ -398,6 +401,12 @@ const struct key reg_keys[] = {
 
 	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode, "\"sgmii-mac\"",
 	  "LAN_SDS_MODE: the SFP edge interface"),
+	E("host.speed", AC_LIVE, BK_PORT, KF_CONFIRM, en_host_speed, "\"auto\"",
+	  "host port MAC speed; auto = not forced (stock), else forced"),
+	E("host.duplex", AC_LIVE, BK_PORT, KF_CONFIRM, en_host_duplex, "\"auto\"",
+	  "host port duplex; auto = not forced, full when another host key forces"),
+	E("host.flow_control", AC_LIVE, BK_PORT, KF_CONFIRM, en_host_fc, "\"auto\"",
+	  "host port pause frames; auto = not forced, as the MAC has them when forced"),
 
 	S("management.address", AC_LIVE, BK_MGMT, KF_CONFIRM, 18, chk_cidr, "\"192.168.1.1/24\"",
 	  "management address on br0"),

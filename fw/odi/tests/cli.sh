@@ -104,6 +104,28 @@ has 'learning limit off on lan (chip maximum 2048)' "$T/out"
 has 'flush on link down chip' "$T/out"
 run 0 config confirm
 
+# -- host port force: live, needs --confirm; back to auto turns the force off
+run 0 show status
+has 'host port   not forced  \[unverified\]' "$T/out"
+run 0 set host.speed 100
+run 1 config apply
+has 'apply them with --confirm' "$T/out"
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'host port forced: 100 Mb/s full duplex' "$T/out"
+has 'set 11445 len 260' "$T/log"
+has 'set 11446 len 260' "$T/log"
+run 0 config confirm
+FAKE_FORCED=1 run 0 show status
+has 'host port   forced 1000 Mb/s full duplex, pause tx on rx on, link down  \[unverified\]' "$T/out"
+run 0 unset host.speed
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'host port not forced (auto)' "$T/out"
+has 'set 11446 len 260' "$T/log"
+lacks 'set 11445' "$T/log"
+run 0 config confirm
+
 # -- management needs --confirm; confirm keeps it
 run 0 set management.address 10.0.2.1/24
 run 1 config apply
