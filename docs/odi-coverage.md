@@ -109,9 +109,9 @@ stick tester has to read it on a stick.
 | Value | odi name now | Proposed | Evidence in the 2IY3 rootfs |
 |---|---|---|---|
 | 1 | `1000base-x` | keep | `boa`: "change to fiber mode", and it writes register `0x021808 = 0x70e0` with it; status page 1000 Mbps |
-| 2 | none | `mode2` | none: unconfirmed |
+| 2 | `mode2` | keep | none: unconfirmed |
 | 3 | `sgmii-mac` | keep | `boa`: "change to sgmii mode"; status page 1000 Mbps; stock default |
-| 4 | `mode4` | `2500-force` | `boa`'s status code prints **2500 Mbps** for it; web strings "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off |
+| 4 | `2500-force` | keep | `boa`'s status code prints **2500 Mbps** for it; web strings "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off |
 | 5 | `mode5` | keep | none: unconfirmed |
 | 6 | `mode6` | keep | none: unconfirmed |
 | 7 | `sgmii-force` | keep | `boa`: "change to sgmii force mode"; status page "1000Mbps(10G->1G)": forced 1G, AN off, for SFP+ host ports |
@@ -126,9 +126,9 @@ Confidence: 2.5G at 4 is high (the vendor's own status code); whether it is
 |---|---|---|---|
 | 0 | none | `mode0` | `configd` default (the hs override normally replaces it); effect unconfirmed |
 | 1 | `1000base-x` | keep | `boa`: "change to fiber mode", with the same register write |
-| 2 | none | `mode2` | none: unconfirmed |
+| 2 | `mode2` | keep | none: unconfirmed |
 | 3 | `sgmii-mac` | keep | `boa`: "change to sgmii mode" |
-| 4 | `mode4` | keep | `boa` cycles to it, printing "change to sgmii force mode" first; speed unconfirmed |
+| 4 | `2500-force` (the 2IY3 name) | `mode4` | `boa` cycles to it, printing "change to sgmii force mode" first, and shows no 2500 speed: no `2500-force` on the 2C3 |
 | 5 | `mode5` | keep | none: unconfirmed |
 | 6 | `mode6` | keep | none: unconfirmed |
 | 7 | `sgmii-force` | keep | `boa`: "change to sgmii force mode"; a 2C3 set to 1 was seen running 7 |
@@ -145,7 +145,10 @@ the host link has been down for about 20 s it steps through 1, 3, 4 and 7
 (writing the register again with 1), and flaps port 0 when the SFP reports no
 link. That is why a 2C3 set to 1 was seen running 7, and why a stock stick
 set to another value drifts away from it when the host doesn't link. The new
-firmware drops `boa`, so this becomes the proposed `host.sds_mode = "auto"`.
+firmware drops `boa`, so this is `host.sds_mode = "auto"` (not the default):
+`odi daemon` reads the host link with `rtk_port_link_get` and steps through
+the same values. It does not repeat the register write with 1 (no register
+access without `diag` yet) or the port 0 flap.
 
 A 2.5G host can send more than the ~1.24 Gbit/s GPON upstream, so limit
 egress on the host. Neither rootfs changes port bandwidth or flow control
@@ -161,12 +164,11 @@ logic or stick verification first). Each batch is independent.
 1. **OMCI behaviour options**: done (`omci.wan_qos_queues`,
    `omci.port_remapping`, `omci.fake_ok`, `identity.manufacturer`,
    `omci.feature_options`, `omci.mib_cfg`).
-2. **SerDes** (M): rename `mode4` to `2500-force` on the 2IY3, add `mode2`,
-   the 2C3's `mode0` and `auto` (the `boa` cycle in `odi daemon`, live), and
-   the register write that comes with 1000BASE-X (needs a register access
-   without `diag`: find the sockopt `diag register set` uses). Rename 5 and 6,
-   and 4 on the 2C3, only once the stick test names them; the value table
-   becomes per device.
+2. **SerDes**: done (`2500-force`, `mode2`, `auto`). Left: the 2C3's
+   `mode0` and its name `mode4` for 4 (with the per-device value table of
+   the 2C3 build), and the register write that comes with 1000BASE-X (needs
+   a register access without `diag`: find the sockopt `diag register set`
+   uses). Rename 5 and 6 only once the stick test names them.
 3. **Port settings**: done (`host.speed`, `host.duplex`,
    `host.flow_control`; the force calls are unverified on a stick).
 4. **QoS / rate limits** (M): `switch.rate_limit.{ingress,egress,include_ifg,ports}`

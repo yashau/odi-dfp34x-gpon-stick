@@ -564,6 +564,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | always | log lines in from `/dev/log`, `/proc/kmsg` and `omci_app`'s FIFO, out to `log.targets`; DNS and NTP replies |
 | 1 s | an NTP query that is due, DNS timeouts |
 | 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode; a PON state change is logged with `[gpon@1187710599 state=... prev=...]` |
+| 2 s | `host.sds_mode = "auto"`: 20 s without host link (`rtk_port_link_get`, port 0) → the next `LAN_SDS_MODE` in stock `boa`'s order 1, 3, 4, 7 (it boots in 3), logged; the mode that links is logged too |
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
@@ -823,7 +824,7 @@ vid = 0                    # -iot_vid (pvid mode)
 priority = 0               # -iot_pri
 
 [host]
-sds_mode = "sgmii-mac"     # what stock ships (LAN_SDS_MODE 3); reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|mode4|mode5|mode6 (1, 3, 7, 4, 5, 6)
+sds_mode = "sgmii-mac"     # what stock ships (LAN_SDS_MODE 3); reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|2500-force|mode2|mode5|mode6|auto (1, 3, 7, 4, 2, 5, 6; auto: odi daemon steps 1, 3, 4, 7)
 speed = "auto"             # live + confirm; auto|1000|100|10; auto = the MAC is not forced (stock)
 duplex = "auto"            # auto|full|half; when another host key forces, auto = full
 flow_control = "auto"      # auto|on|off; when another host key forces, auto = as the MAC has it
@@ -946,7 +947,7 @@ calls above. v1 = exposed in the first release.
 | `omci.tr069` | `DUAL_MGMT_MODE` | `-m`, `rtk_tr142.ko` | omci | no |
 | `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | omci | yes |
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
-| `host.sds_mode` | `LAN_SDS_MODE` | `/proc/lan_sds/lan_sds_cfg` | reboot + confirm | yes |
+| `host.sds_mode` | `LAN_SDS_MODE`; `auto` is stock `boa`'s host search | `/proc/lan_sds/lan_sds_cfg`; `auto`: `odi daemon` with `rtk_port_link_get` | reboot + confirm | yes |
 | `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
 | `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` (RG LAN interface: Todo) | live + confirm | yes |
 | `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
@@ -1605,20 +1606,27 @@ the stick running the custom firmware, and SSH working on the current mode
 (note it: `odi config show | grep sds_mode`, `cat
 /proc/lan_sds/lan_sds_cfg`). A 1.25G-only cage can't test this.
 
-**Which values, in order** (`mode4`..`mode6` in today's `odi`):
+**Which values, in order:**
 
-- 2IY3: 4 first (its own firmware reports 4 as 2.5G with auto-negotiation
-  off, so expect a link with the host's auto-negotiation off), then 5 and 6.
-- 2C3: 4, 5, 6; nothing in its firmware favours one.
-- Either stick, when the 2.5G values are done: 2 (no evidence on either
-  stick) at the host's 1G settings, to name it.
+- 2IY3: `2500-force` (4) first: its own firmware reports 4 as 2.5G with
+  auto-negotiation off, so expect a link with the host's auto-negotiation
+  off; the open question is only 2500BASE-X or HSGMII on the wire. Then
+  `mode5` and `mode6`.
+- 2C3: this image names 4 `2500-force`, but the 2C3's own firmware calls it
+  "sgmii force mode" and shows no 2.5G speed; try it, then `mode5`, `mode6`.
+- Either stick, when the 2.5G values are done: `mode2` (no evidence on
+  either stick) at the host's 1G settings, to name it.
+- Then `auto` once: unplug the host for 30 s, plug it back with the host at
+  each setting above, and report which mode `odi daemon` logs the link in
+  and how long it took (stock's real timing is what the binaries can't
+  show).
 
 **Each try:**
 
 1. Arm the trial with a deadline long enough to reboot and retry the host
    (here for 4):
    ```sh
-   odi set host.sds_mode mode4
+   odi set host.sds_mode 2500-force
    odi config apply --confirm 15m
    reboot
    ```

@@ -255,6 +255,12 @@ static void test_validators(void)
 	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3Nz!aC1lZDI1NTE5AAAA", m, sizeof(m)) != 0);
 	CHECK(sds_mode_value("1000base-x") == 1 && sds_mode_value("sgmii-mac") == 3 &&
 	      sds_mode_value("sgmii-force") == 7 && sds_mode_value("hsgmii") == -1);
+	/* 4 is the 2IY3's 2.5G; auto boots in 3; 2, 5, 6 neutral */
+	CHECK(sds_mode_value("2500-force") == 4 && sds_mode_value("auto") == 3 &&
+	      sds_mode_value("mode4") == -1 && sds_mode_value("mode2") == 2 &&
+	      sds_mode_value("mode5") == 5);
+	CHECK(sds_auto_cycle[0] == 1 && sds_auto_cycle[1] == 3 && sds_auto_cycle[2] == 4 &&
+	      sds_auto_cycle[3] == 7);
 	CHECK(chk_port_remap("00,01,00,00", m, sizeof(m)) == 0);
 	CHECK(chk_port_remap("0a,FF,00,00", m, sizeof(m)) == 0);
 	CHECK(chk_port_remap("00,01,00", m, sizeof(m)) != 0);
@@ -673,9 +679,11 @@ static void test_rtdrv(void)
 	      rt_calls[RT_RG_INTF_FIND].dir == 'g');
 	for (k = 0; k < RT_NCALLS; k++) {
 		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
-		/* verified from both sticks' binaries: the MAC table calls only */
+		/* verified from both sticks' binaries: the MAC table calls and
+		 * the host link */
 		CHECK(rt_calls[k].verified == (k >= RT_L2_AGING_GET && k <= RT_L2_FLUSH_GET) +
-						  (k >= RT_L2_AGING_SET && k <= RT_L2_FLUSH_SET));
+						  (k >= RT_L2_AGING_SET && k <= RT_L2_FLUSH_SET) +
+						  (k == RT_PORT_LINK_GET));
 	}
 
 	memset(b, 0xee, sizeof(b));
@@ -853,6 +861,14 @@ static void test_apply_port(void)
 	CHECK(rt_be32(buf + 0x18) == 1);
 	CHECK(rt_calls[RT_MACFORCE_SET].opt == 11445 && rt_calls[RT_MACFORCE_ST_SET].opt == 11446);
 	CHECK(rt_calls[RT_MACFORCE_GET].opt == 11450 && rt_calls[RT_MACFORCE_ST_GET].opt == 11451);
+	/* the host link: port at 0, link at 4 */
+	memset(buf, 0xee, RT_BUF_MAX);
+	rt_enc_port_link_get(buf, 0);
+	BUF_IS(buf, RT_PORT_LINK_GET, { 0, 0 });
+	rt_put32(buf + 4, 1);
+	CHECK(rt_dec_port_link(buf) == 1);
+	CHECK(rt_calls[RT_PORT_LINK_GET].opt == 11419 && rt_calls[RT_PORT_LINK_GET].dir == 'g' &&
+	      rt_calls[RT_PORT_LINK_GET].len == 260);
 
 	/* all auto: force off, nothing else */
 	fake_reset();

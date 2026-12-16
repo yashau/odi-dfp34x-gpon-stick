@@ -547,13 +547,12 @@ both	odi	PON stall recovery (stuck in O2..O4: omci_app restart, PON re-activatio
 both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.listen,metrics.port,metrics.allowed_sources	-	-	-	-	-	-	new firmware (PON health)
 2iy3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (also writes register 0x021808 = 0x70e0, which odi does not: backend gap); status page 1000Mbps
 2c3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (+ the same register write); no speed shown by the 2C3 boa
-2iy3	serdes	LAN_SDS_MODE 2	b	host.sds_mode:mode2	enum value	adds mode2 (LAN_SDS_MODE 2)	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	no evidence in the 2IY3 rootfs; unconfirmed, for the stick tester
-2c3	serdes	LAN_SDS_MODE 2	b	host.sds_mode:mode2	enum value	adds mode2 (LAN_SDS_MODE 2)	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	no evidence in the 2C3 rootfs; unconfirmed, for the stick tester
+2iy3	serdes	LAN_SDS_MODE 2	a	host.sds_mode	-	-	-	-	-	-	mode2: no evidence in the 2IY3 rootfs; offered under a neutral name, unconfirmed
+2c3	serdes	LAN_SDS_MODE 2	a	host.sds_mode	-	-	-	-	-	-	mode2: no evidence in the 2C3 rootfs; offered under a neutral name, unconfirmed
 2iy3	serdes	LAN_SDS_MODE 3	a	host.sds_mode	-	-	-	-	-	-	sgmii-mac: boa "change to sgmii mode"; status page 1000Mbps; 2IY3 stock default
 2c3	serdes	LAN_SDS_MODE 3	a	host.sds_mode	-	-	-	-	-	-	sgmii-mac: boa "change to sgmii mode"
-2iy3	serdes	LAN_SDS_MODE 4	a	host.sds_mode	-	-	-	-	-	-	odi mode4: the 2IY3 boa status code prints 2500Mbps for it; its web strings say "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off (high confidence)
-2iy3	serdes	LAN_SDS_MODE 4 (name)	b	host.sds_mode:2500-force	enum value	renames mode4 on the 2IY3 (LAN_SDS_MODE 4)	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	proposed 2IY3 name for 4; the electrical standard (2500BASE-X or HSGMII) is unconfirmed
-2c3	serdes	LAN_SDS_MODE 4	a	host.sds_mode	-	-	-	-	-	-	odi mode4: the 2C3 boa prints "change to sgmii force mode" before it; speed unknown, 2.5G unconfirmed
+2iy3	serdes	LAN_SDS_MODE 4	a	host.sds_mode	-	-	-	-	-	-	2500-force: the 2IY3 boa status code prints 2500Mbps for it; its web strings say "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off; 2500BASE-X or HSGMII on the wire is unconfirmed
+2c3	serdes	LAN_SDS_MODE 4	b	host.sds_mode:mode4	enum value	the 2C3 build names 4 mode4, not 2500-force	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	the 2C3 boa prints "change to sgmii force mode" before it and shows no 2500 speed: no 2500-force on the 2C3; needs the per-device enum (fw/2c3)
 2iy3	serdes	LAN_SDS_MODE 5	a	host.sds_mode	-	-	-	-	-	-	odi mode5: no evidence in the 2IY3 rootfs; unconfirmed
 2c3	serdes	LAN_SDS_MODE 5	a	host.sds_mode	-	-	-	-	-	-	odi mode5: no evidence in the 2C3 rootfs; unconfirmed
 2iy3	serdes	LAN_SDS_MODE 6	a	host.sds_mode	-	-	-	-	-	-	odi mode6: no evidence in the 2IY3 rootfs; unconfirmed
@@ -561,7 +560,7 @@ both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.lis
 2iy3	serdes	LAN_SDS_MODE 7	a	host.sds_mode	-	-	-	-	-	-	sgmii-force: boa "change to sgmii force mode"; status page "1000Mbps(10G->1G)": forced 1G, AN off, for SFP+ host ports
 2c3	serdes	LAN_SDS_MODE 7	a	host.sds_mode	-	-	-	-	-	-	sgmii-force: boa "change to sgmii force mode"; the README host table has a 2C3 set to 1 running as 7
 2c3	serdes	LAN_SDS_MODE 0	b	host.sds_mode:mode0	enum value	adds mode0 (LAN_SDS_MODE 0, 2C3 configd default; meaning unknown)	stock 2C3: LAN_SDS_MODE 0 (no hs override)	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	2C3 configd default (2C3 lastgood_hs normally overrides it); what the kernel does with 0 is unknown
-both	serdes	boa: host SerDes auto-detect	b	host.sds_mode:auto	enum value	adds auto	stock behaviour: boa cycles 1, 3, 4, 7 while the host link is down	odi daemon: link down > 20 s -> next mode via /proc/lan_sds/lan_sds_cfg (live, no reboot)	live	serdes	stock boa main loop on both sticks: host link down ~20 s -> 1 (+ register write), 3, 4, 7, repeat; also flaps port 0 admin state when the SFP link is down; why a 2C3 set to 1 was seen running 7
+both	serdes	boa: host SerDes auto-detect	a	host.sds_mode	-	-	-	-	-	-	auto: odi daemon reads rtk_port_link_get (port 0) every 2 s and after 20 s without host link writes the next of 1, 3, 4, 7 (stock boa main loop on both sticks, 2IY3 40c0c0.., 2C3 40da74..); boots in 3; not the default. Unlike stock it does not write register 0x021808 with 1 or flap port 0 admin state
 both	rtdrv	rtk_acl_dbgHitReason_get	d	-	-	-	-	-	-	-	internal plumbing of OMCI/RG rules; no user meaning
 both	rtdrv	rtk_acl_dbgInfo_get	d	-	-	-	-	-	-	-	internal plumbing of OMCI/RG rules; no user meaning
 both	rtdrv	rtk_acl_fieldSelect_get	d	-	-	-	-	-	-	-	internal plumbing of OMCI/RG rules; no user meaning
@@ -1161,7 +1160,7 @@ both	rtdrv	rtk_port_isolationPortLeaky_get	d	-	-	-	-	-	-	-	port isolation is RG/
 both	rtdrv	rtk_port_isolationPortLeaky_set	d	-	-	-	-	-	-	-	port isolation is RG/OMCI plumbing; stock never sets it
 both	rtdrv	rtk_port_isolation_get	d	-	-	-	-	-	-	-	port isolation is RG/OMCI plumbing; stock never sets it
 both	rtdrv	rtk_port_isolation_set	d	-	-	-	-	-	-	-	port isolation is RG/OMCI plumbing; stock never sets it
-both	rtdrv	rtk_port_link_get	c	-	-	-	-	-	-	-	link state (odi show status)
+both	rtdrv	rtk_port_link_get	a	host.sds_mode	-	-	-	-	-	-	the host link for host.sds_mode = auto (get 11419; verified: both librtk.so agree and both diags issue it in `port get status port`); odi show does not print it yet
 both	rtdrv	rtk_port_macExtMode_get	d	-	-	-	-	-	-	-	external RGMII port: not wired on these sticks
 both	rtdrv	rtk_port_macExtMode_set	d	-	-	-	-	-	-	-	external RGMII port: not wired on these sticks
 both	rtdrv	rtk_port_macExtRgmiiDelay_get	d	-	-	-	-	-	-	-	external RGMII port: not wired on these sticks
