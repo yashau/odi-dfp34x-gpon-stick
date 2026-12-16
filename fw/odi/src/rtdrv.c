@@ -404,9 +404,12 @@ void rt_enc_port_admin_set(uint8_t *buf, int port, int enable)
 }
 
 /* The largest learning limit, which the chip takes as "unlimited":
- * rtk_switch_devInfo_t's L2 learning maximum. The 2C3's pf_rtk.ko
- * (pf_rtl96xx_SetMacLearnLimit) reads it from a deviceInfo struct at
- * sp+0x10 as 0x170(sp), so 0x160; the RTDRV buffer is that struct. */
+ * rtk_switch_devInfo_t's L2 learning maximum. Each stick's OMCI module
+ * compares the OLT's limit with it to mean "no limit"
+ * (pf_rtl96xx_SetMacLearnLimit): the 2IY3's pf_rg.ko reads 0x180(sp)
+ * with the struct at sp+0x20, the 2C3's pf_rtk.ko 0x170(sp) with it at
+ * sp+0x10; both 0x160. The RTDRV buffer is that struct. Both sticks'
+ * diag write the chip maximum for `limit-learning count unlimited`. */
 uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf)
 {
 	return rt_be32(buf + 0x160);
@@ -414,8 +417,11 @@ uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf)
 
 /* L2 (all 516 bytes; gets: buffer sp+0x24, sets: sp+0x20).
  * aging_set: time 0x58(sp) (adc70) -> 0x38; aging_get reads 0x5c(sp)
- * (b02f4) -> 0x38. The unit is 0.1 s: pf_rtk.ko's
- * pf_rtl96xx_SetMacAgeTime passes OMCI's seconds times 10. */
+ * (b02f4) -> 0x38. The unit is 0.1 s on both sticks: the 2C3's
+ * pf_rtk.ko (pf_rtl96xx_SetMacAgeTime) passes OMCI's seconds times 10;
+ * the 2IY3's pf_rg.ko (pf_rtl96xx_GetBridgeTblPerPort) reports an
+ * entry's age as age * (aging / 70), seconds per step of the 3-bit age
+ * (its fallback, 42, is 300 s / 7). */
 void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths)
 {
 	rt_enc(buf, RT_L2_AGING_SET);

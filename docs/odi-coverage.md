@@ -175,9 +175,13 @@ logic or stick verification first). Each batch is independent.
    `switch.learning_limit_action`, `switch.flush_on_link_down`). On the 2C3,
    `pf_rtk.ko` sets ageing and the LAN port's limit from the OLT's MAC bridge
    profile (`pf_rtl96xx_SetMacAgeTime`, `SetMacLearnLimit`), replacing what
-   `odi` set; the 2IY3's `pf_rg.ko` only reads the ageing. Whether `odi
-   daemon` re-asserts them, as `switch.enforce_storm_control` does for storm
-   control, is an owner decision.
+   `odi` set. The 2IY3's `pf_rg.ko` sends the same OMCI attributes to the RG
+   software instead (`rtk_rg_softwareIdleTime_set`,
+   `rtk_rg_softwareSourceAddrLearningLimit_set`, -1 for no limit), so the
+   chip values stay as `odi` set them there, next to the RG's own limit.
+   Whether `odi daemon` re-asserts them on the 2C3, as
+   `switch.enforce_storm_control` does for storm control, is an owner
+   decision.
 6. **Multicast / IGMP** (M): 2IY3 `multicast.igmp_snooping`,
    `multicast.mld_snooping`, `multicast.igmp_priority` (`/proc/rg`), and
    `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
