@@ -147,6 +147,23 @@ run 0 unset management.address
 run 0 config apply --confirm 1m
 run 0 config confirm
 
+# -- a step failing after others worked: the rollback undoes those too
+run 0 set management.address 10.0.4.1/24
+run 0 unset identity.gpon_sn
+: >"$T/log"
+run 1 config apply --yes --confirm 5m
+has 'omci_app: identity.gpon_sn is not set' "$T/out"
+has 'rolling back 2 keys' "$T/out"
+has 'mgmt 10.0.4.1/24' "$T/log"
+has 'mgmt 192.168.1.1/24' "$T/log"
+has 'omci_restart /bin/omci_app -s ABCD12345678 ' "$T/log"
+has 'gpon_sn = "ABCD12345678"' "$T/run/applied.toml"
+absent "$T/run/confirm"
+run 0 unset management.address
+run 0 set identity.gpon_sn ABCD12345678
+run 0 config apply
+has 'no changes' "$T/out"
+
 # -- MAC: both keys together, only under --confirm
 cp "$T/cfg/odi.toml" "$T/startup.before"
 run 0 set identity.mac 02:11:22:33:44:55

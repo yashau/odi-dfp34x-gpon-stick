@@ -31,6 +31,7 @@ static void logf_(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
+	fake.nwrites++;
 	if (fake.nlog < FAKE_MAXLOG)
 		memcpy(fake.log[fake.nlog++], line, sizeof(line));
 	if (path && (f = fopen(path, "a"))) {
