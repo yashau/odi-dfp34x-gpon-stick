@@ -1590,49 +1590,47 @@ back at the deadline.
 Report the `odi show status` lines, the host's view of the link (speed,
 duplex, pause), and any step that lost the link.
 
-### 2.5G host link (SerDes trial)
+### Host SerDes modes (SerDes trial)
 
-This one **changes** the stick: it tries the `LAN_SDS_MODE` values that may
-run the host link at 2.5G, with an automatic return to the working mode. The
-two sticks differ, so each has its own table and confidence in
+This one **changes** the stick: it tries `LAN_SDS_MODE` values with an
+automatic return to the working mode. The two sticks differ, so each has its
+own table and confidence in
 [odi-coverage.md](odi-coverage.md#serdes-modes-lan_sds_mode); report results
 per stick. Ask the owner first: a mode the host can't link with cuts off
 management until the revert.
 
-**You need** a host port that does 2.5G on an SFP: an SFP+ cage that can run
-2500BASE-X (on RouterOS 7: `/interface ethernet set sfp-sfpplus1
-auto-negotiation=no speed=2.5G-baseX`; try `auto-negotiation=yes` as well),
-the stick running the custom firmware, and SSH working on the current mode
-(note it: `odi config show | grep sds_mode`, `cat
-/proc/lan_sds/lan_sds_cfg`). A 1.25G-only cage can't test this.
+**`2500-force` is untested on hardware: no 2.5G host available.** The 2IY3's
+own firmware reports 4 as 2.5G with auto-negotiation off, so it stays an
+option (never the default); whether it is 2500BASE-X or HSGMII on the wire is
+an open todo. The test is shelved until someone has an SFP+ cage that runs
+2.5G; with one, try it like the values below at the host's 2.5G setting.
+
+**You need** a 1G host SFP cage, the stick running the custom firmware, and
+SSH working on the current mode (note it: `odi config show | grep sds_mode`,
+`cat /proc/lan_sds/lan_sds_cfg`).
 
 **Which values, in order:**
 
-- 2IY3: `2500-force` (4) first: its own firmware reports 4 as 2.5G with
-  auto-negotiation off, so expect a link with the host's auto-negotiation
-  off; the open question is only 2500BASE-X or HSGMII on the wire. Then
-  `mode5` and `mode6`.
-- 2C3: this image names 4 `2500-force`, but the 2C3's own firmware calls it
-  "sgmii force mode" and shows no 2.5G speed; try it, then `mode5`, `mode6`.
-- Either stick, when the 2.5G values are done: `mode2` (no evidence on
-  either stick) at the host's 1G settings, to name it.
-- Then `auto` once: unplug the host for 30 s, plug it back with the host at
-  each setting above, and report which mode `odi daemon` logs the link in
-  and how long it took (stock's real timing is what the binaries can't
-  show).
+- `mode2`, `mode5` and `mode6` (no evidence on either stick) at the host's 1G
+  settings, auto-negotiation on and off, to name them.
+- Then `auto` once: unplug the host for 30 s, plug it back, and report which
+  mode `odi daemon` logs the link in and how long it took (stock's real
+  timing is what the binaries can't show). `2500-force` (4) is one of the
+  steps `auto` tries, so on a 1G host expect one 20 s step through it with no
+  link before it moves on to 7 and 1.
 
 **Each try:**
 
 1. Arm the trial with a deadline long enough to reboot and retry the host
-   (here for 4):
+   (here for 2):
    ```sh
-   odi set host.sds_mode 2500-force
+   odi set host.sds_mode mode2
    odi config apply --confirm 15m
    reboot
    ```
    Reboot before the deadline: an armed reboot-class trial that expires
    before the reboot just restores the startup config.
-2. Set the host port to 2.5G as above. The trial boot gets the full 15
+2. Set the host port as listed above. The trial boot gets the full 15
    minutes again.
 3. Within them, check from the host: link up, at what speed, SSH works; then
    on the stick `cat /proc/lan_sds/lan_sds_cfg`, `odi show status`, and any
@@ -1643,14 +1641,11 @@ the stick running the custom firmware, and SSH working on the current mode
 4. Then either `odi config confirm` to keep it, or let it lapse. With no link,
    do nothing: at the deadline `odi` restores the old `odi.toml` and reboots.
    A power cycle during the trial reverts at once. Set the host port back to
-   its old speed to get management back.
+   its old settings to get management back.
 
 What to report per stick and value: link yes/no and speed at each host
 setting, any kernel message naming the mode, and whether traffic flows
-(`odi show counters lan` moving). A 2.5G link can only beat 1G downstream
-(GPON is 2.488 Gbit/s down, 1.244 up): keep the host's egress at or below
-1.2 Gbit/s. If upload is slower than at 1G, try once with `omci.tm_option`
-changed and report both.
+(`odi show counters lan` moving).
 
 On a stick still on stock or SSH firmware (the 2C3 today), the same trial is
 `flash set LAN_SDS_MODE <value>`, `mib commit` and the `sds_confirm` one-shot

@@ -551,7 +551,7 @@ both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.lis
 2c3	serdes	LAN_SDS_MODE 2	a	host.sds_mode	-	-	-	-	-	-	mode2: no evidence in the 2C3 rootfs; offered under a neutral name, unconfirmed
 2iy3	serdes	LAN_SDS_MODE 3	a	host.sds_mode	-	-	-	-	-	-	sgmii-mac: boa "change to sgmii mode"; status page 1000Mbps; 2IY3 stock default
 2c3	serdes	LAN_SDS_MODE 3	a	host.sds_mode	-	-	-	-	-	-	sgmii-mac: boa "change to sgmii mode"
-2iy3	serdes	LAN_SDS_MODE 4	a	host.sds_mode	-	-	-	-	-	-	2500-force: the 2IY3 boa status code prints 2500Mbps for it; its web strings say "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off; 2500BASE-X or HSGMII on the wire is unconfirmed
+2iy3	serdes	LAN_SDS_MODE 4	a	host.sds_mode	-	-	-	-	-	-	2500-force: the 2IY3 boa status code prints 2500Mbps for it; its web strings say "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off; 2500BASE-X or HSGMII on the wire is unconfirmed; untested on hardware: no 2.5G host available
 2c3	serdes	LAN_SDS_MODE 4	b	host.sds_mode:mode4	enum value	the 2C3 build names 4 mode4, not 2500-force	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	the 2C3 boa prints "change to sgmii force mode" before it and shows no 2500 speed: no 2500-force on the 2C3; needs the per-device enum (fw/2c3)
 2iy3	serdes	LAN_SDS_MODE 5	a	host.sds_mode	-	-	-	-	-	-	odi mode5: no evidence in the 2IY3 rootfs; unconfirmed
 2c3	serdes	LAN_SDS_MODE 5	a	host.sds_mode	-	-	-	-	-	-	odi mode5: no evidence in the 2C3 rootfs; unconfirmed
