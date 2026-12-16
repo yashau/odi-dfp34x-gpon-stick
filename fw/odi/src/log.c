@@ -240,6 +240,7 @@ static int map_fd(struct ring *r, int fd, int rw)
 	    HDR(r)->head - HDR(r)->tail > r->size) {
 		munmap(m, r->maplen);
 		r->map = NULL;
+		r->fd = -1; /* still the caller's to close */
 		errno = EINVAL;
 		return -1;
 	}
