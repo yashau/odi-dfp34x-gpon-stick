@@ -307,7 +307,7 @@ size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m)
 
 size_t http_response(char *out, size_t cap, int status, size_t blen)
 {
-	char head[HTTP_HEAD_MAX];
+	char hdr[HTTP_HEAD_MAX];
 	const char *reason = status == HTTP_OK          ? "OK"
 			     : status == HTTP_NOT_FOUND ? "Not Found"
 			     : status == HTTP_METHOD    ? "Method Not Allowed"
@@ -321,18 +321,18 @@ size_t http_response(char *out, size_t cap, int status, size_t blen)
 		blen = 0;
 	if (blen && (cap < HTTP_HEAD_MAX || blen > cap - HTTP_HEAD_MAX))
 		return 0;
-	n = snprintf(head, sizeof(head),
+	n = snprintf(hdr, sizeof(hdr),
 		     "HTTP/1.1 %d %s\r\n%sContent-Length: %lu\r\nConnection: close\r\n%s\r\n",
 		     status, reason,
 		     status == HTTP_OK ? "Content-Type: text/plain; version=0.0.4; "
 					 "charset=utf-8\r\n"
 				       : "",
 		     (unsigned long)blen, status == HTTP_METHOD ? "Allow: GET\r\n" : "");
-	if (n < 0 || (size_t)n >= sizeof(head) || (size_t)n > cap)
+	if (n < 0 || (size_t)n >= sizeof(hdr) || (size_t)n > cap)
 		return 0;
 	if (blen)
 		memmove(out + n, out + HTTP_HEAD_MAX, blen);
-	memcpy(out, head, (size_t)n);
+	memcpy(out, hdr, (size_t)n);
 	return (size_t)n + blen;
 }
 
