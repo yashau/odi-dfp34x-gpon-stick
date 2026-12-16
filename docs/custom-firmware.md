@@ -453,7 +453,8 @@ In order:
    needs nothing rendered: it reads the applied config when called. The
    passwd file is the image's own (`root` with no password, for the console).
 6. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
-   Don't start `sfpapp` (see [Verify](#verify-on-a-stick) for `sfp_app`).
+   Then write 1 to `/proc/lan_sds/sfp_app`, as stock `runlansds.sh` does
+   next; don't start `sfpapp` (in-band LOID and factory-reset commands only).
 7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers `/etc/version` for a `0` instead (generic OLT mode).
@@ -1267,7 +1268,9 @@ default` commands and nothing about DDM); the only scripted access to
 `europa_drv.ko`, the one module with "Update DDMI A2" code, drives a laser
 chip the 2IY3 doesn't load. What is left is the `sfp_main` kernel thread
 (SFP DDM emulation), which runs without any of them. So the daemon writes
-nothing for the host; the check is in
+nothing for the host. `odi init` still writes `sfp_app` 1, as stock does: no
+userland binary reads it, so what the kernel does with it is not in the
+dumps, and the image leaves it as stock leaves it. The check is in
 [Testing on a stick](#snmp-traps-and-the-host-link-drop).
 
 ## Safe mode
@@ -1492,7 +1495,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
-| `sfpapp` and `sfp_app=1` aren't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | `cat /proc/lan_sds/sfp_app`; the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
+| `sfpapp` isn't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `rtk_port_adminEnable_set(0, 0)` takes the SFP host link down as the host sees it | [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `omci_app` reaches O5 without `rtk_tr142.ko` and with `-m disable` | on a test boot: `diag gpon get onu-state` |
 | `omci_app` can be restarted without a reboot | how the web UI does it: `ps` before and after applying the GPON form |
@@ -1957,7 +1960,7 @@ monitor sfp1`; Linux: `ethtool -m <ifname>`), read the stick's optical
 readings twice, a minute apart, with the fibre in. Expected: RX and TX power
 present and close to `odiOpticsRxPower`/`odiOpticsTxPower`, and the values
 move a little between reads (they are live). On the new image `sfpapp` is
-not running and `/proc/lan_sds/sfp_app` was never written, so this shows the
+not running (`/proc/lan_sds/sfp_app` is 1, as stock), so this shows the
 kernel keeps A2h fresh by itself. If the host shows nothing or values that
 never change, report `cat /proc/lan_sds/sfp_app; cat /proc/lan_sds/eeprom`
 next to the host's output.
