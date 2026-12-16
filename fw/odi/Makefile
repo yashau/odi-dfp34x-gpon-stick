@@ -15,7 +15,8 @@
 #                        -jN runs N at once
 #   make fuzz FUZZER=toml [FUZZ_TIME=3600]   one fuzzer, longer
 #   make afl FUZZER=toml [FUZZ_TIME=3600]    the same harness under AFL++
-#   make cov             llvm-cov report of the host tests (build/cov/)
+#   make cov             llvm-cov report of the host tests (build/cov/);
+#                        fails below COV_MIN (80) % of lines
 #   make format          clang-format the sources in place
 #   make format-check    fail if they are not formatted
 #
@@ -40,6 +41,8 @@ LLVM_COV ?= llvm-cov
 AFL_CC ?= afl-clang-fast
 AFL_FUZZ ?= afl-fuzz
 FUZZ_TIME ?= 60
+# cov fails when the host tests cover fewer lines of src/ than this (%)
+COV_MIN ?= 80
 FUZZER ?= toml
 
 # ---- warnings: every build (host, cross, tests, fuzzers) uses them ----
@@ -190,6 +193,9 @@ cov: $(B)/cov/unit $(B)/cov/odi-host
 	@cat $(B)/cov/report.txt
 	@awk '/^TOTAL/ { printf "coverage (src/, host tests): lines %s, functions %s, branches %s\n", \
 		$$10, $$7, $$13 }' $(B)/cov/report.txt | tee $(B)/cov/summary.txt
+	@awk -v min=$(COV_MIN) '/^TOTAL/ { l = $$10; sub(/%/, "", l); \
+		if (l + 0 < min) { printf "coverage: lines %s%% is below the floor %s%%\n", l, min; exit 1 } \
+		printf "coverage: lines %s%%, floor %s%%\n", l, min }' $(B)/cov/report.txt
 
 # ---- static analysis ----
 
