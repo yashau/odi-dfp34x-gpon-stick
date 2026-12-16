@@ -171,6 +171,9 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 		if (getenv("FAKE_GPIO_FAIL"))
 			return 3; /* an RT_ERR code */
 	}
+	if (k == RT_L2_LMISS_SET)
+		logf_("lookup-miss port %u type %u action %u", rt_be32((const uint8_t *)buf + 0x34),
+		      rt_be32((const uint8_t *)buf + 0x3c), rt_be32((const uint8_t *)buf + 0x40));
 	return fake.set_rc;
 }
 
