@@ -158,10 +158,9 @@ so no mode-specific key is proposed for them. The test procedure is in
 Sizes: S = under a day, M = a few days, L = a week or more (new daemon
 logic or stick verification first). Each batch is independent.
 
-1. **OMCI behaviour options** (S): `omci.wan_qos_queues`,
-   `omci.port_remapping`, `omci.fake_ok`, `identity.manufacturer` (flash shim
-   answers), `omci.feature_options` (renders `omci_custom_opt.conf`),
-   `omci.mib_cfg` (renders `omci_mib.cfg`). All omci-restart.
+1. **OMCI behaviour options**: done (`omci.wan_qos_queues`,
+   `omci.port_remapping`, `omci.fake_ok`, `identity.manufacturer`,
+   `omci.feature_options`, `omci.mib_cfg`).
 2. **SerDes** (M): rename `mode4` to `2500-force` on the 2IY3, add `mode2`,
    the 2C3's `mode0` and `auto` (the `boa` cycle in `odi daemon`, live), and
    the register write that comes with 1000BASE-X (needs a register access
@@ -171,8 +170,7 @@ logic or stick verification first). Each batch is independent.
 3. **Port settings**: done (`host.speed`, `host.duplex`,
    `host.flow_control`; the force calls are unverified on a stick).
 4. **QoS / rate limits** (M): `switch.rate_limit.{ingress,egress,include_ifg,ports}`
-   (default no limit, as stock), and `rg.rate_limit` once
-   `ls /proc/rg` names the entries (2IY3).
+   (default no limit, as stock).
 5. **MAC table / learning** (S): `switch.aging`, `switch.learning_limit`,
    `switch.learning_limit_action`, `switch.flush_on_link_down`. OMCI's MAC
    bridge profiles also set ageing and limits: same enforce question as storm
@@ -184,12 +182,12 @@ logic or stick verification first). Each batch is independent.
    `query_by_profile`, `drop_igmpv1`, `vid_type`, `tag_decision`.
 7. **Loop detection** (L): `loop_detect.{enable,interval,recovery,ether_type,vlans}`
    in `odi daemon` (send LBD frames, `/proc/loopback_detect`), optionally
-   `loop_detect.hw_rldp`. Owner decision on the default first.
+   `loop_detect.hw_rldp`. Off by default (see Decisions).
 8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
    `sfp.eeprom.*` (vendor fields the host sees).
 9. **System** (M): `management.extra_addresses`, `system.ntp_servers`,
-   `system.timezone`, `system.syslog_server`, `system.reboot_schedule`; the
-   NTP and syslog keys need BusyBox applets added. Owner decision first.
+   `system.timezone`, `system.syslog_server`; the NTP and syslog keys need
+   BusyBox applets added.
 10. **VLAN** (S once verified): `vlan.mode` values `remote_access` and
     `special_case` (`-iot_vm 2`, `3`), after their effect is known.
 
@@ -211,27 +209,22 @@ logic or stick verification first). Each batch is independent.
 | The 2C3 `startup` GPIO | disassemble `startup` on the 2C3 (offline), then check the pin |
 | The rest of the U-Boot environment | `nv getenv` with no argument |
 
-## Owner decisions
+## Decisions
 
-1. **Loop detection default.** Stock ships it on (`LBD_ENABLE=1`); on a
-   one-port stick it can shut the only LAN port, which is a lockout.
-   Recommended: implement it, default off (deviates from stock); or on as
-   stock; or leave it out.
-2. **NTP, remote syslog, scheduled reboot.** Recommended: add NTP and remote
-   syslog (two BusyBox applets, useful log timestamps), skip the scheduled
-   reboot; or add all three; or none.
-3. **Raw `omci_mib.cfg` lines as a key.** Recommended: yes, as a list
-   (power users already edit the file); or leave the image file fixed.
-4. **IPv6 management.** The design turns IPv6 off. Recommended: keep it off;
-   or add `management.address6`.
-5. **SNMP.** Decided: a minimal read-only v2c agent with traps in
-   `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events));
-   class c state is read by `odi show` and SNMP.
-6. **`/proc/rg` rate limits** (2IY3) overlap storm control. Recommended:
-   leave them out unless a user needs them; or expose `rg.rate_limit`.
-7. **SerDes `auto`.** Recommended: offer it but keep the default a fixed
-   mode (the stick's own value), since a cycling mode confuses hosts that
-   negotiate slowly; or make `auto` the default as stock `boa` does.
+The owner's choices where the stock behaviour and a bridging stick's needs
+part ways:
+
+| Topic | Decided | Why |
+|---|---|---|
+| Loop detection | implemented, **off** by default (stock ships `LBD_ENABLE=1`) | on a one-port stick it can shut the only LAN port, a lockout |
+| NTP, remote syslog, time zone | keys for all three | log timestamps and off-stick logs are worth two BusyBox applets |
+| Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |
+| Raw `omci_mib.cfg` lines | `omci.mib_cfg`, a list appended to the image's file | power users edit this file on stock |
+| IPv6 management | off (class d) | the management plane is IPv4 only |
+| SNMP | a read-only SNMPv2c agent with traps in `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events)) | class c state for monitoring systems, as `odi show` reads it |
+| `/proc/rg` rate limits (2IY3) | not offered (class d) | they overlap storm control |
+| SerDes `auto` | offered; the default stays the stick's own fixed mode | a cycling mode confuses hosts that negotiate slowly |
+| SerDes names | the 2IY3's `LAN_SDS_MODE` 4 is `2500-force` (its `boa` prints 2500 Mbps and "force"); unconfirmed values keep neutral names (`mode2`, `mode5`, …) | a name only where the stick's own firmware says what the mode is |
 
 ## Coverage
 
