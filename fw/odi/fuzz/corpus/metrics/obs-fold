@@ -1,0 +1,4 @@
+ÿGET /metrics HTTP/1.1
+Host: x
+  y
+

@@ -73,6 +73,8 @@ enum rt_call {
 	RT_STORM_EN_SET,
 	RT_MAXPKT_SET,
 	RT_PORT_ADMIN_SET,
+	RT_GPON_DEACT,
+	RT_GPON_ACT,
 	RT_L2_AGING_SET,
 	RT_L2_LIMIT_SET,
 	RT_L2_LIMACT_SET,
@@ -192,6 +194,9 @@ uint32_t rt_dec_macforce_st(const uint8_t *buf);
 void rt_enc_macforce_st_set(uint8_t *buf, int port, int enable);
 void rt_enc_port_admin_get(uint8_t *buf, int port);
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
+/* rtk_gpon_activate(initState): 0 = O1, what stock boa passes. */
+enum { RT_GPON_INIT_O1 = 0 };
+void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state);
 void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths);
 void rt_enc_l2_limit_get(uint8_t *buf, enum rt_call c, int port); /* LIMIT_GET, LIMACT_GET */
 void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count);

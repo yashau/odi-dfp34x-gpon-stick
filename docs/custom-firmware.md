@@ -551,10 +551,11 @@ One process, one thread, a loop with a 1-second pass:
 | 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode |
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
+| 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
 | 10 s | storm-control port enables differ from the config → re-asserted (`switch.enforce_storm_control`) |
 | 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
 | 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to syslog and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
-| between passes | the SNMP agent: the 1-second sleep is a `select` on its UDP socket, answering requests from the snapshot |
+| between passes | the SNMP agent and [`/metrics`](#prometheus-metrics): the 1-second sleep is a `poll` on their sockets, answering requests from the snapshot |
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
@@ -657,6 +658,7 @@ enforce_mac_table = false  # odi daemon re-asserts the four above after OMCI cha
 [pon]
 cdr_reset = true           # live; odi daemon
 link_drop = { enable = false, grace = 10, hold_down = 30 }   # live; host link down while GPON is down
+recovery = { enable = false, stall = 300, max_backoff = 3600 }  # live; a stuck O2..O4 restarts omci_app, then resets the PON
 
 [snmp]                     # live; odi daemon
 enable = false             # needs community
@@ -670,6 +672,12 @@ sys_contact = ""
 trap_receivers = []        # "a.b.c.d" or "a.b.c.d:port" (162), up to 4
 trap_repeat = 300          # s between repeats of a still-active trap; 0 = never
 rx_power_low = ""          # dBm, e.g. "-28"; empty = no rxPowerLow
+
+[metrics]                  # live; odi daemon
+enable = false             # Prometheus /metrics, plain HTTP
+listen = ""                # empty = all addresses
+port = 9100
+allowed_sources = []       # addresses or a.b.c.d/n; empty = any
 
 [system]
 watchdog = true            # reboot
@@ -749,7 +757,9 @@ calls above. v1 = exposed in the first release.
 | `rg.*` rate limits | — | `/proc/rg/*` | live | no |
 | `pon.cdr_reset` | (`pondetect`) | `odi daemon` | live | yes |
 | `pon.link_drop.*` | — | `odi daemon`, `rtk_port_adminEnable_set` | live | yes |
+| `pon.recovery.*` | — | `odi daemon`, `rtk_gpon_deActivate`, OMCI MIB reset, `rtk_gpon_activate` | live | yes |
 | `snmp.*` | — | `odi daemon` | live | yes |
+| `metrics.*` | — | `odi daemon` | live | yes |
 | `pon.led_spec` | `PON_LED_SPEC` | `rtk_pon_led_SpecType_set` | reboot | no |
 | `loop_detect.*` | `LBD_*` | `rldp_drv.ko` isn't in the image | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
@@ -853,6 +863,7 @@ state. It all runs inside the daemon: no extra process, no thread, no exec.
 | `odiOmciAppDown` | `omci_app` is gone at a check (every 5 s, while `identity.gpon_sn` is set and not in a MAC trial) | running again, or a new pid between two checks (`odiOmciAppUp`) | yes |
 | `odiRxPowerLow` | RX power below `snmp.rx_power_low` | 1 dB above it (`odiRxPowerNormal`) | yes |
 | `odiHostLinkDown` | the [host link drop](#host-link-drop) takes the link down; sent just before | `odiHostLinkRestored`, 5 s after the link is back so the host can receive it | no |
+| `odiPonRecovery` | a [PON stall recovery](#pon-stall-recovery) action, just after it; `odiEventAction` says which, `odiEventAttempt` counts them in this stall | — | no |
 | `odiConfigRollback` | a `config apply --confirm` was rolled back (the deadline, or `odi config rollback`) | — | no |
 | `coldStart` | the daemon (the agent) started | — | no |
 
@@ -892,7 +903,7 @@ the daemon's uptime, `sysContact`, `sysName`, `sysLocation`) and
 
 | Group | Objects |
 |---|---|
-| `odiGpon` | ONU state (O1–O7), seconds in it, `sysUpTime` of the last change, the 7 alarms, OLT mode, `identity.gpon_sn`, signal detect and sync, PON port octets in and out (Counter64) |
+| `odiGpon` | ONU state (O1–O7), seconds in it, `sysUpTime` of the last change, the 7 alarms, OLT mode, `identity.gpon_sn`, signal detect and sync, PON port octets in and out (Counter64), the PON stall recovery state and its action count |
 | `odiOptics` | temperature, voltage, bias, TX and RX power, the SFF-8472 words of `rtk_ponmac_transceiver_get` as the module reports them (the vendor's `diag` invents its temperature with `rand()`; this one is the module's word) |
 | `odiSystem` | odi version, image version, running and committed bank, trial boot, daemon uptime, `omci_app` running and its restarts, `config apply --confirm` state, the last config event (applied, confirmed, rolled back) and its time, host link dropped |
 
@@ -943,6 +954,88 @@ host link.
   link is back, with the current ONU state.
 - A daemon that stops brings the link up; a daemon that starts finds it
   down (it died while down) and brings it up.
+
+### PON stall recovery
+
+An ONU that ranges but never gets to O5 (stuck in O2, O3 or O4 with
+`omci_app` running) is the failure the [`omci_app` restart](#odi-daemon)
+doesn't catch: nothing has died, and short of a power cycle nothing
+else gets the ONU going again. With `pon.recovery.enable` (off by default until a stick has tried it), once the ONU has
+been in O2..O4 for `stall` seconds without a break the daemon escalates:
+
+1. restart `omci_app` (the same restart as when it dies; its exit and
+   start are not reported as `odiOmciAppDown`/`odiOmciAppUp`, the
+   recovery trap says it);
+2. if the ONU is still stuck after the wait, reset the PON the way the
+   stock `boa` does when the serial or password changes (2IY3 `boa`
+   0x41a33c): `rtk_gpon_deActivate`, then an OMCI MIB reset, then
+   `rtk_gpon_activate(O1)`. `boa` runs `omcicli mib reset` for the MIB
+   reset; `odi` sends the same message itself: `omcicli` hands
+   `OMCI_SendMsg` (`libomci_api.so`) command 32, type 4, priority 2, which
+   `msgsnd`s it to `omci_app`'s SysV queue (key 0x800), and `omci_app`
+   answers with `OMCI_MibReset_Cmd` (`omci_wrapper_resetMib`, then
+   `OMCI_ResetMib`). Restarting `omci_app` would not do: its start runs
+   neither;
+3. then alternately `omci_app` and the PON again.
+
+The wait before the first action is `stall` and doubles after each action
+up to `max_backoff` (3600 s), so a fibre that is cut for a day costs one
+action an hour, not a storm. Only O5 ends an episode: it logs the recovery
+(after actions) and resets the attempt count and the backoff. O1, O6 and
+O7 are the fibre's or the OLT's problem (and the
+[link drop's](#host-link-drop)): no action is taken there, the stall timer
+starts again on the next O2..O4, and the backoff of an episode with
+actions carries on. Each action is an `odiPonRecovery` trap and an event in syslog
+(`ponRecovery`, severity err).
+
+Nothing is done while a recovery could hurt: not while `identity.gpon_sn`
+is empty, not during a MAC trial (`config apply --confirm`), not while the
+[trial guard](#the-trial-guard) is armed (a trial boot proves itself with
+an untouched PON), and not when `omci_app` isn't running (the plain restart
+handles that). `odi show pon` shows the state on its `recovery` line:
+`idle`, `stalled` (counting towards `stall`), `recovering` (actions taken,
+the attempt, the last action and the time to the next), `blocked` or
+`disabled`, and the action count since the daemon started; SNMP has the
+same as `odiGponRecoveryState` and `odiGponRecoveryActions`.
+
+The default `stall` of 300 s is from the stock image: a stick goes from
+power-up to O5 in about 3 minutes (the 180 s grace of `odiGponDown`), and
+an OLT that is ranging many ONUs at once can take longer, so 5 minutes in
+O2..O4 is well past a normal start. **Unverified**: that the PON reset
+gets a stuck ONU going again (the sequence is the vendor's, from `boa`;
+no stuck ONU was available to try it), hence off by default; see
+[Testing on a stick](#pon-stall-recovery-and-metrics).
+
+### Prometheus /metrics
+
+`odi daemon` can serve Prometheus' text exposition format (version 0.0.4)
+on plain HTTP: `metrics.enable = true`, port `metrics.port` (9100) on
+`metrics.listen` (empty = all), and only to `metrics.allowed_sources`
+(empty = any). Off by default. It reads the same snapshot as SNMP, from
+the same loop: no extra process, no thread.
+
+| Metric | Type | From |
+|---|---|---|
+| `odi_info{version,firmware}` | gauge (1) | odi and the image versions |
+| `odi_gpon_state`, `odi_gpon_state_seconds` | gauge | ONU state 1..7 (O1–O7) and the seconds in it |
+| `odi_gpon_alarm{alarm}` | gauge | the 7 PON alarms, 0 or 1 |
+| `odi_gpon_signal_detect`, `odi_gpon_sync` | gauge | the PON link |
+| `odi_gpon_receive_bytes_total`, `odi_gpon_transmit_bytes_total` | counter | PON port octets |
+| `odi_gpon_recovery_state`, `odi_gpon_recovery_actions_total` | gauge, counter | [PON stall recovery](#pon-stall-recovery) |
+| `odi_optics_temperature_celsius`, `_voltage_volts`, `_bias_amperes`, `_tx_power_dbm`, `_rx_power_dbm` | gauge | the optics, in base units |
+| `odi_omci_app_up`, `odi_omci_app_restarts_total` | gauge, counter | `omci_app` |
+| `odi_firmware_bank{bank="running"\|"committed"}`, `odi_host_link_dropped`, `odi_config_rollbacks_total`, `odi_daemon_uptime_seconds` | gauge, counter | odi |
+
+A value that couldn't be read is left out, as in SNMP. The listener is
+non-blocking and serves one connection at a time, with 3 s for the request
+and the answer; others wait in the kernel's backlog. The request is
+untrusted and parsed strictly: the head must fit in 1024 bytes (else 431),
+lines end in CR LF, no NUL, at most 32 headers, no `Transfer-Encoding`, a
+`Content-Length` only if it is 0, nothing after the head (400); then
+HTTP/1.0 or 1.1 (505), `GET` (405, with `Allow: GET`) and `/metrics`
+(404). Every answer closes the connection. The parser is a pure function,
+fuzzed (`fw/odi/fuzz/fuzz_metrics.c`), and checked against `promtool` and
+a Prometheus server in `fw/odi/tests/metrics-interop.sh`.
 
 ### DOM to the host
 
@@ -1449,7 +1542,7 @@ snmptrapd -f -Lo -C -c trapd.conf -M +. -m +ODI-MIB udp:162
 snmpwalk -v2c -c s3cret -M +. -m +ODI-MIB 10.0.2.1 .1.3.6.1
 ```
 
-Expected: about 39 lines, `SNMPv2-MIB::sysDescr.0 = STRING: DFP-34X-2IY3
+Expected: about 41 lines, `SNMPv2-MIB::sysDescr.0 = STRING: DFP-34X-2IY3
 GPON ONU stick, ...`, `ODI-MIB::odiGponState.0 = INTEGER: o5Operation(5)`,
 every alarm `false(2)`, and the optics close to `odi show optics` (RX power
 in 0.01 dBm: `-2000` is -20.00 dBm). Compare `odiGponState`,
@@ -1496,6 +1589,32 @@ with no traffic, `rtk_port_adminEnable_set` doesn't drop the SerDes on this
 chip: turn the feature off again (`odi set pon.link_drop.enable false; odi
 config apply`) and report it. A power cycle with the fibre out always gives
 the link back (the drop needs O5 first).
+
+### PON stall recovery and /metrics
+
+**/metrics.** On the stick:
+
+```sh
+timeout 10 tools/stick-ssh.sh 'odi set metrics.enable true; odi config apply'
+```
+
+From the management machine: `curl -s http://10.0.2.1:9100/metrics`.
+Expected: `odi_gpon_state 5`, every `odi_gpon_alarm` 0, and the optics
+matching `odi show optics` in base units (RX power in dBm, bias in
+amperes). `curl -s -o /dev/null -w '%{http_code}' -X POST
+http://10.0.2.1:9100/metrics` prints 405. Report the scrape and
+`grep VmRSS /proc/$(cat /var/run/odi/daemon.pid)/status` before and after
+enabling it.
+
+**PON stall recovery.** A stuck O2..O4 can't be made on demand (it needs
+an OLT that won't finish ranging), so this checks what can be checked.
+It is off by default; turn it on with `odi set pon.recovery.enable true;
+odi config apply`. `odi show pon` must then show `recovery   idle; 0
+actions since odi daemon started` in O5. If a stick is ever seen stuck in O2..O4 for minutes,
+don't power-cycle it: wait for `pon.recovery.stall` (300 s), then report
+`odi show pon` and the `ponRecovery` lines of `/proc/kmsg`; whether the
+ONU reached O5 after the `omci_app` restart, after the PON reset, or not
+at all is the evidence for the unverified PON reset.
 
 ## Decisions
 
@@ -1571,6 +1690,16 @@ Settled by the coordinator (technical):
     guard. `startup`'s other laser write, register `0x22090`, needs
     `LASER_POLARITY_TYPE` 1, and its default is 0 on both sticks
     (`configd`, no XML sets it), so stock does not make it either.
+
+Settled by the owner (PON health):
+
+18. **PON stall recovery is off by default** until a stick has tried it.
+    `pon.recovery.stall` is 300 s, and the PON reset is stock `boa`'s:
+    deActivate, an OMCI MIB reset, activate from O1, with the MIB reset
+    sent to `omci_app`'s queue the way `omcicli` sends it, not by running
+    `omcicli` ([PON stall recovery](#pon-stall-recovery)).
+19. **`/metrics` listens on port 9100** (`metrics.port`), Prometheus'
+    usual node port ([Prometheus /metrics](#prometheus-metrics)).
 
 ## Building
 
