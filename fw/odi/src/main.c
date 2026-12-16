@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "apply.h"
+#include "backup.h"
 #include "boot.h"
 #include "cfg.h"
 #include "clock.h"
@@ -54,6 +55,8 @@ static int usage(void)
 	      "  odi system firmware install --commit\n"
 	      "  odi system firmware status\n"
 	      "  odi system safe-mode [off]    boot-loop safe mode; off: next boot normal\n"
+	      "  odi system backup [<file>]    odi.toml, identity, host key, stock XML\n"
+	      "  odi system restore [<file>] [--force] [--confirm <time>]\n"
 	      "  odi probe [-v]                read-only RTDRV layout check\n"
 	      "  odi init | daemon | sshd      (run by the image's init)\n"
 	      "  odi clock save                (at shutdown: the fake-hwclock)\n", stderr);
@@ -669,6 +672,208 @@ static int cmd_import(int argc, char **argv)
 	return 0;
 }
 
+static int cmd_backup(int argc, char **argv)
+{
+	char created[96], t[32], e[256] = "";
+	FILE *out = stdout;
+	int fd;
+
+	if (argc > 1)
+		return usage();
+	if (!argc && isatty(1))
+		return err1("the backup holds secrets: redirect it to a file, or name one");
+	if (access(odi_path(P_CFGFAIL), F_OK) == 0)
+		return err1("the config partition is not mounted; nothing to back up");
+	if (argc) {
+		if ((fd = open(argv[0], O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) < 0 ||
+		    !(out = fdopen(fd, "w")))
+			return err1("%s: %s", argv[0], strerror(errno));
+	}
+	fmt_time((long long)time(NULL), TF_ISO, t, sizeof(t));
+	snprintf(created, sizeof(created), "%sZ odi %s", t, ODI_VERSION);
+	if (lock_run() || bk_write(out, created, e, sizeof(e))) {
+		if (argc) {
+			fclose(out);
+			unlink(argv[0]);
+		}
+		return e[0] ? err1("%s", e) : 1;
+	}
+	if (argc && fclose(out))
+		return err1("%s: %s", argv[0], strerror(errno));
+	if (argc)
+		printf("backup written to %s (it holds secrets: keep it safe)\n", argv[0]);
+	return 0;
+}
+
+/* Files differ? 1 differ or new, 0 the same. */
+static int file_differs(const char *a, const char *b)
+{
+	static char x[4096], y[4096];
+	FILE *f = fopen(a, "rb"), *g = fopen(b, "rb");
+	size_t n, m;
+	int d = 0;
+
+	if (!f || !g) {
+		d = 1;
+		goto out;
+	}
+	do {
+		n = fread(x, 1, sizeof(x), f);
+		m = fread(y, 1, sizeof(y), g);
+		d = n != m || memcmp(x, y, n);
+	} while (!d && n);
+out:
+	if (f)
+		fclose(f);
+	if (g)
+		fclose(g);
+	return d;
+}
+
+static int copy_file(const char *from, int to)
+{
+	static char buf[BK_FILE_MAX + 1];
+	FILE *f = fopen(from, "rb");
+	size_t n;
+
+	if (!f)
+		return -1;
+	n = fread(buf, 1, sizeof(buf), f);
+	fclose(f);
+	if (n > BK_FILE_MAX)
+		return -1;
+	return atomic_write(odi_path(to), buf, n) < 0 ? -1 : 0;
+}
+
+static int restore(int argc, char **argv, const char *stage)
+{
+	struct bk_info info;
+	struct plan p;
+	char sp[340], e[256], tm[16] = "";
+	const char *file = NULL;
+	FILE *in = stdin;
+	int force = 0, safe = safe_active(NULL, 0), i, f, rc;
+
+	for (i = 0; i < argc; i++) {
+		if (!strcmp(argv[i], "--force"))
+			force = 1;
+		else if (!strcmp(argv[i], "--confirm") && i + 1 < argc) {
+			if (confirm_parse_time(argv[++i]) < 0)
+				return err1("--confirm takes a time between 30s and 24h (e.g. 5m)");
+			snprintf(tm, sizeof(tm), "%s", argv[i]);
+		} else if (argv[i][0] != '-' && !file)
+			file = argv[i];
+		else
+			return usage();
+	}
+	if (access(odi_path(P_CFGFAIL), F_OK) == 0)
+		return err1("the config partition is not mounted; nothing can be restored to it");
+	if (!file && isatty(0))
+		return err1("stream the backup on stdin, or name the file");
+	if (file && !(in = fopen(file, "rb")))
+		return err1("%s: %s", file, strerror(errno));
+	if (lock_run())
+		return 1;
+	/* 1. check everything, write nothing */
+	rc = bk_read(in, stage, &info, e, sizeof(e));
+	if (file)
+		fclose(in);
+	if (rc)
+		return err1("%s; nothing restored", e);
+	bk_stage_path(stage, BKF_TOML, sp, sizeof(sp));
+	cfg_init(&cb);
+	if (cfg_load_file(&cb, sp, NULL, e, sizeof(e)) < 0 || cfg_validate(&cb, e, sizeof(e)))
+		return err1("the backup's odi.toml: %s; nothing restored", e);
+	if (load_applied(&ca))
+		return 1;
+	plan_build(&ca, &cb, &p);
+	if (p.mac && cfg_key_equal(&ca, &cb, K("identity.mac")) !=
+		     cfg_key_equal(&ca, &cb, K("identity.mac_key")))
+		return err1("the backup changes only one of identity.mac and mac_key; nothing restored");
+	if (safe && p.mac)
+		return err1("SAFE MODE: the backup changes identity.mac; leave safe mode first "
+			    "(odi system safe-mode off, reboot); nothing restored");
+	if (!safe && p.confirm && !tm[0]) {
+		fprintf(stderr, "odi: the backup changes settings that can cut off management; "
+			"restore it with --confirm <time>:\n");
+		for (i = 0; i < p.n; i++)
+			if (reg_keys[p.keys[i]].flags & KF_CONFIRM)
+				fprintf(stderr, "  %s\n", reg_keys[p.keys[i]].path);
+		return 1;
+	}
+	/* 2. what changes, and the go-ahead */
+	printf("backup from %s\n", info.created);
+	for (f = 0; f < BKF_N; f++) {
+		bk_stage_path(stage, f, sp, sizeof(sp));
+		printf("  %-26s %s\n", bk_name(f),
+		       !info.have[f] ? "not in the backup: left as it is" :
+		       file_differs(sp, odi_path(bk_paths[f])) ? "replaced" : "the same");
+	}
+	if (p.n || p.unknown) {
+		printf("running config -> backup:\n");
+		print_diff(&ca, &cb);
+	}
+	if (!force) {
+		if (!file)
+			return err1("the backup came on stdin: add --force to restore it");
+		if (!ask_yes("Restore it?"))
+			return err1("not restored");
+	}
+	/* 3. the files, then the config through apply (the --confirm guard) */
+	for (f = BKF_HOSTKEY; f < BKF_N; f++) {
+		bk_stage_path(stage, f, sp, sizeof(sp));
+		if (info.have[f] && copy_file(sp, bk_paths[f]))
+			return err1("%s: %s", odi_path(bk_paths[f]), strerror(errno));
+	}
+	if (safe) {
+		if (write_cfg(P_STARTUP, &cb))
+			return 1;
+		printf("restored to %s (SAFE MODE: odi system safe-mode off and reboot to run it)\n",
+		       odi_path(P_STARTUP));
+		return 0;
+	}
+	if (write_cfg(P_PENDING, &cb))
+		return 1;
+	{
+		char *av[4] = { (char *)"--yes", (char *)"--confirm", tm, NULL };
+		struct cstate s;
+
+		if (cmd_apply(tm[0] ? 3 : 1, av))
+			return err1("files restored; the config is pending (odi config diff, apply)");
+		state_load(&s);
+		if (s.st != CS_IDLE) {
+			printf("restored; odi config confirm in time, then odi config save\n");
+			return 0;
+		}
+	}
+	return cmd_save();
+}
+
+/* The staged files hold secrets: gone afterwards, whatever happened. */
+static void unstage(const char *stage)
+{
+	char sp[340];
+	int f;
+
+	for (f = 0; f < BKF_N; f++) {
+		bk_stage_path(stage, f, sp, sizeof(sp));
+		unlink(sp);
+	}
+	rmdir(stage);
+}
+
+static int cmd_restore(int argc, char **argv)
+{
+	char stage[300];
+	int rc;
+
+	snprintf(stage, sizeof(stage), "%s/restore", odi_path(P_RUNDIR));
+	unstage(stage);
+	rc = restore(argc, argv, stage);
+	unstage(stage);
+	return rc;
+}
+
 static int cmd_system(int argc, char **argv)
 {
 	struct hw *hw = odi_hw();
@@ -676,6 +881,10 @@ static int cmd_system(int argc, char **argv)
 	const char *md5 = NULL, *file = NULL;
 	int i, fd = 0, rc, commit = 0;
 
+	if (argc >= 1 && !strcmp(argv[0], "backup"))
+		return cmd_backup(argc - 1, argv + 1);
+	if (argc >= 1 && !strcmp(argv[0], "restore"))
+		return cmd_restore(argc - 1, argv + 1);
 	if (argc >= 1 && !strcmp(argv[0], "safe-mode")) {
 		if (argc == 1)
 			return show_system(&ro);

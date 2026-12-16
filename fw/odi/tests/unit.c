@@ -1449,6 +1449,7 @@ int main(void)
 	test_sntp();
 	test_clock();
 	test_safe();
+	test_backup();
 	test_snmp();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;

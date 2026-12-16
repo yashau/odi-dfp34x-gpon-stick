@@ -509,5 +509,56 @@ rm "$R/proc/net/tcp"
 ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
 has '^1$' "$T/cfg/odi.boots"
 
+# -- odi system backup / restore
+reboot
+run 0 init
+printf '<Config>\n<Value Name="ELAN_MAC_ADDR" Value="00e04c867001"/>\n</Config>\n' >"$T/cfg/lastgood_hs.xml"
+run 0 system backup "$T/bk"
+has 'backup written to' "$T/out"
+has '^odi-backup 1$' "$T/bk"
+has '^file odi.toml ' "$T/bk"
+has '^file dropbear_ed25519_host_key ' "$T/bk"
+has '^file lastgood_hs.xml ' "$T/bk"
+has '^end [0-9a-f]\{32\}$' "$T/bk"
+if [ "$(stat -c %a "$T/bk")" = 600 ]; then ok; else bad "backup not mode 600"; fi
+if "$ODI" system backup >"$T/bk2" 2>"$T/out" && cmp -s "$T/bk" "$T/bk2"; then ok
+else bad "backup on stdout differs"; fi
+# the same files: nothing to change
+run 0 system restore --force "$T/bk"
+has 'odi.toml *the same' "$T/out"
+# a live change, undone by the restore (and saved)
+run 0 set log.level err
+run 0 config apply
+run 0 config save
+has 'level = "err"' "$T/cfg/odi.toml"
+run 0 system restore --force "$T/bk"
+has 'odi.toml *replaced' "$T/out"
+has 'log.level' "$T/out"
+lacks 'level = "err"' "$T/cfg/odi.toml"
+lacks 'level = "err"' "$T/run/applied.toml"
+absent "$T/run/restore"
+# stdin needs --force; a damaged backup restores nothing
+if "$ODI" system restore <"$T/bk" >"$T/out" 2>&1; then bad "restore from stdin without --force"
+else ok; fi
+has 'add --force' "$T/out"
+sed 's/ABCD12345678/ABCD12345679/' "$T/bk" >"$T/bad"
+cp "$T/cfg/odi.toml" "$T/before.toml"
+run 1 system restore --force "$T/bad"
+has 'checksum' "$T/out"
+has 'nothing restored' "$T/out"
+same "$T/cfg/odi.toml" "$T/before.toml"
+# a backup that moves management or the MAC goes through --confirm
+printf '[identity]\ngpon_sn = "ABCD12345678"\nmac = "02:00:00:00:00:01"\nmac_key = "%064d"\n[management]\naddress = "10.1.1.1/24"\n' 0 >"$T/cfg/odi.toml"
+run 0 system backup "$T/bk3"
+cp "$T/before.toml" "$T/cfg/odi.toml"
+run 1 system restore --force "$T/bk3"
+has 'restore it with --confirm' "$T/out"
+has 'identity.mac' "$T/out"
+same "$T/cfg/odi.toml" "$T/before.toml"
+run 0 system restore --force --confirm 5m "$T/bk3"
+has 'odi config confirm' "$T/out"
+has '10.1.1.1' "$T/run/applied.toml"
+run 0 config rollback
+
 echo "boot: $n checks, $fails failed"
 [ "$fails" = 0 ]

@@ -10,9 +10,11 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "../src/backup.h"
 #include "../src/clock.h"
 #include "../src/dns.h"
 #include "../src/log.h"
+#include "../src/md5.h"
 #include "../src/safe.h"
 #include "../src/sntp.h"
 #include "../src/util.h"
@@ -995,4 +997,142 @@ void test_safe(void)
 	odi_path_reset();
 	rmtree(dir);
 	fclose(o);
+}
+
+/* The backup archive: a round trip, then every kind of damage. */
+static int bk_from(const char *a, size_t n, const char *stage, struct bk_info *i, char *e, size_t cap)
+{
+	FILE *f = fmemopen((void *)a, n, "rb");
+	int r;
+
+	if (!f)
+		return -2;
+	r = bk_read(f, stage, i, e, cap);
+	fclose(f);
+	return r;
+}
+
+static void bk_damage(const char *a, size_t n, const char *from, const char *to, const char *want,
+		      const char *stage)
+{
+	static char b[8192];
+	struct bk_info i;
+	char e[256] = "";
+	const char *p = memmem(a, n, from, strlen(from));
+	size_t k, m;
+
+	CHECK(p != NULL);
+	if (!p)
+		return;
+	k = (size_t)(p - a);
+	m = 0;
+	memcpy(b, a, k);
+	m += k;
+	memcpy(b + m, to, strlen(to));
+	m += strlen(to);
+	memcpy(b + m, p + strlen(from), n - k - strlen(from));
+	m += n - k - strlen(from);
+	CHECK(bk_from(b, m, stage, &i, e, sizeof(e)) == -1 && strstr(e, want));
+	if (!strstr(e, want))
+		fprintf(stderr, "  damage %s -> %s: %s\n", from, to, e);
+}
+
+void test_backup(void)
+{
+	static char a[8192], b[8192];
+	struct bk_info info;
+	char dir[256], cfgdir[300], stage[320], sp[400], e[256];
+	FILE *f;
+	size_t n, k;
+	int it;
+
+	tmpdir(dir, sizeof(dir), "odi-backup");
+	snprintf(cfgdir, sizeof(cfgdir), "%s/cfg", dir);
+	snprintf(stage, sizeof(stage), "%s/stage", dir);
+	mkdir(cfgdir, 0700);
+	setenv("ODI_RUN_DIR", dir, 1);
+	setenv("ODI_CONFIG_DIR", cfgdir, 1);
+	odi_path_reset();
+	CHECK(atomic_write(odi_path(P_STARTUP), "[identity]\ngpon_sn = \"ABCD12345678\"\n", 36) == 0);
+	CHECK(atomic_write(odi_path(P_HOSTKEY), "KEY\n\0bin", 8) == 0);
+	CHECK(atomic_write(odi_path(P_XML_HS), "<Config>\n</Config>", 18) == 0);
+
+	f = fmemopen(a, sizeof(a), "wb");
+	CHECK(f && bk_write(f, "2026-12-16T10:00:00Z odi test", e, sizeof(e)) == 0);
+	n = (size_t)ftell(f);
+	fclose(f);
+	CHECK(!strncmp(a, "odi-backup 1\ncreated 2026-12-16T10:00:00Z odi test\nfile odi.toml 36 ", 66));
+	CHECK(memmem(a, n, "file lastgood.xml", 17) == NULL); /* not there: not in it */
+	CHECK(bk_from(a, n, stage, &info, e, sizeof(e)) == 0);
+	CHECK(info.have[BKF_TOML] && info.have[BKF_HOSTKEY] && info.have[BKF_XML_HS] &&
+	      !info.have[BKF_XML_CS]);
+	CHECK_STR(info.created, "2026-12-16T10:00:00Z odi test");
+	bk_stage_path(stage, BKF_HOSTKEY, sp, sizeof(sp));
+	{
+		char k8[16];
+		FILE *g = fopen(sp, "rb");
+
+		CHECK(g && fread(k8, 1, sizeof(k8), g) == 8 && !memcmp(k8, "KEY\n\0bin", 8));
+		if (g)
+			fclose(g);
+	}
+
+	bk_damage(a, n, "odi-backup 1", "odi-backup 2", "format 2", stage);
+	bk_damage(a, n, "odi-backup 1", "tar", "not an odi backup", stage);
+	bk_damage(a, n, "created ", "made ", "no created line", stage);
+	bk_damage(a, n, "ABCD1234", "ABCD1235", "odi.toml checksum", stage);
+	bk_damage(a, n, "file lastgood_hs.xml", "file passwd", "unknown file passwd", stage);
+	bk_damage(a, n, "file odi.toml 36", "file odi.toml 3600000", "larger than 128 KiB", stage);
+	bk_damage(a, n, "file odi.toml 36", "file odi.toml 3x", "bad line", stage);
+	bk_damage(a, n, "\nend ", "\nend 0", "checksum", stage);
+	bk_damage(a, n, "</Config>", "</Config>\n", "bad line", stage);
+	/* the whole-archive checksum catches a consistent edit of one file */
+	{
+		struct md5 m;
+		char hex[33], *p;
+		size_t off;
+
+		memcpy(b, a, n);
+		p = memmem(b, n, "ABCD12345678", 12);
+		off = (size_t)(p - b);
+		b[off + 11] = '9';
+		md5_init(&m);
+		md5_update(&m, "[identity]\ngpon_sn = \"ABCD12345679\"\n", 36);
+		md5_hex(&m, hex);
+		p = memmem(b, n, "file odi.toml 36 ", 17);
+		memcpy(p + 17, hex, 32);
+		CHECK(bk_from(b, n, stage, &info, e, sizeof(e)) == -1 && strstr(e, "damaged backup: checksum"));
+	}
+	/* cut short anywhere, data after the end, a duplicate, no odi.toml */
+	for (k = 0; k < n; k += 7)
+		CHECK(bk_from(a, k, stage, &info, e, sizeof(e)) == -1);
+	memcpy(b, a, n);
+	b[n] = 'x';
+	CHECK(bk_from(b, n + 1, stage, &info, e, sizeof(e)) == -1 && strstr(e, "after the end"));
+	unlink(odi_path(P_STARTUP));
+	f = fmemopen(b, sizeof(b), "wb");
+	CHECK(f && bk_write(f, "x", e, sizeof(e)) == 0);
+	k = (size_t)ftell(f);
+	fclose(f);
+	CHECK(bk_from(b, k, stage, &info, e, sizeof(e)) == -1 && strstr(e, "no odi.toml"));
+	/* random damage: never accepted unless the bytes are unchanged, never a crash */
+	srand(5);
+	for (it = 0; it < 20000; it++) {
+		int j, nm = 1 + rand() % 3, changed = 0;
+
+		memcpy(b, a, n);
+		for (j = 0; j < nm; j++) {
+			size_t at = (size_t)rand() % n;
+			char c = (char)(rand() & 0xff);
+
+			changed |= b[at] != c;
+			b[at] = c;
+		}
+		if (changed && bk_from(b, n, stage, &info, e, sizeof(e)) == 0 && memcmp(a, b, n))
+			CHECK(!"damaged archive accepted");
+	}
+	unsetenv("ODI_CONFIG_DIR");
+	unsetenv("ODI_RUN_DIR");
+	odi_path_reset();
+	rmtree(dir);
 }
