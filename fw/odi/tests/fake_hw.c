@@ -115,8 +115,9 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_L2_AGING_GET: rt_put32(b + 0x38, 3000); break;
 	case RT_L2_FLUSH_GET: rt_put32(b, 1); break;
 	case RT_L2_LIMIT_GET:
-		rt_put32(b + 0x2c,
-			 getenv("FAKE_L2_LIMIT") ? (uint32_t)atoi(getenv("FAKE_L2_LIMIT")) : 2048);
+		rt_put32(b + 0x2c, getenv("FAKE_L2_LIMIT")
+				       ? (uint32_t)str_num(getenv("FAKE_L2_LIMIT"), 0, 65535)
+				       : 2048);
 		break;
 	case RT_L2_LIMACT_GET: rt_put32(b + 0x30, getenv("FAKE_L2_LIMIT") ? 1 : 0); break;
 	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
