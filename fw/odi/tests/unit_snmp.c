@@ -12,33 +12,33 @@
 #include "../src/snmp_mib.h"
 
 /* Captured from net-snmp 5.9.4 (tests/snmp/Dockerfile) with -d:
- *   snmpget -v2c -c public 1.3.6.1.2.1.1.5.0 1.3.6.1.4.1.32473.1.1.1.0 */
+ *   snmpget -v2c -c public 1.3.6.1.2.1.1.5.0 1.3.6.1.4.1.1187710599.1.1.1.0 */
 static const uint8_t fx_get[] = {
-	0x30, 0x3B, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63,
-	0xA0, 0x2E, 0x02, 0x04, 0x58, 0x60, 0xFF, 0xD2, 0x02, 0x01, 0x00, 0x02, 0x01,
-	0x00, 0x30, 0x20, 0x30, 0x0C, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01,
-	0x05, 0x00, 0x05, 0x00, 0x30, 0x10, 0x06, 0x0C, 0x2B, 0x06, 0x01, 0x04, 0x01,
-	0x81, 0xFD, 0x59, 0x01, 0x01, 0x01, 0x00, 0x05, 0x00,
+	0x30, 0x3D, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63,
+	0xA0, 0x30, 0x02, 0x04, 0x2D, 0xD7, 0x47, 0xAE, 0x02, 0x01, 0x00, 0x02, 0x01,
+	0x00, 0x30, 0x22, 0x30, 0x0C, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01,
+	0x05, 0x00, 0x05, 0x00, 0x30, 0x12, 0x06, 0x0E, 0x2B, 0x06, 0x01, 0x04, 0x01,
+	0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x01, 0x01, 0x00, 0x05, 0x00,
 };
-/*   snmpbulkget -v2c -c public -Cn1 -Cr3 1.3.6.1.2.1.1.3 1.3.6.1.4.1.32473.1.2 */
+/*   snmpbulkget -v2c -c public -Cn1 -Cr3 1.3.6.1.2.1.1.3 1.3.6.1.4.1.1187710599.1.2 */
 static const uint8_t fx_bulk[] = {
-	0x30, 0x38, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA5, 0x2B,
-	0x02, 0x04, 0x7F, 0xD4, 0xC5, 0x1C, 0x02, 0x01, 0x01, 0x02, 0x01, 0x03, 0x30, 0x1D, 0x30,
-	0x0B, 0x06, 0x07, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x05, 0x00, 0x30, 0x0E, 0x06,
-	0x0A, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xFD, 0x59, 0x01, 0x02, 0x05, 0x00,
+	0x30, 0x3A, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA5, 0x2D,
+	0x02, 0x04, 0x6A, 0x48, 0x6C, 0x86, 0x02, 0x01, 0x01, 0x02, 0x01, 0x03, 0x30, 0x1F, 0x30,
+	0x0B, 0x06, 0x07, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x05, 0x00, 0x30, 0x10, 0x06,
+	0x0C, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x02, 0x05, 0x00,
 };
-/*   snmptrap -v2c -c public 12345 .1.3.6.1.4.1.32473.2.0.3
- *            .1.3.6.1.4.1.32473.1.4.1.0 i 5 .1.3.6.1.4.1.32473.1.4.2.0 u 2
+/*   snmptrap -v2c -c public 12345 .1.3.6.1.4.1.1187710599.2.0.3
+ *            .1.3.6.1.4.1.1187710599.1.4.1.0 i 5 .1.3.6.1.4.1.1187710599.1.4.2.0 u 2
  * = odiAlarmRaised for SD (5), the second repeat, at sysUpTime 12345. */
 static const uint8_t fx_trap[] = {
-	0x30, 0x6C, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA7,
-	0x5F, 0x02, 0x04, 0x2F, 0xB0, 0xB1, 0x90, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30,
-	0x51, 0x30, 0x0E, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00, 0x43,
-	0x02, 0x30, 0x39, 0x30, 0x19, 0x06, 0x0A, 0x2B, 0x06, 0x01, 0x06, 0x03, 0x01, 0x01,
-	0x04, 0x01, 0x00, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xFD, 0x59, 0x02,
-	0x00, 0x03, 0x30, 0x11, 0x06, 0x0C, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xFD, 0x59,
-	0x01, 0x04, 0x01, 0x00, 0x02, 0x01, 0x05, 0x30, 0x11, 0x06, 0x0C, 0x2B, 0x06, 0x01,
-	0x04, 0x01, 0x81, 0xFD, 0x59, 0x01, 0x04, 0x02, 0x00, 0x42, 0x01, 0x02,
+	0x30, 0x72, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA7, 0x65,
+	0x02, 0x04, 0x63, 0x0F, 0xE4, 0x6E, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30, 0x57, 0x30,
+	0x0E, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00, 0x43, 0x02, 0x30, 0x39,
+	0x30, 0x1B, 0x06, 0x0A, 0x2B, 0x06, 0x01, 0x06, 0x03, 0x01, 0x01, 0x04, 0x01, 0x00, 0x06,
+	0x0D, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x02, 0x00, 0x03, 0x30,
+	0x13, 0x06, 0x0E, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x04,
+	0x01, 0x00, 0x02, 0x01, 0x05, 0x30, 0x13, 0x06, 0x0E, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84,
+	0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x04, 0x02, 0x00, 0x42, 0x01, 0x02,
 };
 
 static struct snmp_msg sm;
@@ -68,15 +68,15 @@ static void test_ber_fixtures(void)
 {
 	CHECK(snmp_parse(fx_get, sizeof(fx_get), &sm) == 0);
 	CHECK(sm.version == 1 && sm.commlen == 6 && !memcmp(sm.comm, "public", 6));
-	CHECK(sm.pdu == SNMP_PDU_GET && sm.reqid == 0x5860FFD2 && sm.e1 == 0 && sm.e2 == 0);
+	CHECK(sm.pdu == SNMP_PDU_GET && sm.reqid == 0x2DD747AE && sm.e1 == 0 && sm.e2 == 0);
 	CHECK(sm.nvb == 2);
 	CHECK(oid_is(&sm.vb[0].oid, "1.3.6.1.2.1.1.5.0"));
-	CHECK(oid_is(&sm.vb[1].oid, "1.3.6.1.4.1.32473.1.1.1.0"));
+	CHECK(oid_is(&sm.vb[1].oid, "1.3.6.1.4.1.1187710599.1.1.1.0"));
 	CHECK(sm.vb[0].v.type == SNMP_NULL && sm.vb[1].v.type == SNMP_NULL);
 
 	CHECK(snmp_parse(fx_bulk, sizeof(fx_bulk), &sm) == 0);
 	CHECK(sm.pdu == SNMP_PDU_GETBULK && sm.e1 == 1 && sm.e2 == 3 && sm.nvb == 2);
-	CHECK(oid_is(&sm.vb[1].oid, "1.3.6.1.4.1.32473.1.2"));
+	CHECK(oid_is(&sm.vb[1].oid, "1.3.6.1.4.1.1187710599.1.2"));
 
 	CHECK(snmp_parse(fx_trap, sizeof(fx_trap), &sm) == 0);
 	CHECK(sm.pdu == SNMP_PDU_TRAP2 && sm.nvb == 4);
@@ -86,7 +86,7 @@ static void test_ber_fixtures(void)
 		struct snmp_oid t;
 
 		CHECK(snmp_oid_dec(sm.vb[1].v.s, sm.vb[1].v.len, &t) == 0);
-		CHECK(oid_is(&t, "1.3.6.1.4.1.32473.2.0.3"));
+		CHECK(oid_is(&t, "1.3.6.1.4.1.1187710599.2.0.3"));
 	}
 	CHECK(sm.vb[2].v.type == SNMP_INTEGER && sm.vb[2].v.i == 5);
 	CHECK(sm.vb[3].v.type == SNMP_GAUGE32 && sm.vb[3].v.u == 2);
@@ -448,10 +448,11 @@ static void test_mib(void)
 
 	/* Get: values and the two exceptions */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0",
-		"1.3.6.1.4.1.32473.1.1.1.0", "1.3.6.1.4.1.32473.1.1.8.0",
-		"1.3.6.1.4.1.32473.1.2.5.0", "1.3.6.1.4.1.32473.1.1.16.0",
-		"1.3.6.1.4.1.32473.1.9.0", "1.3.6.1.4.1.32473.1.1.1.1", "1.3.6.1.4.1.32473.1.1.1",
-		"1.3.6.1.2.1.1.2.0", "1.3.6.1.4.1.32473.1.3.5.0", OIDS_END);
+		"1.3.6.1.4.1.1187710599.1.1.1.0", "1.3.6.1.4.1.1187710599.1.1.8.0",
+		"1.3.6.1.4.1.1187710599.1.2.5.0", "1.3.6.1.4.1.1187710599.1.1.16.0",
+		"1.3.6.1.4.1.1187710599.1.9.0", "1.3.6.1.4.1.1187710599.1.1.1.1",
+		"1.3.6.1.4.1.1187710599.1.1.1", "1.3.6.1.2.1.1.2.0",
+		"1.3.6.1.4.1.1187710599.1.3.5.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 10 && sm.e1 == 0);
 	CHECK(sm.vb[0].v.type == SNMP_OCTETS && sm.vb[0].v.len == 10 &&
@@ -468,32 +469,33 @@ static void test_mib(void)
 		struct snmp_oid t;
 
 		CHECK(snmp_oid_dec(sm.vb[8].v.s, sm.vb[8].v.len, &t) == 0 &&
-		      oid_is(&t, "1.3.6.1.4.1.32473"));
+		      oid_is(&t, "1.3.6.1.4.1.1187710599"));
 	}
 	CHECK(sm.vb[9].v.i == 1); /* running 1, committed 0: a trial */
 	/* an unreadable value has no instance, and GetNext skips it */
 	tst.optics_rc = -5;
-	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.4.1.32473.1.2.1.0", OIDS_END);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.4.1.1187710599.1.2.1.0",
+		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.vb[0].v.type == SNMP_NOSUCHINSTANCE);
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.32473.1.1.16.0",
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.1187710599.1.1.16.0",
 		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 &&
-	      oid_is(&sm.vb[0].oid, "1.3.6.1.4.1.32473.1.3.1.0"));
+	      oid_is(&sm.vb[0].oid, "1.3.6.1.4.1.1187710599.1.3.1.0"));
 	tst.optics_rc = 0;
 
 	/* GetBulk, net-snmp's own request: 1 non-repeater, 3 repetitions */
 	r = snmp_answer(fx_bulk, sizeof(fx_bulk), out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 4);
 	CHECK(oid_is(&sm.vb[0].oid, "1.3.6.1.2.1.1.3.0") && sm.vb[0].v.u == 12345);
-	CHECK(oid_is(&sm.vb[1].oid, "1.3.6.1.4.1.32473.1.2.1.0") && sm.vb[1].v.i == 455);
-	CHECK(oid_is(&sm.vb[2].oid, "1.3.6.1.4.1.32473.1.2.2.0") && sm.vb[2].v.i == 3300);
-	CHECK(oid_is(&sm.vb[3].oid, "1.3.6.1.4.1.32473.1.2.3.0") && sm.vb[3].v.i == 14000);
-	CHECK(sm.reqid == 0x7FD4C51C);
+	CHECK(oid_is(&sm.vb[1].oid, "1.3.6.1.4.1.1187710599.1.2.1.0") && sm.vb[1].v.i == 455);
+	CHECK(oid_is(&sm.vb[2].oid, "1.3.6.1.4.1.1187710599.1.2.2.0") && sm.vb[2].v.i == 3300);
+	CHECK(oid_is(&sm.vb[3].oid, "1.3.6.1.4.1.1187710599.1.2.3.0") && sm.vb[3].v.i == 14000);
+	CHECK(sm.reqid == 0x6A486C86);
 	/* GetBulk past the end: endOfMibView, and it stops repeating */
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 10, "1.3.6.1.4.1.32473.1.3.11.0",
-		OIDS_END);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 10,
+		"1.3.6.1.4.1.1187710599.1.3.11.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 2);
 	CHECK(sm.vb[1].v.type == SNMP_ENDOFMIBVIEW);
@@ -546,7 +548,7 @@ static void test_trap(void)
 
 	ctx_init(&c);
 	/* byte for byte what net-snmp's snmptrap sends for the same trap */
-	n = snmp_trap(out, sizeof(out), &c, &ev, 0x2FB0B190);
+	n = snmp_trap(out, sizeof(out), &c, &ev, 0x630FE46E);
 	CHECK(n == sizeof(fx_trap) && !memcmp(out, fx_trap, sizeof(fx_trap)));
 	ev.trap = TRAP_COLDSTART;
 	n = snmp_trap(out, sizeof(out), &c, &ev, 1);
@@ -562,9 +564,9 @@ static void test_trap(void)
 	tst.pon = 1;
 	n = snmp_trap(out, sizeof(out), &c, &ev, 2);
 	CHECK(n > 0 && snmp_parse(out, n, &sm) == 0 && sm.nvb == 5);
-	CHECK(oid_is(&sm.vb[2].oid, "1.3.6.1.4.1.32473.1.1.1.0") && sm.vb[2].v.i == 1);
-	CHECK(oid_is(&sm.vb[3].oid, "1.3.6.1.4.1.32473.1.1.3.0") && sm.vb[3].v.u == 4000);
-	CHECK(oid_is(&sm.vb[4].oid, "1.3.6.1.4.1.32473.1.4.2.0") && sm.vb[4].v.u == 0);
+	CHECK(oid_is(&sm.vb[2].oid, "1.3.6.1.4.1.1187710599.1.1.1.0") && sm.vb[2].v.i == 1);
+	CHECK(oid_is(&sm.vb[3].oid, "1.3.6.1.4.1.1187710599.1.1.3.0") && sm.vb[3].v.u == 4000);
+	CHECK(oid_is(&sm.vb[4].oid, "1.3.6.1.4.1.1187710599.1.4.2.0") && sm.vb[4].v.u == 0);
 	/* an unreadable object is still named, as NULL */
 	tst.optics_rc = -1;
 	ev.trap = TRAP_RX_LOW;

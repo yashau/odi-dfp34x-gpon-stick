@@ -163,46 +163,6 @@ static int wproc(const struct hw *h, FILE *o, const char *path, const char *val)
 	return 0;
 }
 
-/* A copy someone marked "# DEBUG_MODE=<non-zero>" is kept, as stock
- * runomci.sh does. */
-static int debug_copy(int which)
-{
-	char line[128];
-	const char *p;
-	FILE *f = fopen(odi_path(which), "r");
-	int keep = 0;
-
-	if (!f)
-		return 0;
-	while (!keep && fgets(line, sizeof(line), f))
-		if ((p = strstr(line, "DEBUG_MODE=")))
-			keep = p[11] && p[11] != '0' && p[11] != '\n';
-	fclose(f);
-	return keep;
-}
-
-/* Copy an image file to the config partition only when it differs
- * (stock runomci.sh rewrites both on every boot). */
-static int copy_if_changed(const struct hw *h, FILE *o, const char *src, int dst)
-{
-	static char buf[16384];
-	long n;
-
-	if (debug_copy(dst)) {
-		fprintf(o, "odi init:   %s has DEBUG_MODE set: kept\n", odi_path(dst));
-		return 0;
-	}
-	n = h->read_file(h->ctx, src, buf, sizeof(buf));
-
-	if (n < 0)
-		return bad(o, src, (int)n);
-	if (n == (long)sizeof(buf))
-		return bad(o, src, EFBIG);
-	if (atomic_write(odi_path(dst), buf, (size_t)n) < 0)
-		return bad(o, odi_path(dst), errno);
-	return 0;
-}
-
 static int hexval(char c)
 {
 	return c >= '0' && c <= '9'   ? c - '0'
@@ -329,8 +289,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	fails += apply_maxframe(c, &h->rt, o) != 0;
 
 	STEP(o, "OMCI");
-	fails += copy_if_changed(h, o, "/etc/omci_mib.cfg", P_OMCI_MIB);
-	fails += copy_if_changed(h, o, "/etc/omci_custom_opt.conf", P_OMCI_OPT);
+	fails += apply_omci_files(c, h, o) != 0;
 	if (omci_build_argv(c, &av, e, sizeof(e))) {
 		fprintf(o, "odi init:   omci_app not started: %s\n", e);
 		fails++;

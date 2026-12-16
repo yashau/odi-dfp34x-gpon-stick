@@ -111,7 +111,8 @@ has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p pl&m -l user1 .*-iot_vid 1
 has 'omci_app started' "$T/out"
 has 'done, 0 failures' "$T/out"
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
-same "$R/etc/omci_custom_opt.conf" "$T/cfg/omci_custom_opt.conf"
+has '^0 00000080 3$' "$T/cfg/omci_custom_opt.conf"
+has '^3 00100000 c$' "$T/cfg/omci_custom_opt.conf"
 has 'write /proc/watchdog/watchdog_flag 1' "$T/log"
 # the next boot does not import again, and the host key is kept
 cp "$T/cfg/odi.toml" "$T/before"
@@ -134,6 +135,26 @@ run 0 init
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
 has 'DEBUG_MODE=1' "$T/cfg/omci_custom_opt.conf"
 has 'DEBUG_MODE set: kept' "$T/out"
+# omci.feature_options and omci.mib_cfg: written at boot and on apply
+rm "$T/cfg/omci_custom_opt.conf"
+run 0 set omci.feature_options 'rdp:00000020=2'
+run 0 set omci.mib_cfg '! 277 65280 0x01' '277 65281 0x02'
+run 0 config apply --yes
+has 'omci_app restarted' "$T/out"
+has '^1 00000020 2$' "$T/cfg/omci_custom_opt.conf"
+lacks '00000080' "$T/cfg/omci_custom_opt.conf"
+has '^mib v2$' "$T/cfg/omci_mib.cfg"
+has '^! 277 65280 0x01$' "$T/cfg/omci_mib.cfg"
+has '^277 65281 0x02$' "$T/cfg/omci_mib.cfg"
+run 0 config save
+rm "$T/cfg/omci_mib.cfg" "$T/cfg/omci_custom_opt.conf"
+reboot
+run 0 init
+has '^277 65281 0x02$' "$T/cfg/omci_mib.cfg"
+has '^1 00000020 2$' "$T/cfg/omci_custom_opt.conf"
+run 0 show omci
+has 'features *rdp:00000020=2' "$T/out"
+has 'mib cfg *2 lines added' "$T/out"
 
 # -- the fake-hwclock: restored before anything starts, saved on reboots
 reboot
