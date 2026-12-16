@@ -407,7 +407,8 @@ output to a file (names in brackets). Mask identities before sending.
    `odi init: <step>` lines ending in `odi init: done, 0 failures`. On the
    first boot the config step says `odi init:   imported N stock settings
    into /var/config/odi.toml`. Lines marked `(Todo)` or `not updated (ABI
-   unverified)` are known gaps, not failures.
+   unverified)` are known gaps, not failures. The `odi init: laser pins`
+   step has no `CRIT:` line under it (decision 17 in custom-firmware.md).
 
 2. Status [`status.txt`]:
 
@@ -428,6 +429,12 @@ output to a file (names in brackets). Mask identities before sending.
    Expected: O5 (operation) on a working fibre, receive power in the same
    range as in `show-old.txt`, and `omci_app`'s arguments (secrets masked).
    Also ask the owner whether their internet works again.
+
+   **The PON must reach O5.** It is the check that `odi init` clears the
+   laser's TX-disable and TX-power pins as stock does (decision 17). If
+   the stick stays below O5 where stock reached it, with transmit power
+   absent or far below `show-old.txt`, stop: send `init.txt` and
+   `pon.txt` and let the trial guard take the stick back to stock.
 
 4. Config [`config.txt`]:
 

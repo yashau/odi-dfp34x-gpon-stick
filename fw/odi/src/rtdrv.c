@@ -63,6 +63,8 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_L2_FLUSH_SET] = { "rtk_l2_flushLinkDownPortAddrEnable_set", 's', 10820, 516, 1 },
 	[RT_MACFORCE_SET] = { "rtk_port_macForceAbility_set", 's', 11445, 260, 0 },
 	[RT_MACFORCE_ST_SET] = { "rtk_port_macForceAbilityState_set", 's', 11446, 260, 0 },
+	/* only the two laser pin writes stock startup makes (boot.c) */
+	[RT_GPIO_DATA_SET] = { "rtk_gpio_databit_set", 's', 12920, 20, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -697,4 +699,14 @@ const char *rt_strerr(int rc, char *buf, unsigned cap)
 	else
 		snprintf(buf, cap, "RT_ERR 0x%x", (unsigned)rc);
 	return buf;
+}
+
+/* gpio_databit_set: buffer sp+32; pin stored at 0x20(sp) (9f948), value
+ * at 0x2c(sp) (9f950). The 2C3's wrapper (9cac0) is instruction for
+ * instruction the same. */
+void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value)
+{
+	rt_enc(buf, RT_GPIO_DATA_SET);
+	rt_put32(buf + 0, (uint32_t)pin);
+	rt_put32(buf + 12, (uint32_t)value);
 }
