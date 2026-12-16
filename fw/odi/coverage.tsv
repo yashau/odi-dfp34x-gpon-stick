@@ -403,9 +403,9 @@ both	mib-chain	MAC_BASE_DHCP_TBL	d	-	-	-	-	-	-	-	DHCP server: router
 2iy3	mib-chain	PORT_FW_TBL	d	-	-	-	-	-	-	-	port forwarding: router
 both	mib-chain	PPPOE_SESSION_TBL	d	-	-	-	-	-	-	-	PPPoE: router
 both	mib-chain	RIP_TBL	d	-	-	-	-	-	-	-	routing: router
-both	mib-chain	SW_PORT_TBL	b	host.speed	enum	auto|1000|100|10	"auto"	rtk_port_macForceAbility_set + macForceAbilityState_set (port 0)	live+confirm	port	per-LAN-port link settings
-both	mib-chain	SW_PORT_TBL	b	host.duplex	enum	auto|full|half	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	per-LAN-port link settings
-both	mib-chain	SW_PORT_TBL	b	host.flow_control	enum	auto|on|off	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	per-LAN-port link settings
+both	mib-chain	SW_PORT_TBL	a	host.speed	-	-	-	-	-	-	per-LAN-port link settings
+both	mib-chain	SW_PORT_TBL	a	host.duplex	-	-	-	-	-	-	per-LAN-port link settings
+both	mib-chain	SW_PORT_TBL	a	host.flow_control	-	-	-	-	-	-	per-LAN-port link settings
 2iy3	mib-chain	V6_IP_PORT_FILTER_TBL	d	-	-	-	-	-	-	-	firewall: router
 2iy3	proc	/proc/lan_sds/lan_sds_cfg	a	host.sds_mode	-	-	-	-	-	-	-
 2c3	proc	/proc/lan_sds/lan_sds_cfg	a	host.sds_mode	-	-	-	-	-	-	both boas write the same values 1, 3, 4, 7; see the serdes rows
@@ -1164,13 +1164,13 @@ both	rtdrv	rtk_port_macExtMode_set	d	-	-	-	-	-	-	-	external RGMII port: not wire
 both	rtdrv	rtk_port_macExtRgmiiDelay_get	d	-	-	-	-	-	-	-	external RGMII port: not wired on these sticks
 both	rtdrv	rtk_port_macExtRgmiiDelay_set	d	-	-	-	-	-	-	-	external RGMII port: not wired on these sticks
 both	rtdrv	rtk_port_macForceAbilityState_get	c	-	-	-	-	-	-	-	forced link state
-both	rtdrv	rtk_port_macForceAbilityState_set	b	host.speed	enum	auto|1000|100|10	"auto"	rtk_port_macForceAbility_set + macForceAbilityState_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbilityState_set	b	host.duplex	enum	auto|full|half	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbilityState_set	b	host.flow_control	enum	auto|on|off	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
+both	rtdrv	rtk_port_macForceAbilityState_set	a	host.speed	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbilityState_set	a	host.duplex	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbilityState_set	a	host.flow_control	-	-	-	-	-	-	-
 both	rtdrv	rtk_port_macForceAbility_get	c	-	-	-	-	-	-	-	forced link state
-both	rtdrv	rtk_port_macForceAbility_set	b	host.speed	enum	auto|1000|100|10	"auto"	rtk_port_macForceAbility_set + macForceAbilityState_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbility_set	b	host.duplex	enum	auto|full|half	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbility_set	b	host.flow_control	enum	auto|on|off	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
+both	rtdrv	rtk_port_macForceAbility_set	a	host.speed	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbility_set	a	host.duplex	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbility_set	a	host.flow_control	-	-	-	-	-	-	-
 both	rtdrv	rtk_port_macLocalLoopbackEnable_get	d	-	-	-	-	-	-	-	debug loopback
 both	rtdrv	rtk_port_macLocalLoopbackEnable_set	d	-	-	-	-	-	-	-	debug loopback
 both	rtdrv	rtk_port_macRemoteLoopbackEnable_get	d	-	-	-	-	-	-	-	debug loopback

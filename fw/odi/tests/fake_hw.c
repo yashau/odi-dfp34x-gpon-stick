@@ -118,6 +118,14 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
 	case RT_DEVINFO: rt_put32(b + 0xb4, fake.meters ? fake.meters : 8); break;
 	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
+	case RT_MACFORCE_ST_GET: rt_put32(b + 0x18, getenv("FAKE_FORCED") ? 1 : 0); break;
+	case RT_MACFORCE_GET: /* 1000 full, tx/rx pause on, link down, nway on */
+		rt_put32(b + 0xcc, 2);
+		rt_put32(b + 0xd0, 1);
+		rt_put32(b + 0xdc, 1);
+		rt_put32(b + 0xe0, 1);
+		rt_put32(b + 0xe4, 1);
+		break;
 	default: break;
 	}
 	return 0;

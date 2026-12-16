@@ -30,6 +30,8 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_RG_INTF_FIND] = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
 	[RT_PORT_ADMIN_GET] = { "rtk_port_adminEnable_get", 'g', 11442, 260, 0 },
+	[RT_MACFORCE_GET] = { "rtk_port_macForceAbility_get", 'g', 11450, 260, 0 },
+	[RT_MACFORCE_ST_GET] = { "rtk_port_macForceAbilityState_get", 'g', 11451, 260, 0 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
 	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
 	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
@@ -39,6 +41,8 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_STORM_EN_SET] = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
 	[RT_MAXPKT_SET] = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
 	[RT_PORT_ADMIN_SET] = { "rtk_port_adminEnable_set", 's', 11439, 260, 0 },
+	[RT_MACFORCE_SET] = { "rtk_port_macForceAbility_set", 's', 11445, 260, 0 },
+	[RT_MACFORCE_ST_SET] = { "rtk_port_macForceAbilityState_set", 's', 11446, 260, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -386,6 +390,60 @@ uint32_t rt_dec_port_admin(const uint8_t *buf)
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable)
 {
 	rt_enc(buf, RT_PORT_ADMIN_SET);
+	rt_put32(buf, (uint32_t)port);
+	rt_put32(buf + 0x18, (uint32_t)enable);
+}
+
+/* port_macForceAbility_get: buffer sp+0x24, port at 0x24(sp) (b75f0);
+ * the 44-byte rtk_port_macAbility_t copied out from 0xf0(sp) = buffer
+ * 0xcc (b7650..b769c). The set copies the struct, passed by value, to
+ * 0xec(sp) with the buffer at sp+0x20: also 0xcc (b97b4..b9824), port at
+ * 0x20(sp). Field order: the columns of the 2C3 diag's `port get
+ * mac-force` (Speed Duplex Fiber1G Link TX_FC RX_FC NWAY MASTER FAULT
+ * LPI-100M LPI-Giga), read from the words 0x58..0x80 of its frame;
+ * its `port set mac-force ... ability 1000f` writes speed 2 duplex 1
+ * and `flow-control enable` TX_FC and RX_FC (508140..5086d8). */
+void rt_enc_macforce_get(uint8_t *buf, int port)
+{
+	rt_enc(buf, RT_MACFORCE_GET);
+	rt_put32(buf, (uint32_t)port);
+}
+
+void rt_dec_macforce(const uint8_t *buf, struct rt_macab *m)
+{
+	int k;
+
+	for (k = 0; k < RT_MACAB_WORDS; k++)
+		m->w[k] = rt_be32(buf + 0xcc + 4 * (size_t)k);
+}
+
+void rt_enc_macforce_set(uint8_t *buf, int port, const struct rt_macab *m)
+{
+	int k;
+
+	rt_enc(buf, RT_MACFORCE_SET);
+	rt_put32(buf, (uint32_t)port);
+	for (k = 0; k < RT_MACAB_WORDS; k++)
+		rt_put32(buf + 0xcc + 4 * (size_t)k, m->w[k]);
+}
+
+/* port_macForceAbilityState_get: buffer sp+0x24, port 0x24(sp)
+ * (b7510), state read from 0x18 (rtk_abi). The set: buffer sp+0x20,
+ * port 0x20(sp), state 0x38(sp) = 0x18 (b9708, b9710). */
+void rt_enc_macforce_st_get(uint8_t *buf, int port)
+{
+	rt_enc(buf, RT_MACFORCE_ST_GET);
+	rt_put32(buf, (uint32_t)port);
+}
+
+uint32_t rt_dec_macforce_st(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x18);
+}
+
+void rt_enc_macforce_st_set(uint8_t *buf, int port, int enable)
+{
+	rt_enc(buf, RT_MACFORCE_ST_SET);
 	rt_put32(buf, (uint32_t)port);
 	rt_put32(buf + 0x18, (uint32_t)enable);
 }
