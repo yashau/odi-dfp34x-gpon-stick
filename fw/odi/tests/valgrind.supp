@@ -1,0 +1,12 @@
+# Valgrind suppressions for make test-valgrind. Each one says why.
+
+# The trial guard (a child forked by odi init) points its stdio at
+# /dev/null and keeps it for its whole life, by design: it exits with
+# _exit() and those three fds still open.
+{
+   guard-stdio-dev-null
+   CoreError:FdNotClosed
+   fun:dup2
+   ...
+   fun:guard_arm
+}

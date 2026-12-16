@@ -69,8 +69,12 @@ static int port_listed(const struct cfg *c, const char *name)
  * the enable. Port 1 is left alone. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 {
-	static const struct { int port; const char *name; } ports[] = {
-		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	static const struct {
+		int port;
+		const char *name;
+	} ports[] = {
+		{ RT_PORT_LAN, "lan" },
+		{ RT_PORT_PON, "pon" },
 	};
 	uint32_t rate[NSTORM], meters, nmeter = 0, mrate[NSTORM];
 	int midx[NSTORM], mode = !strcmp(cfg_str(c, K("switch.storm_control.unit")), "pps");
@@ -136,8 +140,12 @@ int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 
 int storm_drift(const struct cfg *c, const struct rtio *ro)
 {
-	static const struct { int port; const char *name; } ports[] = {
-		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	static const struct {
+		int port;
+		const char *name;
+	} ports[] = {
+		{ RT_PORT_LAN, "lan" },
+		{ RT_PORT_PON, "pon" },
 	};
 	uint8_t buf[RT_BUF_MAX];
 	int p, t, n = 0;
@@ -185,8 +193,10 @@ int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw
 	m.ifname = "br0";
 	m.vlan = (int)cfg_int(to, K("management.vlan"));
 	m.old_vlan = (int)cfg_int(from, K("management.vlan"));
-	if (parse_cidr(cfg_str(to, K("management.address")), &m.addr, &m.prefix))
-		return fprintf(out, "  management.address is invalid\n"), -1;
+	if (parse_cidr(cfg_str(to, K("management.address")), &m.addr, &m.prefix)) {
+		fprintf(out, "  management.address is invalid\n");
+		return -1;
+	}
 	if (*cfg_str(to, K("management.gateway")))
 		parse_ipv4(cfg_str(to, K("management.gateway")), &m.gateway);
 	if (hw->mgmt_set(hw->ctx, &m, err, sizeof(err))) {
@@ -219,8 +229,10 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 		const char *s = cfg_list_item(c, k, i);
 		size_t n = strlen(s);
 
-		if (o + n + 1 > sizeof(buf))
-			return fprintf(out, "  authorized_keys too large\n"), -1;
+		if (o + n + 1 > sizeof(buf)) {
+			fprintf(out, "  authorized_keys too large\n");
+			return -1;
+		}
 		memcpy(buf + o, s, n);
 		o += n;
 		buf[o++] = '\n';
@@ -238,7 +250,8 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
  * runomci.sh does. */
 static int debug_copy(int which)
 {
-	char line[128], *p;
+	char line[128];
+	const char *p;
 	FILE *f = fopen(odi_path(which), "r");
 	int keep = 0;
 
@@ -257,10 +270,14 @@ static int put_file(int which, const char *data, size_t n, FILE *out)
 		fprintf(out, "  %s has DEBUG_MODE set: kept\n", odi_path(which));
 		return 0;
 	}
-	if (n == (size_t)-1)
-		return fprintf(out, "  %s: too large\n", odi_path(which)), -1;
-	if (atomic_write(odi_path(which), data, n) < 0)
-		return fprintf(out, "  %s: %s\n", odi_path(which), strerror(errno)), -1;
+	if (n == (size_t)-1) {
+		fprintf(out, "  %s: too large\n", odi_path(which));
+		return -1;
+	}
+	if (atomic_write(odi_path(which), data, n) < 0) {
+		fprintf(out, "  %s: %s\n", odi_path(which), strerror(errno));
+		return -1;
+	}
 	return 0;
 }
 
@@ -273,7 +290,8 @@ int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out)
 	long n = hw->read_file(hw->ctx, ODI_OMCI_MIB_IMAGE, buf, IMG_MAX);
 
 	if (n < 0 || n == IMG_MAX) {
-		fprintf(out, "  %s: %s\n", ODI_OMCI_MIB_IMAGE, n < 0 ? strerror((int)-n) : "too large");
+		fprintf(out, "  %s: %s\n", ODI_OMCI_MIB_IMAGE,
+			n < 0 ? strerror((int)-n) : "too large");
 		return -1;
 	}
 	bad += put_file(P_OMCI_MIB, buf, omci_render_mib(c, buf, (size_t)n, sizeof(buf)), out) != 0;
