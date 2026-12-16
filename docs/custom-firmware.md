@@ -1790,6 +1790,12 @@ Settled by the coordinator (technical):
     guard reboots to the committed bank ([The trial guard](#the-trial-guard)).
 15. **Keeping a bank stays a deliberate `odi system firmware install
     --commit`**: a healthy trial is never committed on its own.
+16. **Safe mode takes `[log]` and `[snmp]` from `odi.toml`**, when they are
+    valid, and nothing else ([Safe mode](#safe-mode)): without them the
+    safe-mode alarm could not reach anyone.
+17. **`omci_app` stays off in safe mode**: the identity is in `odi.toml`, so
+    on the defaults it could not register, and it would be one more thing
+    that can crash.
 
 ## Building
 
