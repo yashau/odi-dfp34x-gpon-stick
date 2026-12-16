@@ -60,6 +60,7 @@ Defaults are TOML values, as in `odi.toml`.
 | `identity.onu_model` | string | up to 63 bytes | `"IGD"` | omci-restart | GPON_ONU_MODEL (stock default IGD) |
 | `identity.hw_version` | string | up to 31 bytes | `"RTL960x"` | omci-restart | HW_HWVER (stock default RTL960x) |
 | `identity.vendor_product_code` | integer | 0 to 65535 | `15` | omci-restart | OMCI_VENDOR_PRODUCT_CODE (stock default 15) |
+| `identity.manufacturer` | string | up to 63 bytes | `"Realtek"` | omci-restart | HW_CWMP_MANUFACTURER (stock default Realtek) |
 | `identity.mac` | string | up to 17 bytes | `"auto"` | reboot + confirm | ELAN_MAC_ADDR; "auto" = the stick's own. Change with mac_key, under --confirm |
 | `identity.mac_key` | string | up to 64 bytes | `"auto"` | reboot + confirm | MAC_KEY matching identity.mac; omci_app stops if it does not (secret) |
 
@@ -76,6 +77,11 @@ Defaults are TOML values, as in `odi.toml`.
 | `omci.log` | enum | `off`, `raw`, `parsed`, `both`, `time`, `console` | `"off"` | omci-restart | omci_app -f |
 | `omci.log_mask` | string | up to 10 bytes | `"0"` | omci-restart | omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted |
 | `omci.debug` | enum | `off`, `err`, `warn`, `info`, `dbg` | `"err"` | omci-restart | omci_app -d (stock OMCI_DBGLVL 0 = err) |
+| `omci.wan_qos_queues` | integer | 1 to 8 | `1` | omci-restart | OMCI_WAN_QOS_QUEUE_NUM: queues per T-CONT (stock default 1) |
+| `omci.port_remapping` | string | up to 11 bytes | `"00,01,00,00"` | omci-restart | PORT_REMAPPING: UNI port remapping, four hex bytes (stock default) |
+| `omci.fake_ok` | integer | 0 to 65535 | `1` | omci-restart | OMCI_FAKE_OK (stock default 1; effect unverified) |
+| `omci.feature_options` | list | 0 to 16 items of up to 21 bytes | `["bdp:00000080=3", "me:00100000=c"]` | omci-restart | omci_custom_opt.conf: <bdp\|rdp\|mc\|me>:<feature>=<option> (stock: these two) |
+| `omci.mib_cfg` | list | 0 to 32 items of up to 160 bytes | `[]` | omci-restart | lines appended to the image's omci_mib.cfg |
 
 ### [omci.custom]
 

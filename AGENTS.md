@@ -23,6 +23,11 @@ Guidance for AI agents working on this repo or on an ODI DFP-34X stick.
   targeted cast, `NOLINT` or suppression needs a comment saying why it is
   safe. A new parser of outside input gets a fuzz harness in `fw/odi/fuzz/`.
   See `fw/README.md`.
+- `docs/odi-reference.md` is generated from odi's usage text and key
+  registry. A change to either (a new or changed key in `fw/odi/src/reg.c`, a
+  command in `main.c`'s `usage_text`) runs `sh tools/odi-reference.sh --write`
+  and commits the result, and so does every merge of main into such a branch:
+  CI's `reference` job fails on a stale file.
 
 ## Talking to the stick
 
