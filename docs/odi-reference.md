@@ -165,7 +165,7 @@ Defaults are TOML values, as in `odi.toml`.
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `pon.recovery.enable` | bool | `true`, `false` | `true` | live | recover a PON stuck in O2..O4: restart omci_app, then re-activate the PON, backing off |
+| `pon.recovery.enable` | bool | `true`, `false` | `false` | live | recover a PON stuck in O2..O4: restart omci_app, then reset the PON, backing off |
 | `pon.recovery.stall` | integer | 60 to 3600 | `300` | live | seconds in O2..O4 (with omci_app running) before the first recovery action |
 | `pon.recovery.max_backoff` | integer | 60 to 86400 | `3600` | live | cap on the doubling wait between recovery actions, seconds |
 
