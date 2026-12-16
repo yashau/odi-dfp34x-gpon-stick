@@ -121,6 +121,7 @@ Defaults are TOML values, as in `odi.toml`.
 |---|---|---|---|---|---|
 | `management.address` | string | up to 18 bytes | `"192.168.1.1/24"` | live + confirm | management address on br0 |
 | `management.vlan` | integer | 0 to 4094 | `0` | live + confirm | management VLAN; 0 = untagged on br0 |
+| `management.extra_addresses` | list | 0 to 4 items of up to 18 bytes | `[]` | live + confirm | more untagged addresses on br0 (br0:0..3), e.g. one in the router's LAN |
 | `management.gateway` | string | up to 15 bytes | `""` | live | default gateway (optional) |
 | `management.dns` | list | 0 to 3 items of up to 21 bytes | `[]` | live | DNS resolvers for odi's host names (IPv4[:port]); empty = management.gateway |
 

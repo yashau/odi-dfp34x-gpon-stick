@@ -495,6 +495,8 @@ const struct key reg_keys[] = {
 	  "management address on br0"),
 	I("management.vlan", AC_LIVE, BK_MGMT, KF_CONFIRM, 0, 4094, "0",
 	  "management VLAN; 0 = untagged on br0"),
+	L("management.extra_addresses", AC_LIVE, BK_MGMT, KF_CONFIRM, 0, 4, 18, chk_cidr, "[]",
+	  "more untagged addresses on br0 (br0:0..3), e.g. one in the router's LAN"),
 	S("management.gateway", AC_LIVE, BK_MGMT, 0, 15, chk_ipv4_or_empty, "\"\"",
 	  "default gateway (optional)"),
 	L("management.dns", AC_LIVE, BK_DAEMON, 0, 0, 3, 21, chk_ipv4_port, "[]",
