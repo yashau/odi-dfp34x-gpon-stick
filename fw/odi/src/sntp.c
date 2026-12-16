@@ -85,8 +85,11 @@ int sntp_parse(const unsigned char *p, size_t n, const unsigned char orig[8], st
 		return SNTP_ORIGIN;
 	r->stratum = p[1];
 	if (p[1] == 0) {
-		for (k = 0; k < 4; k++)
-			r->kiss[k] = p[12 + k] >= 32 && p[12 + k] < 127 ? (char)p[12 + k] : '?';
+		for (k = 0; k < 4; k++) {
+			r->kiss[k] = '?';
+			if (p[12 + k] >= 32 && p[12 + k] < 127)
+				r->kiss[k] = (char)p[12 + k];
+		}
 		return SNTP_KOD;
 	}
 	if (p[0] >> 6 == 3)

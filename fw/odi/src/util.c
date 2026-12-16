@@ -216,7 +216,7 @@ void fmt_time(long long sec, int style, char *buf, size_t cap)
 	if (!gmtime_r(&s, &tm))
 		memset(&tm, 0, sizeof(tm));
 	if (style == TF_BSD)
-		snprintf(buf, cap, "%.3s %2d %02d:%02d:%02d", mon + 3 * (tm.tm_mon % 12),
+		snprintf(buf, cap, "%.3s %2d %02d:%02d:%02d", mon + (ptrdiff_t)3 * (tm.tm_mon % 12),
 			 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 	else
 		snprintf(buf, cap, "%04d-%02d-%02d%c%02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1,

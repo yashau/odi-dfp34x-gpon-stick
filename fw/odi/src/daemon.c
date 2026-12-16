@@ -237,7 +237,7 @@ static long long tick_ms(int passes)
 	const char *t = getenv("ODI_DAEMON_TICK_MS");
 
 	if (t)
-		return atoll(t);
+		return str_num(t, 0, 3600000);
 	return passes ? 0 : 1000;
 }
 

@@ -2,6 +2,7 @@
 #include "clock.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -37,23 +38,23 @@ void tstate_load(struct tstate *t)
 				if (!strcmp(v, tsname[k]))
 					t->st = k;
 		} else if (!strcmp(line, "restored")) {
-			t->restored = atoll(v);
+			t->restored = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "server")) {
 			snprintf(t->server, sizeof(t->server), "%s", v);
 		} else if (!strcmp(line, "addr")) {
 			snprintf(t->addr, sizeof(t->addr), "%s", v);
 		} else if (!strcmp(line, "offset_us")) {
-			t->offset_us = atoll(v);
+			t->offset_us = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "stepped")) {
-			t->stepped = atoi(v);
+			t->stepped = (int)str_num(v, 0, INT_MAX);
 		} else if (!strcmp(line, "sync_real")) {
-			t->sync_real = atoll(v);
+			t->sync_real = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "sync_mono")) {
-			t->sync_mono = atoll(v);
+			t->sync_mono = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "next_mono")) {
-			t->next_mono = atoll(v);
+			t->next_mono = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "fails")) {
-			t->fails = atoi(v);
+			t->fails = (int)str_num(v, 0, INT_MAX);
 		} else if (!strcmp(line, "err")) {
 			snprintf(t->err, sizeof(t->err), "%s", v);
 		}

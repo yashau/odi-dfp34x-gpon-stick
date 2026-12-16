@@ -3,6 +3,8 @@
  * same lines were checked against a real RFC 5424 parser (see the PR). */
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -21,6 +23,11 @@
 
 static unsigned long long rnd = 0x9e3779b97f4a7c15ULL;
 
+static int num(const char *s)
+{
+	return (int)str_num(s, INT_MIN, INT_MAX);
+}
+
 static unsigned rnd32(void)
 {
 	rnd ^= rnd << 13;
@@ -38,14 +45,17 @@ static void tmpdir(char *dir, size_t cap, const char *name)
 		dir[0] = 0;
 }
 
+static int rm_one(const char *path, const struct stat *st, int flag, struct FTW *ftw)
+{
+	(void)st;
+	(void)flag;
+	(void)ftw;
+	return remove(path);
+}
+
 static void rmtree(const char *dir)
 {
-	char cmd[600];
-
-	snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
-	if (system(cmd)) {
-		/* best effort */
-	}
+	nftw(dir, rm_one, 16, FTW_DEPTH | FTW_PHYS);
 }
 
 /* ---- the ring ---- */
@@ -100,7 +110,7 @@ static void test_ring(void)
 	prev = -1;
 	count = 0;
 	while (ring_get(&r, &pos, &b, NULL)) {
-		k = atoi(b.procid);
+		k = num(b.procid);
 		CHECK(prev < 0 || k == prev + 1);
 		CHECK(b.mono_ms == (unsigned)k);
 		prev = k;
@@ -113,11 +123,15 @@ static void test_ring(void)
 	lost = 0;
 	CHECK(ring_get(&r, &pos, &b, &lost) == 1);
 	CHECK(lost == 1);
-	CHECK(atoi(b.procid) == 299 - count + 1);
+	CHECK(num(b.procid) == 299 - count + 1);
 
 	/* the byte counters wrap at 2^32 */
 	ring_attach(&r, mem, 4096, 1);
-	((uint32_t *)(void *)mem)[2] = ((uint32_t *)(void *)mem)[3] = 0xffffff00u;
+	{
+		const uint32_t w[2] = { 0xffffff00u, 0xffffff00u }; /* head, tail */
+
+		memcpy(mem + 8, w, sizeof(w));
+	}
 	pos = 0xffffff00u;
 	for (n = 0; n < 100; n++) {
 		rec(&a, n, 20);
@@ -127,8 +141,8 @@ static void test_ring(void)
 	prev = -1;
 	pos = ring_tail(&r);
 	while (ring_get(&r, &pos, &b, NULL)) {
-		CHECK(prev < 0 || atoi(b.procid) == prev + 1);
-		prev = atoi(b.procid);
+		CHECK(prev < 0 || num(b.procid) == prev + 1);
+		prev = num(b.procid);
 	}
 	CHECK(prev == 99);
 
@@ -139,7 +153,7 @@ static void test_ring(void)
 	CHECK(pos == ring_head(&r));
 	rec(&a, 1, 0);
 	ring_put(&r, &a); /* a reader past the damage goes on */
-	CHECK(ring_get(&r, &pos, &b, NULL) == 1 && atoi(b.procid) == 1);
+	CHECK(ring_get(&r, &pos, &b, NULL) == 1 && num(b.procid) == 1);
 	for (n = 0; n < 200; n++)
 		ring_put(&r, &a); /* the writer evicts the damage */
 	pos = ring_tail(&r);
@@ -172,11 +186,11 @@ static void test_ring_file(void)
 	CHECK(ring_open_ro(&ro, path) == 0);
 	pos = ring_tail(&ro);
 	for (n = 0; ring_get(&ro, &pos, &b, NULL); n++)
-		CHECK(atoi(b.procid) == n);
+		CHECK(num(b.procid) == n);
 	CHECK(n == 10);
 	rec(&a, 10, 0);
 	ring_put(&r, &a); /* seen by the reader's mapping */
-	CHECK(ring_get(&ro, &pos, &b, NULL) == 1 && atoi(b.procid) == 10);
+	CHECK(ring_get(&ro, &pos, &b, NULL) == 1 && num(b.procid) == 10);
 	ring_close(&ro);
 	ring_close(&r);
 	/* a smaller ring keeps the newest records that fit */
@@ -192,7 +206,7 @@ static void test_ring_file(void)
 	pos = ring_tail(&r);
 	last = -1;
 	while (ring_get(&r, &pos, &b, NULL))
-		last = atoi(b.procid);
+		last = num(b.procid);
 	CHECK(last == 199);
 	ring_close(&r);
 	/* not a ring: re-made */
@@ -451,14 +465,14 @@ static void test_odi_log(void)
 	fd = socket(AF_UNIX, SOCK_DGRAM, 0);
 	CHECK(fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
 	odi_log(LS_WARNING, "ntp", sd, "no reply from %s", "x.example");
-	n = recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT);
+	n = fd >= 0 ? recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT) : -1;
 	CHECK(n > 0);
 	if (n > 0) {
 		b[n] = 0;
 		log_parse_local(b, (size_t)n, &r);
 		CHECK(r.pri == (LF_DAEMON << 3 | LS_WARNING));
 		CHECK_STR(r.app, "odi");
-		CHECK(atoi(r.procid) == (int)getpid());
+		CHECK(num(r.procid) == (int)getpid());
 		CHECK_STR(r.msgid, "ntp");
 		CHECK_STR(r.sd, "[gpon@1187710599 state=\"O5\"]");
 		CHECK_STR(r.msg, "no reply from x.example");
@@ -585,7 +599,12 @@ static void test_dns_wire(void)
 		b[o++] = 12;
 		o -= 4;
 		/* owner x.ntp.example.org */
-		memcpy(b + o + 4, "\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04", 10);
+		{
+			/* type A, class IN, TTL 60, length 4 */
+			static const unsigned char rr[10] = { 0, 1, 0, 1, 0, 0, 0, 0x3c, 0, 4 };
+
+			memcpy(b + o + 4, rr, sizeof(rr));
+		}
 		memcpy(b + o + 14, ip, 4);
 		CHECK(dns_answer(b, o + 18, 0x1234, "ntp.example.org", &a, &ttl) == DNS_NODATA);
 	}
@@ -641,9 +660,12 @@ static void test_dns_client(void)
 	size_t m;
 
 	memset(&sa, 0, sizeof(sa));
+	memset(&from, 0, sizeof(from));
 	sa.sin_family = AF_INET;
 	sa.sin_addr.s_addr = htonl(0x7f000001);
 	CHECK(srv >= 0 && bind(srv, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+	if (srv < 0)
+		return;
 	CHECK(getsockname(srv, (struct sockaddr *)&sa, &sl) == 0);
 	dns_init(&d);
 	d.srv[0] = 0x7f000001;
@@ -750,7 +772,11 @@ static void reply(unsigned char *p, const unsigned char orig[8], long long t2, l
 	p[1] = 2;
 	put32(p + 4, 0x00000800); /* root delay 1/32 s */
 	put32(p + 8, 0x00000400); /* root dispersion */
-	memcpy(p + 12, "\xc0\x00\x02\x01", 4);
+	{
+		static const unsigned char refid[4] = { 0xc0, 0x00, 0x02, 0x01 };
+
+		memcpy(p + 12, refid, sizeof(refid));
+	}
 	memcpy(p + 24, orig, 8);
 	us_to_ntp(t2, &s, &f);
 	put32(p + 32, s);
@@ -869,6 +895,9 @@ void test_clock(void)
 	struct tstate t;
 	long long now, v;
 
+	CHECK(o != NULL);
+	if (!o)
+		return;
 	/* the rate limit */
 	CHECK(!clock_should_save(TS_UNSYNCED, 1765879200, -1, 1));
 	CHECK(!clock_should_save(TS_UNSYNCED, 1765879200, -1, 0));
