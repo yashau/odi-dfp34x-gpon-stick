@@ -30,6 +30,10 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 /* Individual backends (exported for tests). 0 or -1. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+/* Does c force the host port's MAC (a host.speed/duplex/flow_control
+ * key not "auto")? */
+int port_forced(const struct cfg *c);
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
