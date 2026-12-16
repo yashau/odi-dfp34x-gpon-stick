@@ -1395,7 +1395,8 @@ static void test_import(void)
 	CHECK_STR(cfg_str(&c1, K("identity.mac")), "0a:0b:0c:0d:0e:0f");
 	CHECK_STR(cfg_str(&c1, K("identity.mac_key")), "a1b2c3");
 	CHECK_STR(cfg_str(&c1, K("identity.hw_version")), "R <1>");
-	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "sgmii-mac");
+	/* stock boa searches from any LAN_SDS_MODE: imported as auto */
+	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "auto");
 	CHECK_STR(cfg_str(&c1, K("omci.olt_mode")), "huawei");
 	CHECK_STR(cfg_list_item(&c1, K("omci.sw_version"), 0), "S1");
 	CHECK_STR(cfg_list_item(&c1, K("omci.sw_version"), 1), "S2");
