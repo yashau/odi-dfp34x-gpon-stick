@@ -165,6 +165,14 @@ Defaults are TOML values, as in `odi.toml`.
 | `pon.link_drop.grace` | integer | 1 to 3600 | `10` | live | seconds out of O5 before the host link is taken down |
 | `pon.link_drop.hold_down` | integer | 0 to 3600 | `30` | live | minimum seconds between host link changes (against flapping) |
 
+### [pon.recovery]
+
+| Key | Type | Values | Default | Applies | Description |
+|---|---|---|---|---|---|
+| `pon.recovery.enable` | bool | `true`, `false` | `false` | live | recover a PON stuck in O2..O4: restart omci_app, then reset the PON, backing off |
+| `pon.recovery.stall` | integer | 60 to 3600 | `300` | live | seconds in O2..O4 (with omci_app running) before the first recovery action |
+| `pon.recovery.max_backoff` | integer | 60 to 86400 | `3600` | live | cap on the doubling wait between recovery actions, seconds |
+
 ### [snmp]
 
 | Key | Type | Values | Default | Applies | Description |
@@ -198,6 +206,15 @@ Defaults are TOML values, as in `odi.toml`.
 | `ntp.servers` | list | 0 to 4 items of up to 80 bytes | `[]` | live | SNTP servers, host[:port], tried in turn; empty = no NTP |
 | `ntp.interval` | integer | 1 to 1440 | `30` | live | minutes between syncs after the first |
 | `ntp.step_ms` | integer | 1 to 3600000 | `128` | live | a larger offset steps the clock, a smaller one is slewed with adjtime |
+
+### [metrics]
+
+| Key | Type | Values | Default | Applies | Description |
+|---|---|---|---|---|---|
+| `metrics.enable` | bool | `true`, `false` | `false` | live | Prometheus /metrics over plain HTTP in odi daemon (read-only) |
+| `metrics.listen` | string | up to 15 bytes | `""` | live | address /metrics listens on; empty = all |
+| `metrics.port` | integer | 1 to 65535 | `9100` | live | TCP port of /metrics |
+| `metrics.allowed_sources` | list | 0 to 8 items of up to 18 bytes | `[]` | live | addresses or a.b.c.d/n allowed to scrape; empty = any |
 
 ### [system]
 

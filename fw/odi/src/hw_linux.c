@@ -15,6 +15,7 @@
 #include <string.h>
 #include <mtd/mtd-user.h>
 #include <sys/ioctl.h>
+#include <sys/msg.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -25,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "omci.h"
 #include "util.h"
 
 /*
@@ -386,6 +388,21 @@ static int lx_insmod(void *ctx, const char *path)
 	return rc;
 }
 
+static int lx_omci_send(void *ctx, const struct omci_msg *m)
+{
+	int q = msgget(OMCI_MSGQ_KEY, 0600), k;
+
+	(void)ctx;
+	if (q < 0)
+		return -errno;
+	for (k = 0; msgsnd(q, m, sizeof(*m) - sizeof(m->mtype), IPC_NOWAIT) < 0; k++) {
+		if (errno != EAGAIN || k == 3)
+			return -errno;
+		sleep_ms(100);
+	}
+	return 0;
+}
+
 static int lx_run(void *ctx, char *const argv[])
 {
 	pid_t c;
@@ -558,6 +575,7 @@ struct hw *hw_linux(void)
 	h.write_proc = lx_write_proc;
 	h.mgmt_set = lx_mgmt_set;
 	h.omci_restart = lx_omci_restart;
+	h.omci_send = lx_omci_send;
 	h.find_pid = lx_find_pid;
 	h.reboot = lx_reboot;
 	h.mount = lx_mount;

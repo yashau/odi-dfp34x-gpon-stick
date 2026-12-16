@@ -53,6 +53,10 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_STORM_EN_SET] = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
 	[RT_MAXPKT_SET] = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
 	[RT_PORT_ADMIN_SET] = { "rtk_port_adminEnable_set", 's', 11439, 260, 0 },
+	/* odi daemon's PON stall recovery: what stock boa does after a
+	 * PLOAM password or serial change (deActivate, then activate O1) */
+	[RT_GPON_DEACT] = { "rtk_gpon_deActivate", 's', 12520, 4, 0 },
+	[RT_GPON_ACT] = { "rtk_gpon_activate", 's', 12519, 4, 0 },
 	[RT_L2_AGING_SET] = { "rtk_l2_aging_set", 's', 10829, 516, 1 },
 	[RT_L2_LIMIT_SET] = { "rtk_l2_portLimitLearningCnt_set", 's', 10827, 516, 1 },
 	[RT_L2_LIMACT_SET] = { "rtk_l2_portLimitLearningCntAction_set", 's', 10828, 516, 1 },
@@ -410,6 +414,16 @@ void rt_enc_port_admin_set(uint8_t *buf, int port, int enable)
 	rt_enc(buf, RT_PORT_ADMIN_SET);
 	rt_put32(buf, (uint32_t)port);
 	rt_put32(buf + 0x18, (uint32_t)enable);
+}
+
+/* gpon_deActivate (953a8): a 4-byte buffer at sp+0x20, never written.
+ * gpon_activate (95454): initState stored at 0x30(sp), the buffer; stock
+ * boa calls it with 0 (41c48c: move a0,zero), after printing "GPON
+ * Activate again.". */
+void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state)
+{
+	rt_enc(buf, RT_GPON_ACT);
+	rt_put32(buf, init_state);
 }
 
 /* The largest learning limit, which the chip takes as "unlimited":

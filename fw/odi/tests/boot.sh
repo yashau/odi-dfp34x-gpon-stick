@@ -429,6 +429,24 @@ FAKE_PON=1 run 0 daemon --passes 5
 lacks 'set 11439' "$T/log"
 lacks 'host link' "$T/out"
 lacks 'gponDown' "$T/out"
+# PON stall recovery: no action before pon.recovery.stall (60 s at
+# least), the state for `odi show pon`, gone when the daemon stops
+run 0 show pon
+has '^recovery    (odi daemon not running)' "$T/out"
+run 0 set pon.recovery.enable true
+run 0 config apply
+: >"$T/log"
+FAKE_PON=3 run 0 daemon --passes 10
+lacks 'set 1252[09]\|omci_restart\|omci_send' "$T/log"
+lacks 'PON stuck' "$T/out"
+absent "$T/run/pon-recovery"
+# /metrics: off by default; opens its port when enabled
+lacks '/metrics' "$T/out"
+run 0 set metrics.enable true
+run 0 set metrics.port 39191
+run 0 config apply
+run 0 daemon --passes 2
+has '/metrics on tcp port 39191' "$T/out"
 
 # one daemon at a time
 reboot

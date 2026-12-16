@@ -14,6 +14,9 @@
  *               checks in a row, at most once a minute, never during a
  *               MAC trial (there its exit means mac_check failed and
  *               the confirm rolls back)
+ *   every 5 s   PON stall recovery: the ONU stuck in O2..O4 while
+ *               omci_app runs -> restart omci_app, then re-activate the
+ *               PON, the wait doubling (pon.recovery; events.h)
  *   every 10 s  storm control re-asserted if OMCI changed the port
  *               enables (switch.enforce_storm_control); the MAC table
  *               keys likewise (switch.enforce_mac_table: the 2C3's
@@ -21,7 +24,8 @@
  *   every 60 s  fake-hwclock: the clock saved once a day (clock.h)
  *   every pass  the status snapshot, events (syslog, SNMP traps) and the
  *               host link drop, outside the lock (snmp_agent.c); SNMP
- *               requests are answered as they come (poll)
+ *               requests and /metrics scrapes are answered as they
+ *               come (poll)
  *
  * The applied config is re-read only when applied.toml changes. The
  * hardware is touched only under the run-directory lock (skipped for a
@@ -44,7 +48,10 @@
 #include "ctl.h"
 #include "dns.h"
 #include "events.h"
+#include "guard.h"
 #include "logd.h"
+#include "metrics.h"
+#include "omci.h"
 #include "snmp_agent.h"
 #include "sntp.h"
 #include "util.h"
@@ -64,6 +71,8 @@ struct dstate {
 	long long last_restart;
 	int cdr_resets;  /* in the current no-sync episode */
 	int pon_state;   /* last seen, -1 unknown */
+	struct prec rec; /* PON stall recovery */
+	char rec_file[128];
 };
 
 static struct logd logs;
@@ -162,6 +171,82 @@ static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate 
 	d->omci_gone = 0;
 }
 
+static const char *const pr_names[] = { "none", "omci-restart", "pon-reset" };
+static const char *const prs_names[] = { "", "idle", "stalled", "recovering", "blocked", "disabled" };
+
+/* The recovery state for `odi show pon`; written only when it changes. */
+static void rec_publish(struct dstate *d)
+{
+	const struct prec *p = &d->rec;
+	char b[sizeof(d->rec_file)];
+
+	ev_stat.rec_state = p->state;
+	ev_stat.rec_attempt = p->attempt;
+	ev_stat.rec_next = p->next;
+	snprintf(b, sizeof(b), "state=%s attempt=%u actions=%u last=%s since=%lld next=%lld\n",
+		 prs_names[p->state], p->attempt, ev_stat.rec_actions, pr_names[ev_stat.rec_last],
+		 p->since, p->attempt ? p->next : -1LL);
+	if (strcmp(b, d->rec_file)) {
+		memcpy(d->rec_file, b, sizeof(b));
+		atomic_write(odi_path(P_RECOVERY), b, strlen(b));
+	}
+}
+
+int rec_blocked(const char *gpon_sn, const struct cstate *s, const struct gstate *g)
+{
+	return !gpon_sn || !*gpon_sn || (s->st == CS_TRIAL && s->mac) || (g && g->st == G_ARMED);
+}
+
+/* Stock boa's PON restart (2IY3 0x41a33c): rtk_gpon_deActivate, then
+ * system("omcicli mib reset"), then rtk_gpon_activate from O1. */
+void rec_pon_reset(const struct hw *h, FILE *o)
+{
+	uint8_t b[RT_BUF_MAX];
+	struct omci_msg m;
+	int rc;
+
+	rt_enc(b, RT_GPON_DEACT);
+	if (rt_do_set(&h->rt, RT_GPON_DEACT, b))
+		fprintf(o, "odi daemon: rtk_gpon_deActivate failed\n");
+	omci_mib_reset_msg(&m);
+	if ((rc = h->omci_send(h->ctx, &m)))
+		fprintf(o, "odi daemon: OMCI MIB reset not sent: %s\n", strerror(-rc));
+	rt_enc_gpon_activate(b, RT_GPON_INIT_O1);
+	if (rt_do_set(&h->rt, RT_GPON_ACT, b))
+		fprintf(o, "odi daemon: rtk_gpon_activate failed\n");
+}
+
+static void pass_recovery(const struct hw *h, struct dstate *d, const struct cstate *s, FILE *o)
+{
+	unsigned before = d->rec.attempt;
+	struct gstate g;
+	int blocked = rec_blocked(cfg_str(&ca, K("identity.gpon_sn")), s,
+				  guard_load(&g) == 0 ? &g : NULL);
+	int act = pr_step(&d->rec, (int)cfg_int(&ca, K("pon.recovery.enable")),
+			  ev_stat.pon_rc == 0 && ev_stat.pon_known, ev_stat.pon, ev_stat.omci_pid > 0,
+			  blocked, mono_now(), (unsigned)cfg_int(&ca, K("pon.recovery.stall")),
+			  (unsigned)cfg_int(&ca, K("pon.recovery.max_backoff")));
+
+	if (act == PR_OMCI) {
+		fprintf(o, "odi daemon: PON stuck in O%u: restarting omci_app (attempt %u)\n",
+			(unsigned)ev_stat.pon, d->rec.attempt);
+		apply_omci(&ca, h, o);
+		ev_stat.omci_planned++;
+	} else if (act == PR_PON) {
+		fprintf(o, "odi daemon: PON stuck in O%u: re-activating the PON (attempt %u)\n",
+			(unsigned)ev_stat.pon, d->rec.attempt);
+		rec_pon_reset(h, o);
+	} else if (act == PR_RECOVERED) {
+		fprintf(o, "odi daemon: PON back in O5 after %u recovery action%s\n", before,
+			before == 1 ? "" : "s");
+	}
+	if (act == PR_OMCI || act == PR_PON) {
+		ev_stat.rec_last = act;
+		ev_stat.rec_actions++;
+	}
+	rec_publish(d);
+}
+
 static void pass_storm(const struct hw *h, FILE *o)
 {
 	int n;
@@ -209,6 +294,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 				state_load(&s);
 			}
 			pass_omci(h, d, &s, o);
+			pass_recovery(h, d, &s, o);
 		}
 		if (n % 10 == 0) {
 			pass_storm(h, o);
@@ -261,7 +347,7 @@ static long long tick_ms(int passes)
 int odi_daemon(const struct hw *h, int passes, FILE *echo)
 {
 	struct dstate d;
-	struct pollfd pf[3 + DNS_MAX_NAMES + 2];
+	struct pollfd pf[3 + DNS_MAX_NAMES + 3]; /* + ntp, agent, metrics */
 	struct tstate t;
 	long long tick = tick_ms(passes), next;
 	char pid[16];
@@ -270,6 +356,7 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 
 	memset(&d, 0, sizeof(d));
 	d.pon_state = -1;
+	pr_init(&d.rec);
 	stop = 0;
 	signal(SIGTERM, on_term);
 	signal(SIGINT, on_term);
@@ -308,8 +395,10 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 			pf[np].events = POLLIN;
 			pf[np++].revents = 0;
 		}
-		if (poll(pf, (nfds_t)np, next > now ? (int)(next - now) : 0) > 0)
+		metrics_pollfd(&pf[np]); /* last, and not input()'s: fd -1 when none */
+		if (poll(pf, (nfds_t)np + 1, next > now ? (int)(next - now) : 0) > 0)
 			input(h, pf, np);
+		metrics_io(&pf[np]);
 		if ((now = mono_ms()) >= next) {
 			pass(h, &d, n++, o);
 			next += tick;
@@ -319,6 +408,7 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 		logd_forward(&logs, &dns, mono_ms());
 	}
 	agent_stop(h, o);
+	unlink(odi_path(P_RECOVERY));
 	unlink(odi_path(P_DAEMONPID));
 	fprintf(o, "odi daemon: stopped\n");
 	fclose(o);

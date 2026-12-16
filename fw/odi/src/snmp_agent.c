@@ -18,6 +18,7 @@
 #include "events.h"
 #include "fw.h"
 #include "log.h"
+#include "metrics.h"
 #include "show.h"
 #include "snmp_mib.h"
 #include "util.h"
@@ -42,6 +43,7 @@ static char fw_version[40];
 static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(fw_version)];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
+static struct metrics_in min;
 
 /* Registry indices, looked up once. */
 static int k_enable, k_comm, k_listen, k_port, k_src, k_name, k_loc, k_contact, k_recv, k_repeat,
@@ -402,6 +404,21 @@ static void report(const struct ev *ev, unsigned grace)
 		log_sd(sd, sizeof(sd), "hostLinkRestored", LOG_SD_END);
 		odi_log(LS_NOTICE, "hostLinkRestored", sd, "host link restored");
 		break;
+	case TRAP_PON_RECOVERY: {
+		char v3[24], v4[24];
+
+		snprintf(v1, sizeof(v1), "%u", (unsigned)ev->repeat);
+		snprintf(v2, sizeof(v2), "%u", (unsigned)s->pon);
+		snprintf(v3, sizeof(v3), "%lld", s->rec_next - s->t);
+		snprintf(v4, sizeof(v4), "%s", ev->arg == PR_PON ? "ponReset" : "omciRestart");
+		log_sd(sd, sizeof(sd), "ponRecovery", "action", v4, "attempt", v1, "state", v2,
+		       "next", v3, LOG_SD_END);
+		odi_log(LS_ERR, "ponRecovery", sd,
+			"PON stuck in O%u: %s (attempt %u, next in %s s)", (unsigned)s->pon,
+			ev->arg == PR_PON ? "PON re-activated" : "omci_app restarted",
+			(unsigned)ev->repeat, v3);
+		break;
+	}
 	default: /* TRAP_N or out of range: not a notification */ break;
 	}
 }
@@ -481,6 +498,11 @@ void agent_start(const struct hw *h, FILE *o)
 	fw_version[strcspn(fw_version, "\r\n")] = 0;
 	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, *fw_version ? fw_version : "unknown");
 	banks();
+	memset(&min, 0, sizeof(min));
+	min.st = &ev_stat;
+	min.odi_version = ODI_VERSION;
+	min.fw_version = fw_version;
+	min.octets = octets;
 	/* A daemon that died with the host link down must not leave it so. */
 	if (ev_port_admin_get(&ro, &en) == 0 && !en) {
 		fprintf(o, "odi daemon: the host link was left down; bringing it up\n");
@@ -496,6 +518,8 @@ void agent_pass(const struct hw *h, int pass, const struct cstate *s, int reload
 	int act;
 
 	sock_sync(o);
+	min.uptime = (now_ms() - start_ms) / 1000;
+	metrics_sync(o, &min);
 	ev_collect(&ro, &ev_stat, pass, now, ticks());
 	if (pass % 300 == 0)
 		banks();
@@ -539,4 +563,5 @@ void agent_stop(const struct hw *h, FILE *o)
 		ev_port_admin(h, 1);
 	}
 	sock_close();
+	metrics_stop();
 }

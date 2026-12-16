@@ -543,6 +543,8 @@ both	odi	SNMP agent (v2c, read-only)	a	snmp.enable,snmp.community,snmp.listen,sn
 both	odi	SNMP system group	a	snmp.sys_name,snmp.sys_location,snmp.sys_contact	-	-	-	-	-	-	new firmware (SNMP)
 both	odi	event traps (GPON, alarms, OMCI app, config, RX power)	a	snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low	-	-	-	-	-	-	new firmware (SNMP); events also go to the log (odi_log)
 both	odi	host link drop while the PON is down	a	pon.link_drop.enable,pon.link_drop.grace,pon.link_drop.hold_down	-	-	-	-	-	-	new firmware: router WAN failover
+both	odi	PON stall recovery (stuck in O2..O4: omci_app restart, PON re-activation, backoff)	a	pon.recovery.enable,pon.recovery.stall,pon.recovery.max_backoff	-	-	-	-	-	-	new firmware (PON health)
+both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.listen,metrics.port,metrics.allowed_sources	-	-	-	-	-	-	new firmware (PON health)
 2iy3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (also writes register 0x021808 = 0x70e0, which odi does not: backend gap); status page 1000Mbps
 2c3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (+ the same register write); no speed shown by the 2C3 boa
 2iy3	serdes	LAN_SDS_MODE 2	b	host.sds_mode:mode2	enum value	adds mode2 (LAN_SDS_MODE 2)	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	no evidence in the 2IY3 rootfs; unconfirmed, for the stick tester
@@ -697,7 +699,7 @@ both	rtdrv	rtk_gpio_mode_get	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): dr
 both	rtdrv	rtk_gpio_mode_set	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config
 both	rtdrv	rtk_gpio_state_get	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config
 both	rtdrv	rtk_gpio_state_set	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config
-both	rtdrv	rtk_gpon_activate	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
+both	rtdrv	rtk_gpon_activate	a	pon.recovery.enable	-	-	-	-	-	-	PON stall recovery: re-activation from O1, as stock boa does after a PLOAM password or serial change; unverified on a stick
 both	rtdrv	rtk_gpon_aesKeySwitch_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_alarmStatus_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon, SNMP ODI-MIB odiGpon)
 both	rtdrv	rtk_gpon_autoBoh_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
@@ -711,7 +713,7 @@ both	rtdrv	rtk_gpon_broadcastPass_get	c	-	-	-	-	-	-	-	GPON state/counters (odi s
 both	rtdrv	rtk_gpon_broadcastPass_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_dbruBlockSize_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_dbruBlockSize_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
-both	rtdrv	rtk_gpon_deActivate	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
+both	rtdrv	rtk_gpon_deActivate	a	pon.recovery.enable	-	-	-	-	-	-	PON stall recovery: re-activation from O1, as stock boa does after a PLOAM password or serial change; unverified on a stick
 both	rtdrv	rtk_gpon_debug_set	d	-	-	-	-	-	-	-	test/debug; forcing the laser can disturb every ONU on the PON
 both	rtdrv	rtk_gpon_deinitial	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_devInfo_show	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)

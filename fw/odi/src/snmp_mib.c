@@ -24,6 +24,8 @@ enum {
 	G_SYNC,
 	G_INOCT,
 	G_OUTOCT,
+	G_RECSTATE,
+	G_RECACTIONS,
 	O_TEMP,
 	O_VOLT,
 	O_BIAS,
@@ -42,7 +44,9 @@ enum {
 	S_CFGEVENTTIME,
 	S_LINKDROP,
 	E_ALARM,
-	E_REPEAT /* accessible-for-notify: in traps only */
+	E_REPEAT,
+	E_ACTION,
+	E_ATTEMPT /* accessible-for-notify: in traps only */
 };
 
 /* pfx 0: system (1.3.6.1.2.1.1.a.0); 1: odiObjects (PEN.1.a.b.0). */
@@ -62,6 +66,7 @@ static const struct ent tab[] = {
 	{ 1, 1, 11, G_OLTMODE },     { 1, 1, 12, G_SERIAL },
 	{ 1, 1, 13, G_SD },          { 1, 1, 14, G_SYNC },
 	{ 1, 1, 15, G_INOCT },       { 1, 1, 16, G_OUTOCT },
+	{ 1, 1, 17, G_RECSTATE },    { 1, 1, 18, G_RECACTIONS },
 	{ 1, 2, 1, O_TEMP },         { 1, 2, 2, O_VOLT },
 	{ 1, 2, 3, O_BIAS },         { 1, 2, 4, O_TX },
 	{ 1, 2, 5, O_RX },           { 1, 3, 1, S_VERSION },
@@ -173,6 +178,12 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 		v_uint(v, SNMP_GAUGE32, (uint64_t)(s->t - s->pon_since) & 0xffffffffu);
 		break;
 	case G_LASTCHANGE: v_uint(v, SNMP_TIMETICKS, s->pon_change); break;
+	case G_RECSTATE:
+		if (!s->rec_state)
+			return -1;
+		v_int(v, s->rec_state);
+		break;
+	case G_RECACTIONS: v_uint(v, SNMP_COUNTER32, s->rec_actions); break;
 	case G_OLTMODE: v_int(v, c->olt_mode); break;
 	case G_SERIAL: v_str(v, c->gpon_sn); break;
 	case G_SD:
@@ -371,17 +382,18 @@ static const uint8_t trap_objs[TRAP_N][2] = {
 	[TRAP_RX_NORMAL] = { O_RX, 0 },
 	[TRAP_LINK_DROPPED] = { G_STATE, 0 },
 	[TRAP_LINK_RESTORED] = { G_STATE, 0 },
+	[TRAP_PON_RECOVERY] = { E_ACTION, E_ATTEMPT }, /* ev->repeat is the attempt */
 };
 
 static void obj_oid(int id, struct snmp_oid *o)
 {
 	int k;
 
-	if (id == E_ALARM || id == E_REPEAT) {
+	if (id >= E_ALARM) {
 		set_oid(o, odi_pfx, 7);
 		o->a[o->n++] = 1;
 		o->a[o->n++] = 4;
-		o->a[o->n++] = id == E_ALARM ? 1 : 2;
+		o->a[o->n++] = (uint32_t)(id - E_ALARM + 1);
 		o->a[o->n++] = 0;
 		return;
 	}
@@ -429,10 +441,13 @@ size_t snmp_trap(uint8_t *out, size_t cap, const struct mib_ctx *c, const struct
 			if (!id)
 				continue;
 			obj_oid(id, &o);
-			if (id == E_ALARM)
+			if (id == E_ALARM || id == E_ACTION)
 				v_int(&v, ev->arg);
-			else if (id == E_REPEAT)
+			else if (id == E_ATTEMPT)
 				v_uint(&v, SNMP_GAUGE32, ev->repeat);
+			else if (id == E_REPEAT)
+				v_uint(&v, SNMP_GAUGE32,
+				       ev->trap == TRAP_PON_RECOVERY ? 0 : ev->repeat);
 			else if (get(id, c, &v))
 				v.type = SNMP_NULL; /* unreadable now: still say which */
 			bad |= snmp_enc_vb(&e, &o, &v);

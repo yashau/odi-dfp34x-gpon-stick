@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../src/omci.h"
 #include "../src/ubootenv.h"
 #include "../src/util.h"
 
@@ -297,6 +298,13 @@ static int fk_omci_restart(void *ctx, char *const argv[],
 	return 0;
 }
 
+static int fk_omci_send(void *ctx, const struct omci_msg *m)
+{
+	(void)ctx;
+	logf_("omci_send mtype %ld type %u len %u cmd %u", m->mtype, m->type, m->len, m->data[0]);
+	return 0;
+}
+
 static int fk_find_pid(void *ctx, const char *comm)
 {
 	const char *e = getenv("FAKE_OMCI");
@@ -479,6 +487,7 @@ struct hw *fake_hw(void)
 	h.write_proc = fk_write_proc;
 	h.mgmt_set = fk_mgmt_set;
 	h.omci_restart = fk_omci_restart;
+	h.omci_send = fk_omci_send;
 	h.find_pid = fk_find_pid;
 	h.reboot = fk_reboot;
 	h.mount = fk_mount;
