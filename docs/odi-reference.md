@@ -112,7 +112,7 @@ Defaults are TOML values, as in `odi.toml`.
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear port |
+| `ssh.port` | integer | 1 to 65535 | `2222` | reboot + confirm | dropbear port |
 | `ssh.authorized_keys` | list | 0 to 16 items of up to 1024 bytes | `[]` | live + confirm | keys allowed to log in, besides the ones built into the image |
 
 ### [switch.storm_control]
