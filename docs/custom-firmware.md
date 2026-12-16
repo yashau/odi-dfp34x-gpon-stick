@@ -2158,6 +2158,21 @@ Settled for the trial guard, logging and time:
     shown). The count is read from `odi.toml` at boot; when that file does
     not parse, the default 3 holds, not 0, so a broken config cannot switch
     safe mode off ([Safe mode](#safe-mode)).
+28. **`odi init` makes stock's unknown IPv4 multicast flood writes.** Last
+    in its switch setup, the 2IY3's stock `startup` runs `diag l2-table set
+    lookup-miss port 2 ip-mcast action flood-in-vlan`, then `port 0`
+    (402f34, 402f48). Its `diag` maps that to
+    `rtk_l2_portLookupMissAction_set(port, 0, 0)`: type 0 is ip-mcast,
+    action 0 is forward, which floods in the VLAN (opt 10832, 516 bytes;
+    port at 0x34, type at 0x3c, action at 0x40; the two sticks' wrappers
+    are identical). `odi init` makes the same two calls after the laser
+    pins. Without them, whatever RG or OMCI set for unknown IPv4 multicast
+    stays, and traffic that relies on flooding (IPv4 multicast without
+    snooping) could stop at the bridge. `librtk.so`'s own copy of the
+    switch init sets forward too, but the kernel's init is not in the dumps.
+    The 2C3's `startup` does something different (port 2 only, forward or
+    drop from its IGMP snooping setting), so the write is the 2IY3's. A
+    failed write is an init failure.
 
 ## Building
 
