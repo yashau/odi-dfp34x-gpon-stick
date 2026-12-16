@@ -158,9 +158,10 @@ static int all_of(const char *s, size_t min, size_t max, const char *set)
 /* key = "string" or key = integer, one per line; '#' comments. */
 int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *err, size_t cap)
 {
-	static const char *const keys[] = { "device", "version", "commit", "build_time",
-					    "payload_sha256", "image_size", "image_sha256",
-					    "partition_size", "padded_md5", NULL };
+	static const char *const keys[] = {
+		"device",     "version",      "commit",         "build_time", "payload_sha256",
+		"image_size", "image_sha256", "partition_size", "padded_md5", NULL
+	};
 	char line[256], seen[9] = { 0 }, *v[9] = { 0 }, val[9][80];
 	FILE *f = fopen(path, "r");
 	int ln = 0, k, need = sidecar ? 9 : 5;
@@ -203,7 +204,7 @@ int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *er
 			fclose(f);
 			return -1;
 		}
-		strcpy(val[k], val_s);
+		snprintf(val[k], sizeof(val[k]), "%s", val_s); /* fits: checked above */
 		v[k] = val[k];
 	}
 	fclose(f);
@@ -213,23 +214,24 @@ int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *er
 			return -1;
 		}
 	if (!all_of(v[0], 1, sizeof(m->device) - 1, "abcdefghijklmnopqrstuvwxyz" DIGITS "-") ||
-	    !all_of(v[1], 1, 64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" DIGITS "._+-") ||
-	    !all_of(v[2], 40, 40, HEX) || !all_of(v[3], 1, 12, DIGITS) ||
-	    !all_of(v[4], 64, 64, HEX) ||
+	    !all_of(v[1], 1, 64,
+		    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" DIGITS "._+-") ||
+	    !all_of(v[2], 40, 40, HEX) || !all_of(v[3], 1, 12, DIGITS) || !all_of(v[4], 64, 64, HEX) ||
 	    (sidecar && (!all_of(v[5], 1, 9, DIGITS) || !all_of(v[6], 64, 64, HEX) ||
 			 !all_of(v[7], 1, 9, DIGITS) || !all_of(v[8], 32, 32, HEX)))) {
 		snprintf(err, cap, "%s: a value is malformed", path);
 		return -1;
 	}
-	strcpy(m->device, v[0]);
-	strcpy(m->version, v[1]);
-	strcpy(m->commit, v[2]);
+	/* the lengths were checked above: these never truncate */
+	snprintf(m->device, sizeof(m->device), "%s", v[0]);
+	snprintf(m->version, sizeof(m->version), "%s", v[1]);
+	snprintf(m->commit, sizeof(m->commit), "%s", v[2]);
 	m->build_time = strtoll(v[3], NULL, 10);
-	strcpy(m->payload, v[4]);
+	snprintf(m->payload, sizeof(m->payload), "%s", v[4]);
 	if (sidecar) {
 		m->image_size = strtoul(v[5], NULL, 10);
 		m->part_size = strtoul(v[7], NULL, 10);
-		strcpy(m->md5, v[8]);
+		snprintf(m->md5, sizeof(m->md5), "%s", v[8]);
 	}
 	return 0;
 }
@@ -327,8 +329,10 @@ int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 		goto out;
 	}
 	if (m->part_size != size || m->image_size > size || !m->image_size) {
-		fprintf(o, "odi: the image (%lu bytes) was built for a %lu-byte partition; mtd%d has "
-			   "%lu bytes; nothing written\n", m->image_size, m->part_size, b.rmtd[t], size);
+		fprintf(o,
+			"odi: the image (%lu bytes) was built for a %lu-byte partition; mtd%d has "
+			"%lu bytes; nothing written\n",
+			m->image_size, m->part_size, b.rmtd[t], size);
 		goto out;
 	}
 	/* Stream: one erase block in, erase, write. */
