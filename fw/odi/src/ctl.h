@@ -34,7 +34,7 @@ int write_cfg(int which, const struct cfg *c);
 void state_load(struct cstate *s);
 int state_save(const struct cstate *s);
 /* Carry out confirm actions; 0 or the number of failures. */
-int run_actions(struct cstate *s, unsigned act, FILE *o);
+int run_actions(const struct cstate *s, unsigned act, FILE *o);
 int do_rollback(FILE *o);
 /* One confirm check (MAC check, then deadline). */
 int do_tick(FILE *o);

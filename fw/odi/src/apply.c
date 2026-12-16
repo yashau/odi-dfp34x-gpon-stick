@@ -2,6 +2,7 @@
 #include "apply.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "omci.h"
@@ -69,8 +70,12 @@ static int port_listed(const struct cfg *c, const char *name)
  * the enable. Port 1 is left alone. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 {
-	static const struct { int port; const char *name; } ports[] = {
-		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	static const struct {
+		int port;
+		const char *name;
+	} ports[] = {
+		{ RT_PORT_LAN, "lan" },
+		{ RT_PORT_PON, "pon" },
 	};
 	uint32_t rate[NSTORM], meters, nmeter = 0, mrate[NSTORM];
 	int midx[NSTORM], mode = !strcmp(cfg_str(c, K("switch.storm_control.unit")), "pps");
@@ -136,8 +141,12 @@ int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 
 int storm_drift(const struct cfg *c, const struct rtio *ro)
 {
-	static const struct { int port; const char *name; } ports[] = {
-		{ RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" },
+	static const struct {
+		int port;
+		const char *name;
+	} ports[] = {
+		{ RT_PORT_LAN, "lan" },
+		{ RT_PORT_PON, "pon" },
 	};
 	uint8_t buf[RT_BUF_MAX];
 	int p, t, n = 0;
@@ -176,6 +185,197 @@ int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 	return 0;
 }
 
+static int l2_differs(const struct cfg *from, const struct cfg *to, const char *key)
+{
+	return !from || !cfg_key_equal(from, to, K(key));
+}
+
+/* The chip's own ageing (0.1 s) and flush enable, from P_L2CHIP. */
+static int l2_chip(uint32_t *aging, uint32_t *flush, FILE *out)
+{
+	FILE *f = fopen(odi_path(P_L2CHIP), "r");
+	char line[32], *p = NULL, *e = NULL;
+	int n = 0;
+
+	if (f) {
+		if (fgets(line, sizeof(line), f)) {
+			*aging = (uint32_t)strtoul(line, &p, 10);
+			*flush = (uint32_t)strtoul(p, &e, 10);
+			n = p != line && e != p && *e == '\n' ? 2 : 0;
+		}
+		fclose(f);
+	}
+	if (n != 2)
+		fprintf(out,
+			"  the chip's own MAC table values were not read at boot (%s); "
+			"a reboot returns to them\n",
+			odi_path(P_L2CHIP));
+	return n == 2 ? 0 : -1;
+}
+
+int apply_l2(const struct cfg *from, const struct cfg *to, const struct rtio_rw *rt, FILE *out)
+{
+	long long age = cfg_int(to, K("switch.aging"));
+	long long lim = cfg_int(to, K("switch.learning_limit"));
+	int act = enum_index(en_limit_action, cfg_str(to, K("switch.learning_limit_action")));
+	int fl = enum_index(en_chip_onoff, cfg_str(to, K("switch.flush_on_link_down")));
+	uint8_t buf[RT_BUF_MAX];
+	uint32_t chip_age = 0, chip_flush = 0, max;
+	char rec[32];
+	int rc, n;
+
+	if (!from) {
+		rt_enc(buf, RT_L2_AGING_GET);
+		if ((rc = rt_do_get(&rt->ro, RT_L2_AGING_GET, buf)))
+			return rtfail(out, "rtk_l2_aging_get", rc);
+		chip_age = rt_dec_l2_aging(buf);
+		rt_enc(buf, RT_L2_FLUSH_GET);
+		if ((rc = rt_do_get(&rt->ro, RT_L2_FLUSH_GET, buf)))
+			return rtfail(out, "rtk_l2_flushLinkDownPortAddrEnable_get", rc);
+		chip_flush = rt_dec_l2_flush(buf);
+		n = snprintf(rec, sizeof(rec), "%u %u\n", chip_age, chip_flush);
+		if (atomic_write(odi_path(P_L2CHIP), rec, (size_t)n) < 0) {
+			fprintf(out, "  %s: %s\n", odi_path(P_L2CHIP), strerror(errno));
+			return -1;
+		}
+	}
+	if (l2_differs(from, to, "switch.aging") && (from || age)) {
+		if (!age && l2_chip(&chip_age, &chip_flush, out))
+			return -1;
+		rt_enc_l2_aging_set(buf, age ? (uint32_t)age * 10 : chip_age);
+		if ((rc = rt_do_set(rt, RT_L2_AGING_SET, buf)))
+			return rtfail(out, "rtk_l2_aging_set", rc);
+		if (age)
+			fprintf(out, "  MAC ageing %lld s\n", age);
+		else
+			fprintf(out, "  MAC ageing back to the chip's own\n");
+	}
+	/* the action matters only under a limit */
+	if ((l2_differs(from, to, "switch.learning_limit") ||
+	     (lim && l2_differs(from, to, "switch.learning_limit_action"))) &&
+	    (from || lim)) {
+		max = (uint32_t)lim;
+		if (!lim) { /* unlimited, as OMCI sets it: the chip maximum, forward */
+			rt_enc(buf, RT_DEVINFO);
+			if ((rc = rt_do_get(&rt->ro, RT_DEVINFO, buf)))
+				return rtfail(out, "rtk_switch_deviceInfo_get", rc);
+			max = rt_dec_devinfo_learn_max(buf);
+			if (!max || max > 65535) {
+				fprintf(out,
+					"  the chip's learning maximum reads %u: "
+					"learning limit left as it is\n",
+					max);
+				return -1;
+			}
+			act = RT_LIMACT_FORWARD;
+		}
+		rt_enc_l2_limit_set(buf, RT_PORT_LAN, max);
+		if ((rc = rt_do_set(rt, RT_L2_LIMIT_SET, buf)))
+			return rtfail(out, "rtk_l2_portLimitLearningCnt_set", rc);
+		rt_enc_l2_limact_set(buf, RT_PORT_LAN, act);
+		if ((rc = rt_do_set(rt, RT_L2_LIMACT_SET, buf)))
+			return rtfail(out, "rtk_l2_portLimitLearningCntAction_set", rc);
+		if (lim)
+			fprintf(out, "  learning limit %lld on lan, then %s\n", lim,
+				en_limit_action[act]);
+		else
+			fprintf(out, "  learning limit off on lan (chip maximum %u)\n", max);
+	}
+	if (l2_differs(from, to, "switch.flush_on_link_down") && (from || fl)) {
+		if (!fl && l2_chip(&chip_age, &chip_flush, out))
+			return -1;
+		rt_enc_l2_flush_set(buf, fl ? fl == 1 : (int)chip_flush);
+		if ((rc = rt_do_set(rt, RT_L2_FLUSH_SET, buf)))
+			return rtfail(out, "rtk_l2_flushLinkDownPortAddrEnable_set", rc);
+		fprintf(out, "  flush on link down %s\n",
+			cfg_str(to, K("switch.flush_on_link_down")));
+	}
+	return 0;
+}
+
+int port_forced(const struct cfg *c)
+{
+	return strcmp(cfg_str(c, K("host.speed")), "auto") ||
+	       strcmp(cfg_str(c, K("host.duplex")), "auto") ||
+	       strcmp(cfg_str(c, K("host.flow_control")), "auto");
+}
+
+/* host.speed/duplex/flow_control: all auto = the MAC is not forced
+ * (stock never forces it); otherwise read-modify-write of the forced
+ * ability (as the 2C3 diag's `port set mac-force` does), link up and
+ * no N-way, then force on. */
+int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
+{
+	static const uint32_t speeds[] = { RT_SPEED_1000, RT_SPEED_1000, RT_SPEED_100, RT_SPEED_10 };
+	const char *fc = cfg_str(c, K("host.flow_control"));
+	uint8_t buf[RT_BUF_MAX];
+	struct rt_macab m;
+	int rc, sp;
+
+	if (!port_forced(c)) {
+		rt_enc_macforce_st_set(buf, RT_PORT_LAN, 0);
+		if ((rc = rt_do_set(rt, RT_MACFORCE_ST_SET, buf)))
+			return rtfail(out, "rtk_port_macForceAbilityState_set", rc);
+		fprintf(out, "  host port not forced (auto)\n");
+		return 0;
+	}
+	rt_enc_macforce_get(buf, RT_PORT_LAN);
+	if ((rc = rt_do_get(&rt->ro, RT_MACFORCE_GET, buf)))
+		return rtfail(out, "rtk_port_macForceAbility_get", rc);
+	rt_dec_macforce(buf, &m);
+	sp = enum_index(en_host_speed, cfg_str(c, K("host.speed")));
+	m.w[RT_MA_SPEED] = speeds[sp < 0 ? 0 : sp];
+	m.w[RT_MA_DUPLEX] = strcmp(cfg_str(c, K("host.duplex")), "half") != 0;
+	if (strcmp(fc, "auto"))
+		m.w[RT_MA_TXFC] = m.w[RT_MA_RXFC] = !strcmp(fc, "on");
+	m.w[RT_MA_LINK] = 1;
+	m.w[RT_MA_NWAY] = 0;
+	rt_enc_macforce_set(buf, RT_PORT_LAN, &m);
+	if ((rc = rt_do_set(rt, RT_MACFORCE_SET, buf)))
+		return rtfail(out, "rtk_port_macForceAbility_set", rc);
+	rt_enc_macforce_st_set(buf, RT_PORT_LAN, 1);
+	if ((rc = rt_do_set(rt, RT_MACFORCE_ST_SET, buf)))
+		return rtfail(out, "rtk_port_macForceAbilityState_set", rc);
+	fprintf(out, "  host port forced: %s Mb/s %s duplex, pause %s (ABI unverified)\n",
+		sp <= 1 ? "1000" : en_host_speed[sp], m.w[RT_MA_DUPLEX] ? "full" : "half",
+		m.w[RT_MA_TXFC] ? "on" : "off");
+	return 0;
+}
+
+int l2_drift(const struct cfg *c, const struct rtio *ro)
+{
+	long long age = cfg_int(c, K("switch.aging"));
+	long long lim = cfg_int(c, K("switch.learning_limit"));
+	int act = enum_index(en_limit_action, cfg_str(c, K("switch.learning_limit_action")));
+	int fl = enum_index(en_chip_onoff, cfg_str(c, K("switch.flush_on_link_down")));
+	uint8_t buf[RT_BUF_MAX];
+	int n = 0;
+
+	if (age) {
+		rt_enc(buf, RT_L2_AGING_GET);
+		if (rt_do_get(ro, RT_L2_AGING_GET, buf))
+			return -1;
+		n += rt_dec_l2_aging(buf) != (uint32_t)age * 10;
+	}
+	if (lim) {
+		rt_enc_l2_limit_get(buf, RT_L2_LIMIT_GET, RT_PORT_LAN);
+		if (rt_do_get(ro, RT_L2_LIMIT_GET, buf))
+			return -1;
+		n += rt_dec_l2_limit(buf) != (uint32_t)lim;
+		rt_enc_l2_limit_get(buf, RT_L2_LIMACT_GET, RT_PORT_LAN);
+		if (rt_do_get(ro, RT_L2_LIMACT_GET, buf))
+			return -1;
+		n += rt_dec_l2_limact(buf) != (uint32_t)act;
+	}
+	if (fl) {
+		rt_enc(buf, RT_L2_FLUSH_GET);
+		if (rt_do_get(ro, RT_L2_FLUSH_GET, buf))
+			return -1;
+		n += rt_dec_l2_flush(buf) != (uint32_t)(fl == 1);
+	}
+	return n;
+}
+
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out)
 {
 	struct mgmt m;
@@ -185,8 +385,10 @@ int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw
 	m.ifname = "br0";
 	m.vlan = (int)cfg_int(to, K("management.vlan"));
 	m.old_vlan = (int)cfg_int(from, K("management.vlan"));
-	if (parse_cidr(cfg_str(to, K("management.address")), &m.addr, &m.prefix))
-		return fprintf(out, "  management.address is invalid\n"), -1;
+	if (parse_cidr(cfg_str(to, K("management.address")), &m.addr, &m.prefix)) {
+		fprintf(out, "  management.address is invalid\n");
+		return -1;
+	}
 	if (*cfg_str(to, K("management.gateway")))
 		parse_ipv4(cfg_str(to, K("management.gateway")), &m.gateway);
 	if (hw->mgmt_set(hw->ctx, &m, err, sizeof(err))) {
@@ -219,8 +421,10 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 		const char *s = cfg_list_item(c, k, i);
 		size_t n = strlen(s);
 
-		if (o + n + 1 > sizeof(buf))
-			return fprintf(out, "  authorized_keys too large\n"), -1;
+		if (o + n + 1 > sizeof(buf)) {
+			fprintf(out, "  authorized_keys too large\n");
+			return -1;
+		}
 		memcpy(buf + o, s, n);
 		o += n;
 		buf[o++] = '\n';
@@ -234,11 +438,65 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 	return 0;
 }
 
+/* A copy someone marked "# DEBUG_MODE=<non-zero>" is kept, as stock
+ * runomci.sh does. */
+static int debug_copy(int which)
+{
+	char line[128];
+	const char *p;
+	FILE *f = fopen(odi_path(which), "r");
+	int keep = 0;
+
+	if (!f)
+		return 0;
+	while (!keep && fgets(line, sizeof(line), f))
+		if ((p = strstr(line, "DEBUG_MODE=")))
+			keep = p[11] && p[11] != '0' && p[11] != '\n';
+	fclose(f);
+	return keep;
+}
+
+static int put_file(int which, const char *data, size_t n, FILE *out)
+{
+	if (debug_copy(which)) {
+		fprintf(out, "  %s has DEBUG_MODE set: kept\n", odi_path(which));
+		return 0;
+	}
+	if (n == (size_t)-1) {
+		fprintf(out, "  %s: too large\n", odi_path(which));
+		return -1;
+	}
+	if (atomic_write(odi_path(which), data, n) < 0) {
+		fprintf(out, "  %s: %s\n", odi_path(which), strerror(errno));
+		return -1;
+	}
+	return 0;
+}
+
+int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out)
+{
+	/* the image's file (8 KB on stock) plus up to 32 lines of 160 */
+	static char buf[12288 + 32 * 168];
+	enum { IMG_MAX = 12288 };
+	int bad = put_file(P_OMCI_OPT, buf, omci_render_opt(c, buf, sizeof(buf)), out) != 0;
+	long n = hw->read_file(hw->ctx, ODI_OMCI_MIB_IMAGE, buf, IMG_MAX);
+
+	if (n < 0 || n == IMG_MAX) {
+		fprintf(out, "  %s: %s\n", ODI_OMCI_MIB_IMAGE,
+			n < 0 ? strerror((int)-n) : "too large");
+		return -1;
+	}
+	bad += put_file(P_OMCI_MIB, buf, omci_render_mib(c, buf, (size_t)n, sizeof(buf)), out) != 0;
+	return bad ? -1 : 0;
+}
+
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
 {
 	struct omci_argv a;
 	char err[160];
 
+	if (apply_omci_files(c, hw, out))
+		return -1;
 	if (omci_build_argv(c, &a, err, sizeof(err))) {
 		fprintf(out, "  omci_app: %s\n", err);
 		return -1;
@@ -261,6 +519,10 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		bad += apply_storm(to, &hw->rt, out) != 0;
 	if (HAS(BK_MAXFRAME))
 		bad += apply_maxframe(to, &hw->rt, out) != 0;
+	if (HAS(BK_L2))
+		bad += apply_l2(from, to, &hw->rt, out) != 0;
+	if (HAS(BK_PORT))
+		bad += apply_port(to, &hw->rt, out) != 0;
 	if (HAS(BK_SSHKEYS))
 		bad += apply_sshkeys(to, out) != 0;
 	if (HAS(BK_MGMT))

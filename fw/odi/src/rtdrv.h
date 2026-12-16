@@ -5,9 +5,13 @@
  *
  * Every offset below was read from the stock V1.1.4-250620 librtk.so
  * disassembly (the wrapper's stores before the call and loads after
- * it). A call counts as verified only when `odi probe` on a live stick
- * returned what `diag` shows for the same thing; until then `verified`
- * is 0 and `odi show` marks its values "unverified".
+ * it). A call is `verified` when the stock binaries settle it on both
+ * sticks: the same option, length and layout in each stick's librtk.so,
+ * and each stick's own stock diag issuing the call through it (so that
+ * stick's kernel handles it; the dumps hold no kernel image). A call
+ * that fails this on either stick stays 0, its table entry says why,
+ * and `odi show` marks its values "unverified" until `odi probe` on a
+ * stick of that kind matches diag.
  *
  * The stick is big-endian MIPS: every field is a big-endian 32-bit word
  * (the u64 counter is two of them, high word first). The encoders write
@@ -35,14 +39,49 @@ struct rtio_rw {
 
 enum rt_call {
 	/* gets */
-	RT_PON_STATUS, RT_ALARM, RT_SERIAL, RT_PON_MODE, RT_LINK, RT_TRCV,
-	RT_STAT_GET, RT_PVID_GET, RT_METER_GET, RT_METER_MODE_GET,
-	RT_STORM_PORT_GET, RT_STORM_IDX_GET, RT_STORM_EN_GET, RT_MAXPKT_GET,
-	RT_DEVINFO, RT_RG_INIT_GET, RT_RG_INTF_FIND, RT_PORT_ADMIN_GET,
+	RT_PON_STATUS,
+	RT_ALARM,
+	RT_SERIAL,
+	RT_PON_MODE,
+	RT_LINK,
+	RT_TRCV,
+	RT_STAT_GET,
+	RT_PVID_GET,
+	RT_METER_GET,
+	RT_METER_MODE_GET,
+	RT_STORM_PORT_GET,
+	RT_STORM_IDX_GET,
+	RT_STORM_EN_GET,
+	RT_MAXPKT_GET,
+	RT_DEVINFO,
+	RT_RG_INIT_GET,
+	RT_RG_INTF_FIND,
+	RT_PORT_ADMIN_GET,
+	RT_L2_AGING_GET,
+	RT_L2_LIMIT_GET,
+	RT_L2_LIMACT_GET,
+	RT_L2_FLUSH_GET,
+	RT_MACFORCE_GET,
+	RT_MACFORCE_ST_GET,
 	/* sets */
-	RT_CDR_RESET, RT_STAT_RESET, RT_METER_SET, RT_METER_MODE_SET,
-	RT_STORM_PORT_SET, RT_STORM_IDX_SET, RT_STORM_EN_SET, RT_MAXPKT_SET,
+	RT_CDR_RESET,
+	RT_STAT_RESET,
+	RT_METER_SET,
+	RT_METER_MODE_SET,
+	RT_STORM_PORT_SET,
+	RT_STORM_IDX_SET,
+	RT_STORM_EN_SET,
+	RT_MAXPKT_SET,
 	RT_PORT_ADMIN_SET,
+	RT_GPON_DEACT,
+	RT_GPON_ACT,
+	RT_L2_AGING_SET,
+	RT_L2_LIMIT_SET,
+	RT_L2_LIMACT_SET,
+	RT_L2_FLUSH_SET,
+	RT_MACFORCE_SET,
+	RT_MACFORCE_ST_SET,
+	RT_GPIO_DATA_SET,
 	RT_NCALLS
 };
 
@@ -59,12 +98,33 @@ extern const struct rtcall rt_calls[RT_NCALLS];
 enum { RT_PORT_LAN = 0, RT_PORT_PON = 2, RT_PORT_CPU = 3 };
 
 /* rtk_rate_storm_group_t, from diag's parser. */
-enum { RT_STORM_UNKNOWN_UC, RT_STORM_UNKNOWN_MC, RT_STORM_MC, RT_STORM_BC,
-       RT_STORM_DHCP, RT_STORM_ARP, RT_STORM_IGMP, RT_STORM_NTYPES };
+enum {
+	RT_STORM_UNKNOWN_UC,
+	RT_STORM_UNKNOWN_MC,
+	RT_STORM_MC,
+	RT_STORM_BC,
+	RT_STORM_DHCP,
+	RT_STORM_ARP,
+	RT_STORM_IGMP,
+	RT_STORM_NTYPES
+};
+
+/* rtk_l2_limitLearnCntAction_t, from diag's parser (`l2-table set
+ * limit-learning port ... action`): the same mapping in both sticks'
+ * diag (2IY3 4eaf40.., 2C3 4f70c0..). */
+enum { RT_LIMACT_FORWARD, RT_LIMACT_DROP, RT_LIMACT_TRAP, RT_LIMACT_COPY };
 
 /* Transceiver data types, from diag's parser. */
-enum { RT_TRCV_VENDOR, RT_TRCV_PART, RT_TRCV_TEMP, RT_TRCV_VOLT,
-       RT_TRCV_BIAS, RT_TRCV_TXPWR, RT_TRCV_RXPWR, RT_TRCV_NTYPES };
+enum {
+	RT_TRCV_VENDOR,
+	RT_TRCV_PART,
+	RT_TRCV_TEMP,
+	RT_TRCV_VOLT,
+	RT_TRCV_BIAS,
+	RT_TRCV_TXPWR,
+	RT_TRCV_RXPWR,
+	RT_TRCV_NTYPES
+};
 
 /* Port MIB counter indices 0..68 (diag's diagStr_mibName). */
 #define RT_MIB_NCOUNTERS 69
@@ -96,8 +156,53 @@ void rt_enc_storm_port_set(uint8_t *buf, int port, int type, int enable);
 void rt_enc_storm_idx_set(uint8_t *buf, int port, int type, int idx);
 void rt_enc_storm_en_set(uint8_t *buf, const uint8_t en[RT_STORM_NTYPES]);
 void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len);
+/* rtk_port_macAbility_t: 11 words, indexed by RT_MA_*. */
+enum {
+	RT_MA_SPEED,
+	RT_MA_DUPLEX,
+	RT_MA_FIBER,
+	RT_MA_LINK,
+	RT_MA_TXFC,
+	RT_MA_RXFC,
+	RT_MA_NWAY,
+	RT_MA_MASTER,
+	RT_MA_FAULT,
+	RT_MA_LPI100,
+	RT_MA_LPIGIGA,
+	RT_MACAB_WORDS
+};
+struct rt_macab {
+	uint32_t w[RT_MACAB_WORDS];
+};
+/* speed codes, from the 2C3 diag's mac-force parser */
+enum {
+	RT_SPEED_10,
+	RT_SPEED_100,
+	RT_SPEED_1000,
+	RT_SPEED_500,
+	RT_SPEED_10G,
+	RT_SPEED_2500,
+	RT_SPEED_5G,
+	RT_SPEED_2500L,
+	RT_SPEED_5GL
+};
+void rt_enc_macforce_get(uint8_t *buf, int port);
+void rt_dec_macforce(const uint8_t *buf, struct rt_macab *m);
+void rt_enc_macforce_set(uint8_t *buf, int port, const struct rt_macab *m);
+void rt_enc_macforce_st_get(uint8_t *buf, int port);
+uint32_t rt_dec_macforce_st(const uint8_t *buf);
+void rt_enc_macforce_st_set(uint8_t *buf, int port, int enable);
 void rt_enc_port_admin_get(uint8_t *buf, int port);
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
+/* rtk_gpon_activate(initState): 0 = O1, what stock boa passes. */
+enum { RT_GPON_INIT_O1 = 0 };
+void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state);
+void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths);
+void rt_enc_l2_limit_get(uint8_t *buf, enum rt_call c, int port); /* LIMIT_GET, LIMACT_GET */
+void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count);
+void rt_enc_l2_limact_set(uint8_t *buf, int port, int action);
+void rt_enc_l2_flush_set(uint8_t *buf, int enable);
+void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);
@@ -116,6 +221,11 @@ void rt_dec_storm_en(const uint8_t *buf, uint8_t en[RT_STORM_NTYPES]);
 uint32_t rt_dec_maxpkt(const uint8_t *buf);
 uint32_t rt_dec_devinfo_meters(const uint8_t *buf);
 uint32_t rt_dec_port_admin(const uint8_t *buf);
+uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf);
+uint32_t rt_dec_l2_aging(const uint8_t *buf); /* 0.1 s units */
+uint32_t rt_dec_l2_limit(const uint8_t *buf);
+uint32_t rt_dec_l2_limact(const uint8_t *buf);
+uint32_t rt_dec_l2_flush(const uint8_t *buf);
 
 /* Transceiver words as SFF-8472 values (the 2-byte word at the start
  * of the 24 bytes). Returns 0 and sets *v, or -1 if not applicable. */

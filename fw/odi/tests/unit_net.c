@@ -2,6 +2,9 @@
  * clock. Fixtures for the formats are written out in full here; the
  * same lines were checked against a real RFC 5424 parser (see the PR). */
 #include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -23,6 +26,11 @@
 
 static unsigned long long rnd = 0x9e3779b97f4a7c15ULL;
 
+static int num(const char *s)
+{
+	return (int)str_num(s, INT_MIN, INT_MAX);
+}
+
 static unsigned rnd32(void)
 {
 	rnd ^= rnd << 13;
@@ -40,14 +48,17 @@ static void tmpdir(char *dir, size_t cap, const char *name)
 		dir[0] = 0;
 }
 
+static int rm_one(const char *path, const struct stat *st, int flag, struct FTW *ftw)
+{
+	(void)st;
+	(void)flag;
+	(void)ftw;
+	return remove(path);
+}
+
 static void rmtree(const char *dir)
 {
-	char cmd[600];
-
-	snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
-	if (system(cmd)) {
-		/* best effort */
-	}
+	nftw(dir, rm_one, 16, FTW_DEPTH | FTW_PHYS);
 }
 
 /* ---- the ring ---- */
@@ -61,7 +72,8 @@ static void rec(struct lrec *r, int n, int pad)
 	r->mono_ms = (unsigned)n;
 	strcpy(r->app, "odi");
 	snprintf(r->procid, sizeof(r->procid), "%d", n);
-	snprintf(r->msg, sizeof(r->msg), "line %d %.*s", n, pad, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+	snprintf(r->msg, sizeof(r->msg), "line %d %.*s", n, pad,
+		 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
 }
 
 static void test_ring(void)
@@ -79,7 +91,7 @@ static void test_ring(void)
 	CHECK(ring_get(&r, &pos, &b, NULL) == 0);
 	rec(&a, 7, 3);
 	strcpy(a.msgid, "gpon");
-	strcpy(a.sd, "[gpon state=\"O5\" prev=\"O4\"]");
+	strcpy(a.sd, "[gpon@1187710599 state=\"O5\" prev=\"O4\"]");
 	ring_put(&r, &a);
 	CHECK(ring_get(&r, &pos, &b, NULL) == 1);
 	CHECK(b.pri == a.pri && b.tq == a.tq && b.real_us == a.real_us && b.mono_ms == 7);
@@ -101,7 +113,7 @@ static void test_ring(void)
 	prev = -1;
 	count = 0;
 	while (ring_get(&r, &pos, &b, NULL)) {
-		k = atoi(b.procid);
+		k = num(b.procid);
 		CHECK(prev < 0 || k == prev + 1);
 		CHECK(b.mono_ms == (unsigned)k);
 		prev = k;
@@ -114,12 +126,15 @@ static void test_ring(void)
 	lost = 0;
 	CHECK(ring_get(&r, &pos, &b, &lost) == 1);
 	CHECK(lost == 1);
-	CHECK(atoi(b.procid) == 299 - count + 1);
+	CHECK(num(b.procid) == 299 - count + 1);
 
 	/* the byte counters wrap at 2^32 */
 	ring_attach(&r, mem, 4096, 1);
-	((uint32_t *)(void *)mem)[2] = ((uint32_t *)(void *)mem)[3] = 0xffffff00u;
-	pos = 0xffffff00u;
+	{
+		const uint32_t w[2] = { 0xffffff00u, 0xffffff00u }; /* head, tail */
+
+		memcpy(mem + 8, w, sizeof(w));
+	}
 	for (n = 0; n < 100; n++) {
 		rec(&a, n, 20);
 		ring_put(&r, &a);
@@ -128,8 +143,8 @@ static void test_ring(void)
 	prev = -1;
 	pos = ring_tail(&r);
 	while (ring_get(&r, &pos, &b, NULL)) {
-		CHECK(prev < 0 || atoi(b.procid) == prev + 1);
-		prev = atoi(b.procid);
+		CHECK(prev < 0 || num(b.procid) == prev + 1);
+		prev = num(b.procid);
 	}
 	CHECK(prev == 99);
 
@@ -140,7 +155,7 @@ static void test_ring(void)
 	CHECK(pos == ring_head(&r));
 	rec(&a, 1, 0);
 	ring_put(&r, &a); /* a reader past the damage goes on */
-	CHECK(ring_get(&r, &pos, &b, NULL) == 1 && atoi(b.procid) == 1);
+	CHECK(ring_get(&r, &pos, &b, NULL) == 1 && num(b.procid) == 1);
 	for (n = 0; n < 200; n++)
 		ring_put(&r, &a); /* the writer evicts the damage */
 	pos = ring_tail(&r);
@@ -173,11 +188,11 @@ static void test_ring_file(void)
 	CHECK(ring_open_ro(&ro, path) == 0);
 	pos = ring_tail(&ro);
 	for (n = 0; ring_get(&ro, &pos, &b, NULL); n++)
-		CHECK(atoi(b.procid) == n);
+		CHECK(num(b.procid) == n);
 	CHECK(n == 10);
 	rec(&a, 10, 0);
 	ring_put(&r, &a); /* seen by the reader's mapping */
-	CHECK(ring_get(&ro, &pos, &b, NULL) == 1 && atoi(b.procid) == 10);
+	CHECK(ring_get(&ro, &pos, &b, NULL) == 1 && num(b.procid) == 10);
 	ring_close(&ro);
 	ring_close(&r);
 	/* a smaller ring keeps the newest records that fit */
@@ -193,7 +208,7 @@ static void test_ring_file(void)
 	pos = ring_tail(&r);
 	last = -1;
 	while (ring_get(&r, &pos, &b, NULL))
-		last = atoi(b.procid);
+		last = num(b.procid);
 	CHECK(last == 199);
 	ring_close(&r);
 	/* not a ring: re-made */
@@ -212,6 +227,21 @@ static void test_ring_file(void)
 	pos = ring_tail(&r);
 	CHECK(ring_get(&r, &pos, &b, NULL) == 0);
 	ring_close(&r);
+	/* a ring-sized file with a bad header: re-made, and the old file's
+	 * descriptor is closed once (twice closed the new ring's, which
+	 * reused its number) */
+	CHECK(truncate(path, 32 + 2048) == 0);
+	{
+		int fd = open(path, O_WRONLY);
+
+		CHECK(fd >= 0 && write(fd, "notaring", 8) == 8);
+		if (fd >= 0)
+			close(fd);
+	}
+	CHECK(ring_open(&r, path, 2048, &fresh) == 0);
+	CHECK(fresh == 1);
+	CHECK(fcntl(r.fd, F_GETFD) >= 0);
+	ring_close(&r);
 	rmtree(dir);
 }
 
@@ -227,7 +257,7 @@ static void ev(struct lrec *r, int tq)
 	strcpy(r->app, "odi");
 	strcpy(r->procid, "321");
 	strcpy(r->msgid, "gpon");
-	strcpy(r->sd, "[gpon state=\"O2\" prev=\"O5\"]");
+	strcpy(r->sd, "[gpon@1187710599 state=\"O2\" prev=\"O5\"]");
 	strcpy(r->msg, "PON state O5 operation -> O2 standby");
 }
 
@@ -238,34 +268,38 @@ static void test_fmt(void)
 
 	ev(&r, LT_SYNCED);
 	log_fmt5424(&r, "stick1", out, sizeof(out));
-	CHECK_STR(out, "<29>1 2025-12-16T10:00:00.123456Z stick1 odi 321 gpon "
-		       "[gpon state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
+	CHECK_STR(
+	    out, "<29>1 2025-12-16T10:00:00.123456Z stick1 odi 321 gpon "
+		 "[gpon@1187710599 state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
 	log_fmt3164(&r, "stick1", out, sizeof(out));
 	CHECK_STR(out, "<29>Dec 16 10:00:00 stick1 odi[321]: PON state O5 operation -> O2 standby "
-		       "[gpon state=\"O2\" prev=\"O5\"]");
+		       "[gpon@1187710599 state=\"O2\" prev=\"O5\"]");
 	log_fmt_local(&r, out, sizeof(out));
-	CHECK_STR(out, "2025-12-16 10:00:00 daemon.notice odi[321]: [gpon state=\"O2\" prev=\"O5\"] "
+	CHECK_STR(out, "2025-12-16 10:00:00 daemon.notice odi[321]: [gpon@1187710599 state=\"O2\" "
+		       "prev=\"O5\"] "
 		       "PON state O5 operation -> O2 standby");
 
 	/* before the first sync: nil timestamp, uptime */
 	ev(&r, 0);
 	log_fmt5424(&r, "stick1", out, sizeof(out));
-	CHECK_STR(out, "<29>1 - stick1 odi 321 gpon [gpon state=\"O2\" prev=\"O5\"]"
+	CHECK_STR(out, "<29>1 - stick1 odi 321 gpon [gpon@1187710599 state=\"O2\" prev=\"O5\"]"
 		       "[timeQuality tzKnown=\"1\" isSynced=\"0\"][meta sysUpTime=\"1234\"] "
 		       "PON state O5 operation -> O2 standby");
 	log_fmt3164(&r, "stick1", out, sizeof(out));
 	CHECK_STR(out, "<29>Jan  1 00:00:12 stick1 odi[321]: [12.345] PON state O5 operation -> "
-		       "O2 standby [gpon state=\"O2\" prev=\"O5\"]");
+		       "O2 standby [gpon@1187710599 state=\"O2\" prev=\"O5\"]");
 	log_fmt_local(&r, out, sizeof(out));
-	CHECK_STR(out, "[   12.345] daemon.notice odi[321]: [gpon state=\"O2\" prev=\"O5\"] "
-		       "PON state O5 operation -> O2 standby");
+	CHECK_STR(out,
+		  "[   12.345] daemon.notice odi[321]: [gpon@1187710599 state=\"O2\" prev=\"O5\"] "
+		  "PON state O5 operation -> O2 standby");
 	/* restored from the fake-hwclock: an estimate, still unsynced */
 	ev(&r, LT_RESTORED);
 	log_fmt5424(&r, "stick1", out, sizeof(out));
 	CHECK(!strncmp(out, "<29>1 - stick1 odi 321 gpon ", 28));
 	log_fmt_local(&r, out, sizeof(out));
-	CHECK_STR(out, "~2025-12-16 10:00:00 [   12.345] daemon.notice odi[321]: "
-		       "[gpon state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
+	CHECK_STR(
+	    out, "~2025-12-16 10:00:00 [   12.345] daemon.notice odi[321]: "
+		 "[gpon@1187710599 state=\"O2\" prev=\"O5\"] PON state O5 operation -> O2 standby");
 
 	/* a kernel line: nil fields, no SD */
 	memset(&r, 0, sizeof(r));
@@ -353,12 +387,13 @@ static void test_parse(void)
 	log_parse_local("<13>x[12: y", 11, &r); /* no closing bracket: all text */
 	CHECK(!r.app[0]);
 	/* RFC 5424, as odi_log() sends it */
-	log_parse_local("<29>1 - - odi 77 ntp [ntp offset=\"+0.1\" x=\"a\\]b\"] synced", 56, &r);
+	log_parse_local("<29>1 - - odi 77 ntp [ntp@1187710599 offset=\"+0.1\" x=\"a\\]b\"] synced",
+			67, &r);
 	CHECK(r.pri == 29);
 	CHECK_STR(r.app, "odi");
 	CHECK_STR(r.procid, "77");
 	CHECK_STR(r.msgid, "ntp");
-	CHECK_STR(r.sd, "[ntp offset=\"+0.1\" x=\"a\\]b\"]");
+	CHECK_STR(r.sd, "[ntp@1187710599 offset=\"+0.1\" x=\"a\\]b\"]");
 	CHECK_STR(r.msg, "synced");
 	log_parse_local("<29>1 2025-12-16T10:00:00Z h app - - - \xef\xbb\xbfhi", 45, &r);
 	CHECK_STR(r.app, "app");
@@ -370,7 +405,7 @@ static void test_parse(void)
 	CHECK(!r.sd[0]);
 	/* random bytes: no crash, always terminated */
 	for (k = 0; k < 20000; k++) {
-		char b[80];
+		char b[80] = "";
 		size_t n = rnd32() % sizeof(b), i;
 
 		for (i = 0; i < n; i++)
@@ -382,17 +417,19 @@ static void test_parse(void)
 		log_parse_kmsg(b, &r, &kts);
 	}
 
-	/* SD values are escaped */
+	/* SD-IDs are name@1187710599; SD values are escaped */
 	sd[0] = 0;
-	log_sd(sd, sizeof(sd), "x", "k", "a\"b\\c]d", "n", "1", NULL);
-	CHECK_STR(sd, "[x k=\"a\\\"b\\\\c\\]d\" n=\"1\"]");
-	log_sd(sd, sizeof(sd), "y", "long", "0123456789012345678901234567890123456789", NULL);
-	CHECK_STR(sd, "[x k=\"a\\\"b\\\\c\\]d\" n=\"1\"]"); /* did not fit: unchanged */
+	log_sd(sd, sizeof(sd), "x", "k", "a\"b\\c]d", "n", "1", LOG_SD_END);
+	CHECK_STR(sd, "[x@1187710599 k=\"a\\\"b\\\\c\\]d\" n=\"1\"]");
+	log_sd(sd, sizeof(sd), "y", "long", "0123456789012345678901234567890123456789", LOG_SD_END);
+	CHECK_STR(sd, "[x@1187710599 k=\"a\\\"b\\\\c\\]d\" n=\"1\"]"); /* did not fit: unchanged */
 }
 
 static struct lrec sunk;
 static int nsunk;
 
+/* the sink type is not const: the daemon's sink stamps the record */
+/* cppcheck-suppress constParameterCallback */
 static void test_sink(struct lrec *r)
 {
 	sunk = *r;
@@ -410,12 +447,12 @@ static void test_odi_log(void)
 
 	/* in the daemon: the sink */
 	odi_log_sink = test_sink;
-	log_sd(sd, sizeof(sd), "gpon", "state", "O5", NULL);
+	log_sd(sd, sizeof(sd), "gpon", "state", "O5", LOG_SD_END);
 	odi_log(LS_NOTICE, "gpon", sd, "state %d", 5);
 	CHECK(nsunk == 1);
 	CHECK(sunk.pri == (LF_DAEMON << 3 | LS_NOTICE));
 	CHECK_STR(sunk.msgid, "gpon");
-	CHECK_STR(sunk.sd, "[gpon state=\"O5\"]");
+	CHECK_STR(sunk.sd, "[gpon@1187710599 state=\"O5\"]");
 	CHECK_STR(sunk.msg, "state 5");
 	odi_log(LS_INFO, NULL, "[not sd", "x");
 	CHECK(!sunk.sd[0]); /* malformed SD is dropped, the line kept */
@@ -432,19 +469,20 @@ static void test_odi_log(void)
 	fd = socket(AF_UNIX, SOCK_DGRAM, 0);
 	CHECK(fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
 	odi_log(LS_WARNING, "ntp", sd, "no reply from %s", "x.example");
-	n = recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT);
+	n = fd >= 0 ? recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT) : -1;
 	CHECK(n > 0);
 	if (n > 0) {
 		b[n] = 0;
 		log_parse_local(b, (size_t)n, &r);
 		CHECK(r.pri == (LF_DAEMON << 3 | LS_WARNING));
 		CHECK_STR(r.app, "odi");
-		CHECK(atoi(r.procid) == (int)getpid());
+		CHECK(num(r.procid) == (int)getpid());
 		CHECK_STR(r.msgid, "ntp");
-		CHECK_STR(r.sd, "[gpon state=\"O5\"]");
+		CHECK_STR(r.sd, "[gpon@1187710599 state=\"O5\"]");
 		CHECK_STR(r.msg, "no reply from x.example");
 	}
-	close(fd);
+	if (fd >= 0)
+		close(fd);
 	unsetenv("ODI_DEVLOG");
 	unlink(path);
 	odi_log(LS_INFO, NULL, NULL, "nobody listens"); /* no error */
@@ -485,7 +523,8 @@ static size_t put_rr(unsigned char *b, size_t o, unsigned name_ptr, unsigned typ
  * its A record. */
 static size_t answer(unsigned char *b, const unsigned char *q, size_t n, int rcode)
 {
-	static const unsigned char cname[] = "\x04pool\x07" "example\x03net";
+	static const unsigned char cname[] = "\x04pool\x07"
+					     "example\x03net";
 	static const unsigned char a[] = { 192, 0, 2, 7 };
 	size_t o;
 
@@ -502,7 +541,8 @@ static size_t answer(unsigned char *b, const unsigned char *q, size_t n, int rco
 static void test_dns_wire(void)
 {
 	static const unsigned char want[] = "\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
-					    "\x03ntp\x07" "example\x03org\x00\x00\x01\x00\x01";
+					    "\x03ntp\x07"
+					    "example\x03org\x00\x00\x01\x00\x01";
 	unsigned char q[300], b[600];
 	unsigned long a = 0;
 	unsigned ttl = 0;
@@ -514,7 +554,8 @@ static void test_dns_wire(void)
 	CHECK(dns_query(q, sizeof(q), 1, "ntp.example.org.") == n); /* a trailing dot */
 	CHECK(dns_query(q, sizeof(q), 1, "") < 0);
 	CHECK(dns_query(q, sizeof(q), 1, "a..b") < 0);
-	CHECK(dns_query(q, sizeof(q), 1, "x0123456789012345678901234567890123456789012345678901234567890123.org") < 0);
+	CHECK(dns_query(q, sizeof(q), 1,
+			"x0123456789012345678901234567890123456789012345678901234567890123.org") < 0);
 	CHECK(dns_query(q, 20, 1, "ntp.example.org") < 0);
 
 	n = dns_query(q, sizeof(q), 0x1234, "ntp.example.org");
@@ -563,7 +604,12 @@ static void test_dns_wire(void)
 		b[o++] = 12;
 		o -= 4;
 		/* owner x.ntp.example.org */
-		memcpy(b + o + 4, "\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04", 10);
+		{
+			/* type A, class IN, TTL 60, length 4 */
+			static const unsigned char rr[10] = { 0, 1, 0, 1, 0, 0, 0, 0x3c, 0, 4 };
+
+			memcpy(b + o + 4, rr, sizeof(rr));
+		}
 		memcpy(b + o + 14, ip, 4);
 		CHECK(dns_answer(b, o + 18, 0x1234, "ntp.example.org", &a, &ttl) == DNS_NODATA);
 	}
@@ -610,6 +656,7 @@ static void test_dns_client(void)
 {
 	static struct dnsc d;
 	unsigned char q[512], b[600];
+	struct pollfd pf[4];
 	struct sockaddr_in sa, from, me;
 	socklen_t sl = sizeof(sa);
 	unsigned long a = 0;
@@ -618,9 +665,12 @@ static void test_dns_client(void)
 	size_t m;
 
 	memset(&sa, 0, sizeof(sa));
+	memset(&from, 0, sizeof(from));
 	sa.sin_family = AF_INET;
 	sa.sin_addr.s_addr = htonl(0x7f000001);
 	CHECK(srv >= 0 && bind(srv, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+	if (srv < 0)
+		return;
 	CHECK(getsockname(srv, (struct sockaddr *)&sa, &sl) == 0);
 	dns_init(&d);
 	d.srv[0] = 0x7f000001;
@@ -646,7 +696,7 @@ static void test_dns_client(void)
 	client_input(&d, 1000);
 	CHECK(dns_get(&d, "ntp.example.org", &a, 1001, &why) == 0 && a == 0xc0000207UL);
 	CHECK(d.e[0].next_ms == 1000 + 300 * 1000); /* the TTL, inside the clamp */
-	CHECK(dns_pollfds(&d, (struct pollfd *)b, 4) == 0); /* socket closed */
+	CHECK(dns_pollfds(&d, pf, 4) == 0); /* socket closed */
 
 	/* the refresh fails: the last good address stays */
 	CHECK(dns_get(&d, "ntp.example.org", &a, 301000, &why) == 0 && a == 0xc0000207UL);
@@ -660,7 +710,7 @@ static void test_dns_client(void)
 	dns_tick(&d, 305000); /* given up for 10 s */
 	CHECK(dns_get(&d, "ntp.example.org", &a, 305001, &why) == 0 && a == 0xc0000207UL);
 	CHECK_STR(why, "no answer");
-	CHECK(dns_pollfds(&d, (struct pollfd *)b, 4) == 0);
+	CHECK(dns_pollfds(&d, pf, 4) == 0);
 	CHECK(d.e[0].next_ms == 315000);
 
 	/* NXDOMAIN: no address */
@@ -673,14 +723,14 @@ static void test_dns_client(void)
 	client_input(&d, 400000);
 	CHECK(dns_get(&d, "nx.example.org", &a, 400001, &why) == -1); /* no second query */
 	CHECK_STR(why, "no such name");
-	CHECK(dns_pollfds(&d, (struct pollfd *)b, 4) == 0);
+	CHECK(dns_pollfds(&d, pf, 4) == 0);
 	/* each query from its own random port */
 	CHECK(ports[0] != ports[1] && ports[1] != ports[2] && ports[2] != ports[3]);
 	/* TTL clamped below */
 	CHECK(dns_get(&d, "short.example.org", &a, 500000, &why) == 1);
 	n = fake_query(srv, q, &from);
 	m = answer(b, q, (size_t)(n > 0 ? n : 0), 0);
-	b[n + 9] = 5;  /* CNAME TTL 600 -> 5 */
+	b[n + 9] = 5; /* CNAME TTL 600 -> 5 */
 	b[n + 8] = 0;
 	sendto(srv, b, m, 0, (struct sockaddr *)&from, sizeof(from));
 	client_input(&d, 500000);
@@ -699,7 +749,8 @@ static void test_dns_client(void)
 	sl = sizeof(me);
 	CHECK(fd >= 0 && getsockname(fd, (struct sockaddr *)&me, &sl) == 0 &&
 	      ntohs(me.sin_port) >= 1024);
-	close(fd);
+	if (fd >= 0)
+		close(fd);
 }
 
 void test_dns(void)
@@ -723,11 +774,15 @@ static void reply(unsigned char *p, const unsigned char orig[8], long long t2, l
 	uint32_t s, f;
 
 	memset(p, 0, NTP_PACKET);
-	p[0] = 0 << 6 | 4 << 3 | 4;
+	p[0] = 4 << 3 | 4; /* LI 0, VN 4, mode 4 (server) */
 	p[1] = 2;
-	put32(p + 4, 0x00000800);  /* root delay 1/32 s */
-	put32(p + 8, 0x00000400);  /* root dispersion */
-	memcpy(p + 12, "\xc0\x00\x02\x01", 4);
+	put32(p + 4, 0x00000800); /* root delay 1/32 s */
+	put32(p + 8, 0x00000400); /* root dispersion */
+	{
+		static const unsigned char refid[4] = { 0xc0, 0x00, 0x02, 0x01 };
+
+		memcpy(p + 12, refid, sizeof(refid));
+	}
 	memcpy(p + 24, orig, 8);
 	us_to_ntp(t2, &s, &f);
 	put32(p + 32, s);
@@ -846,6 +901,9 @@ void test_clock(void)
 	struct tstate t;
 	long long now, v;
 
+	CHECK(o != NULL);
+	if (!o)
+		return;
 	/* the rate limit */
 	CHECK(!clock_should_save(TS_UNSYNCED, 1765879200, -1, 1));
 	CHECK(!clock_should_save(TS_UNSYNCED, 1765879200, -1, 0));
@@ -857,7 +915,7 @@ void test_clock(void)
 	CHECK(clock_should_save(TS_SYNCED, 1765879200, 1765879200 + 3600, 1)); /* file ahead */
 	CHECK(!clock_should_save(TS_RESTORED, 1765879200, 1765879200 + 3600, 1));
 	CHECK(clock_should_save(TS_RESTORED, 1765879200, 1765879200 - 5, 0)); /* a reboot */
-	CHECK(!clock_should_save(TS_SYNCED, 1765879200, 1765879200, 0));      /* the same value */
+	CHECK(!clock_should_save(TS_SYNCED, 1765879200, 1765879200, 0)); /* the same value */
 	CHECK(!clock_should_save(TS_SYNCED, 100, -1, 0)); /* 1970 is never saved */
 
 	tmpdir(dir, sizeof(dir), "odi-clock");
@@ -981,7 +1039,7 @@ void test_safe(void)
 			{ "[system.safe_mode]\nboots = 1\n", 1 },
 			{ "[system.safe_mode]\nboots = 3\n", 3 },
 			{ "[system.safe_mode]\nboots = 5\n", 5 },
-			{ "[system.safe_mode]\nboots = 21\n", 3 },   /* out of range */
+			{ "[system.safe_mode]\nboots = 21\n", 3 }, /* out of range */
 			{ "[system.safe_mode]\nboots = -1\n", 3 },
 			{ "[system.safe_mode]\nboots = \"two\"\n", 3 }, /* wrong type */
 			{ "[system.safe_mode]\nboots = 0\n[[[broken\n", 3 }, /* does not parse */
@@ -1003,8 +1061,8 @@ void test_safe(void)
 				got = 0;
 			CHECK(got == tc[t].after);
 			if (got != tc[t].after)
-				fprintf(stderr, "  case %u: safe mode after %d boots, want %d\n", t, got,
-					tc[t].after);
+				fprintf(stderr, "  case %u: safe mode after %d boots, want %d\n", t,
+					got, tc[t].after);
 			CHECK(safe_boots() >= (tc[t].after ? tc[t].after + 1 : 12)); /* still counted */
 			CHECK(safe_threshold() == tc[t].after);
 		}
@@ -1023,7 +1081,8 @@ void test_safe(void)
 		CHECK(cfg_load_text(&st, t, strlen(t), "t", NULL, e, sizeof(e)) == 0);
 	}
 	safe_config(&c, &st, o);
-	CHECK_STR(cfg_str(&c, K("management.address")), cfg_str(cfg_defaults(), K("management.address")));
+	CHECK_STR(cfg_str(&c, K("management.address")),
+		  cfg_str(cfg_defaults(), K("management.address")));
 	CHECK(cfg_list_n(&c, K("log.targets")) == 1);
 	CHECK_STR(cfg_list_item(&c, K("log.targets"), 0), "192.0.2.7");
 	CHECK_STR(cfg_str(&c, K("log.format")), "rfc3164");
@@ -1045,13 +1104,20 @@ void test_safe(void)
 /* The backup archive: a round trip, then every kind of damage. */
 static int bk_from(const char *a, size_t n, const char *stage, struct bk_info *i, char *e, size_t cap)
 {
-	FILE *f = fmemopen((void *)a, n, "rb");
+	char *copy = malloc(n ? n : 1); /* fmemopen takes a non-const buffer */
+	FILE *f;
 	int r;
 
-	if (!f)
+	if (!copy)
 		return -2;
+	memcpy(copy, a, n);
+	if (!(f = fmemopen(copy, n, "rb"))) {
+		free(copy);
+		return -2;
+	}
 	r = bk_read(f, stage, i, e, cap);
 	fclose(f);
+	free(copy);
 	return r;
 }
 
@@ -1104,7 +1170,8 @@ void test_backup(void)
 	CHECK(f && bk_write(f, "2026-12-16T10:00:00Z odi test", e, sizeof(e)) == 0);
 	n = (size_t)ftell(f);
 	fclose(f);
-	CHECK(!strncmp(a, "odi-backup 1\ncreated 2026-12-16T10:00:00Z odi test\nfile odi.toml 36 ", 66));
+	CHECK(!strncmp(a, "odi-backup 1\ncreated 2026-12-16T10:00:00Z odi test\nfile odi.toml 36 ",
+		       66));
 	CHECK(memmem(a, n, "file lastgood.xml", 17) == NULL); /* not there: not in it */
 	CHECK(bk_from(a, n, stage, &info, e, sizeof(e)) == 0);
 	CHECK(info.have[BKF_TOML] && info.have[BKF_HOSTKEY] && info.have[BKF_XML_HS] &&
@@ -1144,7 +1211,8 @@ void test_backup(void)
 		md5_hex(&m, hex);
 		p = memmem(b, n, "file odi.toml 36 ", 17);
 		memcpy(p + 17, hex, 32);
-		CHECK(bk_from(b, n, stage, &info, e, sizeof(e)) == -1 && strstr(e, "damaged backup: checksum"));
+		CHECK(bk_from(b, n, stage, &info, e, sizeof(e)) == -1 &&
+		      strstr(e, "damaged backup: checksum"));
 	}
 	/* cut short anywhere, data after the end, a duplicate, no odi.toml */
 	for (k = 0; k < n; k += 7)

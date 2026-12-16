@@ -26,9 +26,9 @@ both	omci_app-argv	-iot_vm 2	b	vlan.mode:remote_access	enum value	adds remote_ac
 both	omci_app-argv	-iot_vm 3	b	vlan.mode:special_case	enum value	adds special_case	-	omci_app -iot_vt 1 -iot_vm 3	omci	vlan	web UI "special case mode"; what omci_app does with it is unverified
 both	omci_app-flash	get MAC_KEY	a	identity.mac_key	-	-	-	-	-	-	-
 both	omci_app-flash	get ELAN_MAC_ADDR	a	identity.mac	-	-	-	-	-	-	-
-both	omci_app-flash	get PORT_REMAPPING	b	omci.port_remapping	str	4 hex bytes "00,01,00,00"	"00,01,00,00"	flash shim: PORT_REMAPPING	omci	omci-options	UNI port remapping (also me_00020000.ko)
-both	omci_app-flash	get OMCI_WAN_QOS_QUEUE_NUM	b	omci.wan_qos_queues	int	1..8	1	flash shim: OMCI_WAN_QOS_QUEUE_NUM	omci	omci-options	queues per T-CONT reported/used
-both	omci_app-flash	get OMCI_FAKE_OK	b	omci.fake_ok	int	0..65535	1	flash shim: OMCI_FAKE_OK	omci	omci-options	answer OK to unsupported requests (semantics to verify)
+both	omci_app-flash	get PORT_REMAPPING	a	omci.port_remapping	-	-	-	-	-	-	UNI port remapping (also me_00020000.ko)
+both	omci_app-flash	get OMCI_WAN_QOS_QUEUE_NUM	a	omci.wan_qos_queues	-	-	-	-	-	-	queues per T-CONT reported/used
+both	omci_app-flash	get OMCI_FAKE_OK	a	omci.fake_ok	-	-	-	-	-	-	answer OK to unsupported requests (semantics to verify)
 both	omci_app-flash	get HW_HWVER	a	identity.hw_version	-	-	-	-	-	-	-
 both	omci_app-flash	get PON_VENDOR_ID	a	identity.vendor_id	-	-	-	-	-	-	-
 both	omci_app-flash	get OMCI_TM_OPT	a	omci.tm_option	-	-	-	-	-	-	-
@@ -39,17 +39,17 @@ both	omci_app-flash	get OMCI_SW_VER1	a	omci.sw_version	-	-	-	-	-	-	-
 both	omci_app-flash	get OMCI_SW_VER2	a	omci.sw_version	-	-	-	-	-	-	-
 both	omci_app-flash	get GPON_SN	a	identity.gpon_sn	-	-	-	-	-	-	mib_hsq_default.so
 both	omci_app-flash	get HW_SERIAL_NO	a	identity.hw_serial	-	-	-	-	-	-	mib_hsq_default.so
-both	omci_app-flash	get HW_CWMP_MANUFACTURER	b	identity.manufacturer	str	<=63 printable	"Realtek"	flash shim: HW_CWMP_MANUFACTURER	omci	omci-options	mib_hsq_default.so; the shim answers a fixed "Realtek" today
+both	omci_app-flash	get HW_CWMP_MANUFACTURER	a	identity.manufacturer	-	-	-	-	-	-	mib_hsq_default.so; the shim answers a fixed "Realtek" today
 both	omci_app-flash	set <KEY> <n>	d	-	-	-	-	-	-	-	omci_app writes runtime values back; the shim keeps them in RAM (design), nothing to configure
 both	omci_app-flash	default cs|hs	d	-	-	-	-	-	-	-	MIB reset to factory defaults from the hsq plugin: refused by the shim (OMCI hazards)
 both	omci_app-env	nv setenv sw_*	d	-	-	-	-	-	-	-	OLT bank activate/commit: refused by the nv shim (decided)
 both	omci_app-proc	/proc/load_reboot	d	-	-	-	-	-	-	-	OLT-requested reboot; legitimate, stays (OMCI hazards)
 both	omci_app-script	fwu_starter.sh	d	-	-	-	-	-	-	-	OMCI software download: always refused (decided)
 both	omci_custom_opt.conf	DEBUG_MODE	d	-	-	-	-	-	-	-	keep-my-copy flag; odi keeps a copy whose DEBUG_MODE is non-zero, as runomci.sh does
-both	omci_custom_opt.conf	0 00000080 3	b	omci.feature_options	list	0..16 of "<bdp|rdp|mc|me>:<8 hex>=<hex>"	["bdp:00000080=3", "me:00100000=c"]	/var/config/omci_custom_opt.conf	omci	omci-options	option 3 for bdp_00000080 (ignore ext-VLAN default drop)
-both	omci_custom_opt.conf	3 00100000 c	b	omci.feature_options	list	0..16 of "<bdp|rdp|mc|me>:<8 hex>=<hex>"	["bdp:00000080=3", "me:00100000=c"]	/var/config/omci_custom_opt.conf	omci	omci-options	option 0xc for me_00100000.ko (report T-CONT number)
+both	omci_custom_opt.conf	0 00000080 3	a	omci.feature_options	-	-	-	-	-	-	option 3 for bdp_00000080 (ignore ext-VLAN default drop)
+both	omci_custom_opt.conf	3 00100000 c	a	omci.feature_options	-	-	-	-	-	-	option 0xc for me_00100000.ko (report T-CONT number)
 both	omci_mib.cfg	DEBUG_MODE	d	-	-	-	-	-	-	-	as omci_custom_opt.conf
-both	omci_mib.cfg	ME 277 lines (64, all "!"-prefixed)	b	omci.mib_cfg	list	0..128 omci_mib.cfg lines	[] = the image file unchanged	/var/config/omci_mib.cfg	omci	omci-options	priority-queue ME overrides; stock ships them disabled
+both	omci_mib.cfg	ME 277 lines (64, all "!"-prefixed)	a	omci.mib_cfg	-	-	-	-	-	-	priority-queue ME overrides; stock ships them disabled
 both	feature-plugin	bdp_00000001.ko	a	omci.custom.bdp	-	-	-	-	-	-	TLS VLAN 4095 handling
 both	feature-plugin	bdp_00000002.ko	a	omci.custom.bdp	-	-	-	-	-	-	ignore downstream p-bit
 both	feature-plugin	bdp_00000008.so	a	omci.custom.bdp	-	-	-	-	-	-	generate VLAN tagging filter rules (VTFD); in the stock mask 136
@@ -97,8 +97,8 @@ both	module-param	omcidrv.ko	d	-	-	-	-	-	-	-	no module parameters (modinfo lists
 2c3	module-param	europa_drv.ko loopmode	d	-	-	-	-	-	-	-	laser loop mode / analogue gain: factory tuning, stock never passes it; a wrong value can make the ONU a rogue on the PON
 2iy3	module-param	europa_drv.ko W6932	d	-	-	-	-	-	-	-	RTL8290 laser driver: not loaded on the 2IY3 (hardware this stick does not drive)
 2c3	module-param	europa_drv.ko W6932	d	-	-	-	-	-	-	-	laser loop mode / analogue gain: factory tuning, stock never passes it; a wrong value can make the ONU a rogue on the PON
-both	module-param	me_00020000.ko customOpt	b	omci.feature_options	list	0..16 of "<bdp|rdp|mc|me>:<8 hex>=<hex>"	["bdp:00000080=3", "me:00100000=c"]	/var/config/omci_custom_opt.conf	omci	omci-options	set from the omci_custom_opt.conf option value
-both	module-param	me_00100000.ko customOpt	b	omci.feature_options	list	0..16 of "<bdp|rdp|mc|me>:<8 hex>=<hex>"	["bdp:00000080=3", "me:00100000=c"]	/var/config/omci_custom_opt.conf	omci	omci-options	set from the omci_custom_opt.conf option value
+both	module-param	me_00020000.ko customOpt	a	omci.feature_options	-	-	-	-	-	-	set from the omci_custom_opt.conf option value
+both	module-param	me_00100000.ko customOpt	a	omci.feature_options	-	-	-	-	-	-	set from the omci_custom_opt.conf option value
 2c3	igmp_gpon.conf	l2LookupMode	b	multicast.lookup_mode	enum	dmac-vid|dip-sip|dip-vid|dip	"dip"	igmp_gpon.conf l2LookupMode; igmpd restart	live	multicast	stock 3 (DIP)
 2c3	igmp_gpon.conf	igmpOperVer	b	multicast.igmp_version	enum	v1|v2|v3-basic|v3-full	"v3-basic"	igmp_gpon.conf igmpOperVer; igmpd restart	live	multicast	stock 3 (v3 basic)
 2c3	igmp_gpon.conf	unknowIp4mcastAct	b	multicast.unknown_action	enum	forward|drop|trap|router-port	"forward"	igmp_gpon.conf unknowIp4mcastAct; igmpd restart	live	multicast	stock 0 (forward)
@@ -145,14 +145,14 @@ both	mib-cs	DIRECT_BRIDGE_MODE	d	-	-	-	-	-	-	-	startup reads it for the router W
 2iy3	mib-cs	DMAC2CVID_DISABLE	d	-	-	-	-	-	-	-	router WAN DMAC-to-CVID translation (/proc/rg/wan_dmac2cvid_force_disabled)
 2iy3	mib-cs	DMZ_ENABLE	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
 2iy3	mib-cs	DMZ_IP	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
-both	mib-cs	DNS1	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-both	mib-cs	DNS2	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-both	mib-cs	DNS3	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	DNSV61	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	DNSV62	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	DNSV63	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	DNSV6_MODE	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-both	mib-cs	DNS_MODE	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
+both	mib-cs	DNS1	d	-	-	-	-	-	-	-	router DNS (DNS relay, WAN DNS servers)
+both	mib-cs	DNS2	d	-	-	-	-	-	-	-	router DNS (DNS relay, WAN DNS servers)
+both	mib-cs	DNS3	d	-	-	-	-	-	-	-	router DNS (DNS relay, WAN DNS servers)
+2iy3	mib-cs	DNSV61	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	DNSV62	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	DNSV63	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	DNSV6_MODE	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+both	mib-cs	DNS_MODE	d	-	-	-	-	-	-	-	router DNS (DNS relay, WAN DNS servers)
 2iy3	mib-cs	DST_ENABLED	b	system.timezone	str	POSIX TZ	""	/etc/TZ	live	system	-
 both	mib-cs	DUAL_MGMT_MODE	d	-	-	-	-	-	-	-	TR-069 over OMCI: out of scope
 both	mib-hs	DWORD	d	-	-	-	-	-	-	-	configd self-test entry
@@ -175,7 +175,7 @@ both	mib-hs	GPON_SN	a	identity.gpon_sn	-	-	-	-	-	-	-
 both	mib-hs	HW_ANT_DIVERSITY	d	-	-	-	-	-	-	-	Wi-Fi: the stick has no radio
 both	mib-hs	HW_CCA_MODE	d	-	-	-	-	-	-	-	Wi-Fi: the stick has no radio
 both	mib-hs	HW_CS_THRESHOLD	d	-	-	-	-	-	-	-	Wi-Fi: the stick has no radio
-both	mib-hs	HW_CWMP_MANUFACTURER	b	identity.manufacturer	str	<=63 printable	"Realtek"	flash shim: HW_CWMP_MANUFACTURER	omci	omci-options	-
+both	mib-hs	HW_CWMP_MANUFACTURER	a	identity.manufacturer	-	-	-	-	-	-	-
 both	mib-hs	HW_CWMP_PRODUCTCLASS	d	-	-	-	-	-	-	-	TR-069 product class: out of scope
 both	mib-hs	HW_FON_KEYWORD	d	-	-	-	-	-	-	-	Wi-Fi: the stick has no radio
 both	mib-hs	HW_HWVER	a	identity.hw_version	-	-	-	-	-	-	-
@@ -215,7 +215,7 @@ both	mib-hs	INT1	d	-	-	-	-	-	-	-	configd self-test entry
 both	mib-hs	INT2	d	-	-	-	-	-	-	-	configd self-test entry
 2iy3	mib-cs	IPF_IN_ACTION	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
 2iy3	mib-cs	IPF_OUT_ACTION	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
-2iy3	mib-cs	IPV6_LAN_IP_ADDR	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
+2iy3	mib-cs	IPV6_LAN_IP_ADDR	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 both	mib-cs	LAN_AUTOSEARCH	d	-	-	-	-	-	-	-	DSL/ATM: no DSL hardware
 2iy3	mib-cs	LAN_DHCP	d	-	-	-	-	-	-	-	DHCP server/client: router
 2iy3	mib-cs	LAN_DHCP_DNS_OPT	d	-	-	-	-	-	-	-	DHCP server/client: router
@@ -228,16 +228,16 @@ both	mib-cs	LAN_AUTOSEARCH	d	-	-	-	-	-	-	-	DSL/ATM: no DSL hardware
 2iy3	mib-cs	LAN_DHCP_POOL_START	d	-	-	-	-	-	-	-	DHCP server/client: router
 2iy3	mib-cs	LAN_DHCP_START	d	-	-	-	-	-	-	-	DHCP server/client: router
 both	mib-cs	LAN_ENABLE_IP2	b	management.extra_addresses	list	0..4 CIDR, optional @vid	[]	br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2)	live+confirm	system	-
-2iy3	mib-cs	LAN_IPV6_ADDR1	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	LAN_IPV6_ADDR2	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	LAN_IPV6_MODE1	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	LAN_IPV6_MODE2	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	LAN_IPV6_PREFIX_LEN1	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	LAN_IPV6_PREFIX_LEN2	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
+2iy3	mib-cs	LAN_IPV6_ADDR1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	LAN_IPV6_ADDR2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	LAN_IPV6_MODE1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	LAN_IPV6_MODE2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	LAN_IPV6_PREFIX_LEN1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	LAN_IPV6_PREFIX_LEN2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 both	mib-cs	LAN_IP_ADDR	a	management.address	-	-	-	-	-	-	-
 both	mib-cs	LAN_IP_ADDR2	b	management.extra_addresses	list	0..4 CIDR, optional @vid	[]	br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2)	live+confirm	system	-
-2iy3	mib-cs	LAN_IP_VERSION1	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	LAN_IP_VERSION2	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
+2iy3	mib-cs	LAN_IP_VERSION1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	LAN_IP_VERSION2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 2iy3	mib-cs	LAN_PORT_MASK1	d	-	-	-	-	-	-	-	RG LAN interface port mask: fixed port 0 + CPU
 2iy3	mib-cs	LAN_PORT_MASK2	d	-	-	-	-	-	-	-	as LAN_PORT_MASK1
 both	mib-cs	LAN_RIP	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
@@ -286,7 +286,7 @@ both	mib-cs	OMCI_CUSTOM_MCAST	a	omci.custom.mcast	-	-	-	-	-	-	-
 both	mib-cs	OMCI_CUSTOM_ME	a	omci.custom.me	-	-	-	-	-	-	-
 both	mib-cs	OMCI_CUSTOM_RDP	a	omci.custom.rdp	-	-	-	-	-	-	-
 both	mib-cs	OMCI_DBGLVL	a	omci.debug	-	-	-	-	-	-	-
-both	mib-cs	OMCI_FAKE_OK	b	omci.fake_ok	int	0..65535	1	flash shim: OMCI_FAKE_OK	omci	omci-options	-
+both	mib-cs	OMCI_FAKE_OK	a	omci.fake_ok	-	-	-	-	-	-	-
 both	mib-cs	OMCI_LOGFILE	a	omci.log	-	-	-	-	-	-	-
 both	mib-cs	OMCI_LOGFILE_MASK	a	omci.log_mask	-	-	-	-	-	-	-
 both	mib-cs	OMCI_OLT_MODE	a	omci.olt_mode	-	-	-	-	-	-	-
@@ -297,17 +297,17 @@ both	mib-cs	OMCI_TM_OPT	a	omci.tm_option	-	-	-	-	-	-	-
 2iy3	mib-rs	OMCI_TR069_IF_ID	d	-	-	-	-	-	-	-	TR-069: out of scope
 both	mib-cs	OMCI_VEIP_SLOT_ID	a	omci.veip_slot	-	-	-	-	-	-	-
 both	mib-cs	OMCI_VENDOR_PRODUCT_CODE	a	identity.vendor_product_code	-	-	-	-	-	-	-
-both	mib-cs	OMCI_WAN_QOS_QUEUE_NUM	b	omci.wan_qos_queues	int	1..8	1	flash shim: OMCI_WAN_QOS_QUEUE_NUM	omci	omci-options	-
+both	mib-cs	OMCI_WAN_QOS_QUEUE_NUM	a	omci.wan_qos_queues	-	-	-	-	-	-	-
 both	mib-hs	OUI	d	-	-	-	-	-	-	-	TR-069 DeviceInfo OUI (web GPON page); no OMCI reader
 both	mib-hs	PON_DETECT_ENABLE	d	-	-	-	-	-	-	-	GPON/EPON auto-detect + reboot: off by design
 both	mib-hs	PON_LED_SPEC	b	pon.led_spec	int	0..15 (verify)	0	rtk_pon_led_SpecType_set	reboot	pon-optics	startup: rtk_pon_led_SpecType_set
 both	mib-hs	PON_MODE	d	-	-	-	-	-	-	-	always GPON (EPON/fibre modes need hardware/firmware this image drops)
 both	mib-hs	PON_VENDOR_ID	a	identity.vendor_id	-	-	-	-	-	-	-
 2iy3	mib-cs	PORT_FW_ENABLE	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
-both	mib-hs	PORT_REMAPPING	b	omci.port_remapping	str	4 hex bytes "00,01,00,00"	"00,01,00,00"	flash shim: PORT_REMAPPING	omci	omci-options	-
+both	mib-hs	PORT_REMAPPING	a	omci.port_remapping	-	-	-	-	-	-	-
 both	mib-cs	POSIX_TZ_STRING	b	system.timezone	str	POSIX TZ	""	/etc/TZ	live	system	-
 both	mib-cs	PROVINCE_TRAP_PPPOE_TRAFFIC	d	-	-	-	-	-	-	-	PPPoE: router
-both	mib-cs	REBOOT_TIME	b	system.reboot_schedule	str	HH:MM or empty	""	odi daemon	live	system	web UI scheduled reboot (rebootTime.asp)
+both	mib-cs	REBOOT_TIME	d	-	-	-	-	-	-	-	scheduled reboot: owner decided not needed
 both	mib-hs	RESTORE_DEFAULT_EN	d	-	-	-	-	-	-	-	enables the Fiber Reset / factory-reset trigger: gone deliberately
 2iy3	mib-cs	RIP_ENABLE	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
 2iy3	mib-cs	RIP_VERSION	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
@@ -345,34 +345,34 @@ both	mib-cs	UPNP	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP
 both	mib-cs	UPNP_EXT_ITF	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
 both	mib-cs	USER_NAME	d	-	-	-	-	-	-	-	web UI / telnet logins: odi is key-only SSH
 both	mib-cs	USER_PASSWORD	d	-	-	-	-	-	-	-	web UI / telnet logins: odi is key-only SSH
-2iy3	mib-cs	V6_ADVCURHOPLIMIT	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ADVDEFAULTLIFETIME	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ADVLINKMTU	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ADVREACHABLETIME	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ADVRETRANSTIMER	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_AUTONOMOUS	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_IPF_IN_ACTION	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_IPF_OUT_ACTION	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_IPV6_ENABLE	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_MANAGEDFLAG	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_MAXRTRADVINTERVAL	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_MINRTRADVINTERVAL	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ONLINK	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_OTHERCONFIGFLAG	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_PREFERREDLIFETIME	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_PREFIX_ENABLE	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_PREFIX_IP	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_PREFIX_LEN	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_PREFIX_MODE	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_RDNSS1	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_RDNSS2	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_SENDADVERT	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ULAPREFIX	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ULAPREFIX_LEN	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ULAPREFIX_PREFER_TIME	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ULAPREFIX_VALID_TIME	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_ULAPrefixEnable	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
-2iy3	mib-cs	V6_VALIDLIFETIME	d	-	-	-	-	-	-	-	router IPv6/DNS (RA, DHCPv6, DNS relay); IPv6 management is an owner decision
+2iy3	mib-cs	V6_ADVCURHOPLIMIT	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ADVDEFAULTLIFETIME	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ADVLINKMTU	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ADVREACHABLETIME	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ADVRETRANSTIMER	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_AUTONOMOUS	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_IPF_IN_ACTION	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_IPF_OUT_ACTION	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_IPV6_ENABLE	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_MANAGEDFLAG	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_MAXRTRADVINTERVAL	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_MINRTRADVINTERVAL	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ONLINK	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_OTHERCONFIGFLAG	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_PREFERREDLIFETIME	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_PREFIX_ENABLE	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_PREFIX_IP	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_PREFIX_LEN	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_PREFIX_MODE	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_RDNSS1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_RDNSS2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_SENDADVERT	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ULAPREFIX	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ULAPREFIX_LEN	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ULAPREFIX_PREFER_TIME	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ULAPREFIX_VALID_TIME	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_ULAPrefixEnable	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
+2iy3	mib-cs	V6_VALIDLIFETIME	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 both	mib-cs	VC_AUTOSEARCH	d	-	-	-	-	-	-	-	DSL/ATM: no DSL hardware
 both	mib-cs	VLAN_CFG_TYPE	a	vlan.mode	-	-	-	-	-	-	-
 both	mib-cs	VLAN_MANU_MODE	a	vlan.mode	-	-	-	-	-	-	values 2/3: see -iot_vm 2/3
@@ -403,9 +403,9 @@ both	mib-chain	MAC_BASE_DHCP_TBL	d	-	-	-	-	-	-	-	DHCP server: router
 2iy3	mib-chain	PORT_FW_TBL	d	-	-	-	-	-	-	-	port forwarding: router
 both	mib-chain	PPPOE_SESSION_TBL	d	-	-	-	-	-	-	-	PPPoE: router
 both	mib-chain	RIP_TBL	d	-	-	-	-	-	-	-	routing: router
-both	mib-chain	SW_PORT_TBL	b	host.speed	enum	auto|1000|100|10	"auto"	rtk_port_macForceAbility_set + macForceAbilityState_set (port 0)	live+confirm	port	per-LAN-port link settings
-both	mib-chain	SW_PORT_TBL	b	host.duplex	enum	auto|full|half	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	per-LAN-port link settings
-both	mib-chain	SW_PORT_TBL	b	host.flow_control	enum	auto|on|off	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	per-LAN-port link settings
+both	mib-chain	SW_PORT_TBL	a	host.speed	-	-	-	-	-	-	per-LAN-port link settings
+both	mib-chain	SW_PORT_TBL	a	host.duplex	-	-	-	-	-	-	per-LAN-port link settings
+both	mib-chain	SW_PORT_TBL	a	host.flow_control	-	-	-	-	-	-	per-LAN-port link settings
 2iy3	mib-chain	V6_IP_PORT_FILTER_TBL	d	-	-	-	-	-	-	-	firewall: router
 2iy3	proc	/proc/lan_sds/lan_sds_cfg	a	host.sds_mode	-	-	-	-	-	-	-
 2c3	proc	/proc/lan_sds/lan_sds_cfg	a	host.sds_mode	-	-	-	-	-	-	both boas write the same values 1, 3, 4, 7; see the serdes rows
@@ -463,7 +463,7 @@ both	proc	/proc/yaffs	d	-	-	-	-	-	-	-	not used (JFFS2)
 2iy3	proc	/proc/rg/hybrid_pptp_portmask	d	-	-	-	-	-	-	-	hybrid router mode
 2iy3	proc	/proc/rg/wan_dmac2cvid_force_disabled	d	-	-	-	-	-	-	-	router WAN
 2iy3	proc	/proc/rg/wifi_ingress_rate_limit	d	-	-	-	-	-	-	-	Wi-Fi
-2iy3	proc	/proc/rg/<rate limits>	b	rg.rate_limit	table	broadcast|unknown_da|unlearned_sa|arp_request|ipv4_mcast = rate + ports	off (verify)	/proc/rg/* rate-limit entries (names from `ls /proc/rg`)	live	qos-rate	BC, unknown-DA, unlearned-SA, ARP-request, IPv4-multicast rate limits with port masks (live listing); exact names need `ls /proc/rg`
+2iy3	proc	/proc/rg/<rate limits>	d	-	-	-	-	-	-	-	/proc/rg rate limits overlap storm control; owner decision
 2iy3	proc	/proc/rg/<other ~130 entries>	d	-	-	-	-	-	-	-	not enumerable offline (no kernel image in the dump); RG tuning/debug; re-audit from `ls /proc/rg` on a stick
 both	proc	/proc/omci/omciMirror	d	-	-	-	-	-	-	-	debug: mirror OMCI to a port; candidate for an odi debug command, not config
 both	proc	/proc/omci/devMode	d	-	-	-	-	-	-	-	device mode, written by omci_app: fixed bridge
@@ -530,6 +530,7 @@ both	odi	dropbear port	a	ssh.port	-	-	-	-	-	-	new firmware
 both	odi	dropbear authorized_keys	a	ssh.authorized_keys	-	-	-	-	-	-	new firmware
 both	odi	default route for management	a	management.gateway	-	-	-	-	-	-	new firmware
 both	odi	storm-control re-assert loop (examples rc.local)	a	switch.enforce_storm_control	-	-	-	-	-	-	Calix case
+2c3	odi	MAC table re-assert (pf_rtk.ko writes the OLT ageing and limit to the chip)	a	switch.enforce_mac_table	-	-	-	-	-	-	the 2IY3 pf_rg.ko sends them to the RG software instead
 both	odi	trial guard: health deadline of a new bank	a	system.trial_timeout	-	-	-	-	-	-	new firmware (trial guard)
 both	odi	trial guard: omci_app required for a healthy trial	a	system.trial_omci	-	-	-	-	-	-	new firmware (trial guard)
 both	odi	boot-loop safe mode threshold	a	system.safe_mode.boots	-	-	-	-	-	-	new firmware (safe mode); 0 = never
@@ -543,6 +544,8 @@ both	odi	SNMP agent (v2c, read-only)	a	snmp.enable,snmp.community,snmp.listen,sn
 both	odi	SNMP system group	a	snmp.sys_name,snmp.sys_location,snmp.sys_contact	-	-	-	-	-	-	new firmware (SNMP)
 both	odi	event traps (GPON, alarms, OMCI app, config, RX power)	a	snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low	-	-	-	-	-	-	new firmware (SNMP); events also go to the log (odi_log)
 both	odi	host link drop while the PON is down	a	pon.link_drop.enable,pon.link_drop.grace,pon.link_drop.hold_down	-	-	-	-	-	-	new firmware: router WAN failover
+both	odi	PON stall recovery (stuck in O2..O4: omci_app restart, PON re-activation, backoff)	a	pon.recovery.enable,pon.recovery.stall,pon.recovery.max_backoff	-	-	-	-	-	-	new firmware (PON health)
+both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.listen,metrics.port,metrics.allowed_sources	-	-	-	-	-	-	new firmware (PON health)
 2iy3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (also writes register 0x021808 = 0x70e0, which odi does not: backend gap); status page 1000Mbps
 2c3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (+ the same register write); no speed shown by the 2C3 boa
 2iy3	serdes	LAN_SDS_MODE 2	b	host.sds_mode:mode2	enum value	adds mode2 (LAN_SDS_MODE 2)	-	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	no evidence in the 2IY3 rootfs; unconfirmed, for the stick tester
@@ -697,7 +700,7 @@ both	rtdrv	rtk_gpio_mode_get	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): dr
 both	rtdrv	rtk_gpio_mode_set	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config
 both	rtdrv	rtk_gpio_state_get	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config
 both	rtdrv	rtk_gpio_state_set	d	-	-	-	-	-	-	-	board GPIOs (TX disable, power): driving them by hand can kill the laser; no use as config
-both	rtdrv	rtk_gpon_activate	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
+both	rtdrv	rtk_gpon_activate	a	pon.recovery.enable	-	-	-	-	-	-	PON stall recovery: re-activation from O1, as stock boa does after a PLOAM password or serial change; unverified on a stick
 both	rtdrv	rtk_gpon_aesKeySwitch_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_alarmStatus_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon, SNMP ODI-MIB odiGpon)
 both	rtdrv	rtk_gpon_autoBoh_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
@@ -711,7 +714,7 @@ both	rtdrv	rtk_gpon_broadcastPass_get	c	-	-	-	-	-	-	-	GPON state/counters (odi s
 both	rtdrv	rtk_gpon_broadcastPass_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_dbruBlockSize_get	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
 both	rtdrv	rtk_gpon_dbruBlockSize_set	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
-both	rtdrv	rtk_gpon_deActivate	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
+both	rtdrv	rtk_gpon_deActivate	a	pon.recovery.enable	-	-	-	-	-	-	PON stall recovery: re-activation from O1, as stock boa does after a PLOAM password or serial change; unverified on a stick
 both	rtdrv	rtk_gpon_debug_set	d	-	-	-	-	-	-	-	test/debug; forcing the laser can disturb every ONU on the PON
 both	rtdrv	rtk_gpon_deinitial	d	-	-	-	-	-	-	-	GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine)
 both	rtdrv	rtk_gpon_devInfo_show	c	-	-	-	-	-	-	-	GPON state/counters (odi show pon)
@@ -817,16 +820,16 @@ both	rtdrv	rtk_l2_addr_add	d	-	-	-	-	-	-	-	L2/multicast table entries and modes:
 both	rtdrv	rtk_l2_addr_del	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_addr_delAll	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_addr_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_aging_get	b	switch.aging	int	0..1048575 s, 0 = off	chip/RG default (read on a stick)	rtk_l2_aging_set	live	mac-table	-
-both	rtdrv	rtk_l2_aging_set	b	switch.aging	int	0..1048575 s, 0 = off	chip/RG default (read on a stick)	rtk_l2_aging_set	live	mac-table	-
+both	rtdrv	rtk_l2_aging_get	a	switch.aging	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_aging_set	a	switch.aging	-	-	-	-	-	-	-
 both	rtdrv	rtk_l2_camState_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_camState_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_extMemberConfig_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_extMemberConfig_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_extPortEgrFilterMask_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_extPortEgrFilterMask_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
-both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_set	b	switch.flush_on_link_down	bool		chip default (read on a stick)	rtk_l2_flushLinkDownPortAddrEnable_set	live	mac-table	-
+both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_get	a	switch.flush_on_link_down	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_set	a	switch.flush_on_link_down	-	-	-	-	-	-	-
 both	rtdrv	rtk_l2_illegalPortMoveAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_illegalPortMoveAction_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_init	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
@@ -854,11 +857,11 @@ both	rtdrv	rtk_l2_ipv6mcMode_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi
 both	rtdrv	rtk_l2_ipv6mcMode_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_learningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_limitLearningCntAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_limitLearningCntAction_set	b	switch.learning_limit_action	enum	forward|drop|trap	"forward"	rtk_l2_portLimitLearningCntAction_set	live	mac-table	-
+both	rtdrv	rtk_l2_limitLearningCntAction_set	d	-	-	-	-	-	-	-	the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does
 both	rtdrv	rtk_l2_limitLearningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_limitLearningCnt_set	b	switch.learning_limit	int	0..2048, 0 = unlimited	0	rtk_l2_portLimitLearningCnt_set (port 0)	live	mac-table	-
+both	rtdrv	rtk_l2_limitLearningCnt_set	d	-	-	-	-	-	-	-	the chip-wide limit; switch.learning_limit limits the LAN port (portLimitLearningCnt_set), as OMCI does
 both	rtdrv	rtk_l2_limitLearningEntryAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_limitLearningEntryAction_set	b	switch.learning_limit_action	enum	forward|drop|trap	"forward"	rtk_l2_portLimitLearningCntAction_set	live	mac-table	-
+both	rtdrv	rtk_l2_limitLearningEntryAction_set	d	-	-	-	-	-	-	-	the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does
 both	rtdrv	rtk_l2_limitLearningOverStatus_clear	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_limitLearningOverStatus_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_limitLearningPortMask_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
@@ -884,10 +887,10 @@ both	rtdrv	rtk_l2_portAgingEnable_set	d	-	-	-	-	-	-	-	L2/multicast table entries
 both	rtdrv	rtk_l2_portIpmcAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portIpmcAction_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_portLearningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_portLimitLearningCntAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_portLimitLearningCntAction_set	b	switch.learning_limit_action	enum	forward|drop|trap	"forward"	rtk_l2_portLimitLearningCntAction_set	live	mac-table	-
-both	rtdrv	rtk_l2_portLimitLearningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_portLimitLearningCnt_set	b	switch.learning_limit	int	0..2048, 0 = unlimited	0	rtk_l2_portLimitLearningCnt_set (port 0)	live	mac-table	-
+both	rtdrv	rtk_l2_portLimitLearningCntAction_get	a	switch.learning_limit_action	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_portLimitLearningCntAction_set	a	switch.learning_limit_action	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_portLimitLearningCnt_get	a	switch.learning_limit	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_portLimitLearningCnt_set	a	switch.learning_limit	-	-	-	-	-	-	-
 both	rtdrv	rtk_l2_portLimitLearningOverStatus_clear	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portLimitLearningOverStatus_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portLookupMissAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
@@ -1165,13 +1168,13 @@ both	rtdrv	rtk_port_macExtMode_set	d	-	-	-	-	-	-	-	external RGMII port: not wire
 both	rtdrv	rtk_port_macExtRgmiiDelay_get	d	-	-	-	-	-	-	-	external RGMII port: not wired on these sticks
 both	rtdrv	rtk_port_macExtRgmiiDelay_set	d	-	-	-	-	-	-	-	external RGMII port: not wired on these sticks
 both	rtdrv	rtk_port_macForceAbilityState_get	c	-	-	-	-	-	-	-	forced link state
-both	rtdrv	rtk_port_macForceAbilityState_set	b	host.speed	enum	auto|1000|100|10	"auto"	rtk_port_macForceAbility_set + macForceAbilityState_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbilityState_set	b	host.duplex	enum	auto|full|half	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbilityState_set	b	host.flow_control	enum	auto|on|off	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
+both	rtdrv	rtk_port_macForceAbilityState_set	a	host.speed	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbilityState_set	a	host.duplex	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbilityState_set	a	host.flow_control	-	-	-	-	-	-	-
 both	rtdrv	rtk_port_macForceAbility_get	c	-	-	-	-	-	-	-	forced link state
-both	rtdrv	rtk_port_macForceAbility_set	b	host.speed	enum	auto|1000|100|10	"auto"	rtk_port_macForceAbility_set + macForceAbilityState_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbility_set	b	host.duplex	enum	auto|full|half	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
-both	rtdrv	rtk_port_macForceAbility_set	b	host.flow_control	enum	auto|on|off	"auto"	rtk_port_macForceAbility_set (port 0)	live+confirm	port	-
+both	rtdrv	rtk_port_macForceAbility_set	a	host.speed	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbility_set	a	host.duplex	-	-	-	-	-	-	-
+both	rtdrv	rtk_port_macForceAbility_set	a	host.flow_control	-	-	-	-	-	-	-
 both	rtdrv	rtk_port_macLocalLoopbackEnable_get	d	-	-	-	-	-	-	-	debug loopback
 both	rtdrv	rtk_port_macLocalLoopbackEnable_set	d	-	-	-	-	-	-	-	debug loopback
 both	rtdrv	rtk_port_macRemoteLoopbackEnable_get	d	-	-	-	-	-	-	-	debug loopback

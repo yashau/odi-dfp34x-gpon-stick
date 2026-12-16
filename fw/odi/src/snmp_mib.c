@@ -5,15 +5,49 @@
 
 #include "confirm.h"
 
-/* Object ids; the table maps them to OIDs. */
+/* Object ids; the table maps them to OIDs. G_ALARM.. is a range of 7. */
+/* NOLINTNEXTLINE(cert-int09-c) */
 enum {
-	SYS_DESCR = 1, SYS_OBJECTID, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION,
-	G_STATE, G_DURATION, G_LASTCHANGE, G_ALARM, /* 7 alarms: G_ALARM + type - 1 */
-	G_OLTMODE = G_ALARM + 7, G_SERIAL, G_SD, G_SYNC, G_INOCT, G_OUTOCT,
-	O_TEMP, O_VOLT, O_BIAS, O_TX, O_RX,
-	S_VERSION, S_FWVERSION, S_RUNBANK, S_COMMITBANK, S_FWTRIAL, S_UPTIME, S_OMCIRUN,
-	S_OMCIRESTARTS, S_CFGSTATE, S_CFGEVENT, S_CFGEVENTTIME, S_LINKDROP, S_SAFEMODE,
-	E_ALARM, E_REPEAT /* accessible-for-notify: in traps only */
+	SYS_DESCR = 1,
+	SYS_OBJECTID,
+	SYS_UPTIME,
+	SYS_CONTACT,
+	SYS_NAME,
+	SYS_LOCATION,
+	G_STATE,
+	G_DURATION,
+	G_LASTCHANGE,
+	G_ALARM, /* 7 alarms: G_ALARM + type - 1 */
+	G_OLTMODE = G_ALARM + 7,
+	G_SERIAL,
+	G_SD,
+	G_SYNC,
+	G_INOCT,
+	G_OUTOCT,
+	G_RECSTATE,
+	G_RECACTIONS,
+	O_TEMP,
+	O_VOLT,
+	O_BIAS,
+	O_TX,
+	O_RX,
+	S_VERSION,
+	S_FWVERSION,
+	S_RUNBANK,
+	S_COMMITBANK,
+	S_FWTRIAL,
+	S_UPTIME,
+	S_OMCIRUN,
+	S_OMCIRESTARTS,
+	S_CFGSTATE,
+	S_CFGEVENT,
+	S_CFGEVENTTIME,
+	S_LINKDROP,
+	S_SAFEMODE,
+	E_ALARM,
+	E_REPEAT,
+	E_ACTION,
+	E_ATTEMPT /* accessible-for-notify: in traps only */
 };
 
 /* pfx 0: system (1.3.6.1.2.1.1.a.0); 1: odiObjects (PEN.1.a.b.0). */
@@ -22,20 +56,27 @@ struct ent {
 };
 
 static const struct ent tab[] = {
-	{ 0, 1, 0, SYS_DESCR }, { 0, 2, 0, SYS_OBJECTID }, { 0, 3, 0, SYS_UPTIME },
-	{ 0, 4, 0, SYS_CONTACT }, { 0, 5, 0, SYS_NAME }, { 0, 6, 0, SYS_LOCATION },
-	{ 1, 1, 1, G_STATE }, { 1, 1, 2, G_DURATION }, { 1, 1, 3, G_LASTCHANGE },
-	{ 1, 1, 4, G_ALARM }, { 1, 1, 5, G_ALARM + 1 }, { 1, 1, 6, G_ALARM + 2 },
-	{ 1, 1, 7, G_ALARM + 3 }, { 1, 1, 8, G_ALARM + 4 }, { 1, 1, 9, G_ALARM + 5 },
-	{ 1, 1, 10, G_ALARM + 6 }, { 1, 1, 11, G_OLTMODE }, { 1, 1, 12, G_SERIAL },
-	{ 1, 1, 13, G_SD }, { 1, 1, 14, G_SYNC }, { 1, 1, 15, G_INOCT }, { 1, 1, 16, G_OUTOCT },
-	{ 1, 2, 1, O_TEMP }, { 1, 2, 2, O_VOLT }, { 1, 2, 3, O_BIAS }, { 1, 2, 4, O_TX },
-	{ 1, 2, 5, O_RX },
-	{ 1, 3, 1, S_VERSION }, { 1, 3, 2, S_FWVERSION }, { 1, 3, 3, S_RUNBANK },
-	{ 1, 3, 4, S_COMMITBANK }, { 1, 3, 5, S_FWTRIAL }, { 1, 3, 6, S_UPTIME },
-	{ 1, 3, 7, S_OMCIRUN }, { 1, 3, 8, S_OMCIRESTARTS }, { 1, 3, 9, S_CFGSTATE },
-	{ 1, 3, 10, S_CFGEVENT }, { 1, 3, 11, S_CFGEVENTTIME }, { 1, 3, 12, S_LINKDROP },
-	{ 1, 3, 13, S_SAFEMODE },
+	{ 0, 1, 0, SYS_DESCR },      { 0, 2, 0, SYS_OBJECTID },
+	{ 0, 3, 0, SYS_UPTIME },     { 0, 4, 0, SYS_CONTACT },
+	{ 0, 5, 0, SYS_NAME },       { 0, 6, 0, SYS_LOCATION },
+	{ 1, 1, 1, G_STATE },        { 1, 1, 2, G_DURATION },
+	{ 1, 1, 3, G_LASTCHANGE },   { 1, 1, 4, G_ALARM },
+	{ 1, 1, 5, G_ALARM + 1 },    { 1, 1, 6, G_ALARM + 2 },
+	{ 1, 1, 7, G_ALARM + 3 },    { 1, 1, 8, G_ALARM + 4 },
+	{ 1, 1, 9, G_ALARM + 5 },    { 1, 1, 10, G_ALARM + 6 },
+	{ 1, 1, 11, G_OLTMODE },     { 1, 1, 12, G_SERIAL },
+	{ 1, 1, 13, G_SD },          { 1, 1, 14, G_SYNC },
+	{ 1, 1, 15, G_INOCT },       { 1, 1, 16, G_OUTOCT },
+	{ 1, 1, 17, G_RECSTATE },    { 1, 1, 18, G_RECACTIONS },
+	{ 1, 2, 1, O_TEMP },         { 1, 2, 2, O_VOLT },
+	{ 1, 2, 3, O_BIAS },         { 1, 2, 4, O_TX },
+	{ 1, 2, 5, O_RX },           { 1, 3, 1, S_VERSION },
+	{ 1, 3, 2, S_FWVERSION },    { 1, 3, 3, S_RUNBANK },
+	{ 1, 3, 4, S_COMMITBANK },   { 1, 3, 5, S_FWTRIAL },
+	{ 1, 3, 6, S_UPTIME },       { 1, 3, 7, S_OMCIRUN },
+	{ 1, 3, 8, S_OMCIRESTARTS }, { 1, 3, 9, S_CFGSTATE },
+	{ 1, 3, 10, S_CFGEVENT },    { 1, 3, 11, S_CFGEVENTTIME },
+	{ 1, 3, 12, S_LINKDROP },    { 1, 3, 13, S_SAFEMODE },
 };
 #define NTAB ((int)(sizeof(tab) / sizeof(tab[0])))
 
@@ -62,6 +103,7 @@ static void ent_oid(const struct ent *e, struct snmp_oid *o)
 	o->a[o->n++] = 0;
 }
 
+#ifdef ODI_FAKE_HW
 int mib_size(void)
 {
 	return NTAB;
@@ -71,6 +113,7 @@ void mib_oid(int i, struct snmp_oid *o)
 {
 	ent_oid(&tab[i], o);
 }
+#endif
 
 static void v_int(struct snmp_val *v, int64_t i)
 {
@@ -110,7 +153,7 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 	if (id >= G_ALARM && id < G_ALARM + 7) {
 		if (s->alarm_rc)
 			return -1;
-		v_bool(v, s->alarms >> (id - G_ALARM + 1) & 1);
+		v_bool(v, (s->alarms >> (id - G_ALARM + 1) & 1) != 0);
 		return 0;
 	}
 	switch (id) {
@@ -136,13 +179,19 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 		v_uint(v, SNMP_GAUGE32, (uint64_t)(s->t - s->pon_since) & 0xffffffffu);
 		break;
 	case G_LASTCHANGE: v_uint(v, SNMP_TIMETICKS, s->pon_change); break;
+	case G_RECSTATE:
+		if (!s->rec_state)
+			return -1;
+		v_int(v, s->rec_state);
+		break;
+	case G_RECACTIONS: v_uint(v, SNMP_COUNTER32, s->rec_actions); break;
 	case G_OLTMODE: v_int(v, c->olt_mode); break;
 	case G_SERIAL: v_str(v, c->gpon_sn); break;
 	case G_SD:
 	case G_SYNC:
 		if (s->link_rc)
 			return -1;
-		v_bool(v, id == G_SD ? s->sd : s->sync);
+		v_bool(v, (id == G_SD ? s->sd : s->sync) != 0);
 		break;
 	case G_INOCT:
 	case G_OUTOCT:
@@ -157,8 +206,11 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 	case O_RX:
 		if (s->optics_rc)
 			return -1;
-		v_int(v, id == O_TEMP ? s->temp_dc : id == O_VOLT ? s->volt_mv :
-			 id == O_BIAS ? s->bias_ua : id == O_TX ? s->tx_cdbm : s->rx_cdbm);
+		v_int(v, id == O_TEMP   ? s->temp_dc
+			 : id == O_VOLT ? s->volt_mv
+			 : id == O_BIAS ? s->bias_ua
+			 : id == O_TX   ? s->tx_cdbm
+					: s->rx_cdbm);
 		break;
 	case S_VERSION: v_str(v, c->odi_version); break;
 	case S_FWVERSION: v_str(v, c->fw_version); break;
@@ -240,8 +292,7 @@ static void exact(const struct snmp_oid *o, const struct mib_ctx *c, struct snmp
 
 static struct snmp_msg req;
 
-size_t snmp_answer(const uint8_t *in, size_t len, uint8_t *out, size_t cap,
-		   const struct mib_ctx *c)
+size_t snmp_answer(const uint8_t *in, size_t len, uint8_t *out, size_t cap, const struct mib_ctx *c)
 {
 	struct snmp_enc e;
 	struct snmp_hdr h;
@@ -250,12 +301,11 @@ size_t snmp_answer(const uint8_t *in, size_t len, uint8_t *out, size_t cap,
 	unsigned k, nonrep = 0;
 	int r, err = 0, maxrep = 0;
 
-	if (snmp_parse(in, len, &req) || req.version != SNMP_V2C || !c->community ||
-	    !*c->community || req.commlen != strlen(c->community) ||
-	    memcmp(req.comm, c->community, req.commlen))
+	if (snmp_parse(in, len, &req) || req.version != SNMP_V2C || !c->community || !*c->community ||
+	    req.commlen != strlen(c->community) || memcmp(req.comm, c->community, req.commlen))
 		return 0;
-	if (req.pdu != SNMP_PDU_GET && req.pdu != SNMP_PDU_GETNEXT &&
-	    req.pdu != SNMP_PDU_GETBULK && req.pdu != SNMP_PDU_SET)
+	if (req.pdu != SNMP_PDU_GET && req.pdu != SNMP_PDU_GETNEXT && req.pdu != SNMP_PDU_GETBULK &&
+	    req.pdu != SNMP_PDU_SET)
 		return 0;
 	snmp_enc_init(&e, out, cap);
 	if (req.pdu == SNMP_PDU_SET) {
@@ -334,6 +384,7 @@ static const uint8_t trap_objs[TRAP_N][2] = {
 	[TRAP_RX_NORMAL] = { O_RX, 0 },
 	[TRAP_LINK_DROPPED] = { G_STATE, 0 },
 	[TRAP_LINK_RESTORED] = { G_STATE, 0 },
+	[TRAP_PON_RECOVERY] = { E_ACTION, E_ATTEMPT }, /* ev->repeat is the attempt */
 	[TRAP_SAFE_MODE] = { S_SAFEMODE, 0 },
 };
 
@@ -341,11 +392,11 @@ static void obj_oid(int id, struct snmp_oid *o)
 {
 	int k;
 
-	if (id == E_ALARM || id == E_REPEAT) {
+	if (id >= E_ALARM) {
 		set_oid(o, odi_pfx, 7);
 		o->a[o->n++] = 1;
 		o->a[o->n++] = 4;
-		o->a[o->n++] = id == E_ALARM ? 1 : 2;
+		o->a[o->n++] = (uint32_t)(id - E_ALARM + 1);
 		o->a[o->n++] = 0;
 		return;
 	}
@@ -354,8 +405,7 @@ static void obj_oid(int id, struct snmp_oid *o)
 	ent_oid(&tab[k < NTAB ? k : 0], o);
 }
 
-size_t snmp_trap(uint8_t *out, size_t cap, const struct mib_ctx *c, const struct ev *ev,
-		 int32_t reqid)
+size_t snmp_trap(uint8_t *out, size_t cap, const struct mib_ctx *c, const struct ev *ev, int32_t reqid)
 {
 	static const uint32_t uptime0[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
 	static const uint32_t trapoid0[] = { 1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0 };
@@ -369,8 +419,8 @@ size_t snmp_trap(uint8_t *out, size_t cap, const struct mib_ctx *c, const struct
 	if (ev->trap >= TRAP_N)
 		return 0;
 	snmp_enc_init(&e, out, cap);
-	snmp_enc_head(&e, &h, c->community, c->community ? strlen(c->community) : 0,
-		      SNMP_PDU_TRAP2, reqid, 0, 0);
+	snmp_enc_head(&e, &h, c->community, c->community ? strlen(c->community) : 0, SNMP_PDU_TRAP2,
+		      reqid, 0, 0);
 	set_oid(&o, uptime0, 9);
 	memset(&v, 0, sizeof(v));
 	v_uint(&v, SNMP_TIMETICKS, c->ticks);
@@ -394,10 +444,13 @@ size_t snmp_trap(uint8_t *out, size_t cap, const struct mib_ctx *c, const struct
 			if (!id)
 				continue;
 			obj_oid(id, &o);
-			if (id == E_ALARM)
+			if (id == E_ALARM || id == E_ACTION)
 				v_int(&v, ev->arg);
-			else if (id == E_REPEAT)
+			else if (id == E_ATTEMPT)
 				v_uint(&v, SNMP_GAUGE32, ev->repeat);
+			else if (id == E_REPEAT)
+				v_uint(&v, SNMP_GAUGE32,
+				       ev->trap == TRAP_PON_RECOVERY ? 0 : ev->repeat);
 			else if (get(id, c, &v))
 				v.type = SNMP_NULL; /* unreadable now: still say which */
 			bad |= snmp_enc_vb(&e, &o, &v);

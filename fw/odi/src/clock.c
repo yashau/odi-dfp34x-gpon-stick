@@ -2,6 +2,7 @@
 #include "clock.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -37,23 +38,23 @@ void tstate_load(struct tstate *t)
 				if (!strcmp(v, tsname[k]))
 					t->st = k;
 		} else if (!strcmp(line, "restored")) {
-			t->restored = atoll(v);
+			t->restored = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "server")) {
 			snprintf(t->server, sizeof(t->server), "%s", v);
 		} else if (!strcmp(line, "addr")) {
 			snprintf(t->addr, sizeof(t->addr), "%s", v);
 		} else if (!strcmp(line, "offset_us")) {
-			t->offset_us = atoll(v);
+			t->offset_us = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "stepped")) {
-			t->stepped = atoi(v);
+			t->stepped = (int)str_num(v, 0, INT_MAX);
 		} else if (!strcmp(line, "sync_real")) {
-			t->sync_real = atoll(v);
+			t->sync_real = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "sync_mono")) {
-			t->sync_mono = atoll(v);
+			t->sync_mono = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "next_mono")) {
-			t->next_mono = atoll(v);
+			t->next_mono = str_num(v, LLONG_MIN, LLONG_MAX);
 		} else if (!strcmp(line, "fails")) {
-			t->fails = atoi(v);
+			t->fails = (int)str_num(v, 0, INT_MAX);
 		} else if (!strcmp(line, "err")) {
 			snprintf(t->err, sizeof(t->err), "%s", v);
 		}
@@ -67,8 +68,8 @@ int tstate_save(const struct tstate *t)
 	int n = snprintf(b, sizeof(b),
 			 "state=%s\nrestored=%lld\nserver=%s\naddr=%s\noffset_us=%lld\nstepped=%d\n"
 			 "sync_real=%lld\nsync_mono=%lld\nnext_mono=%lld\nfails=%d\nerr=%s\n",
-			 tstate_name(t->st), t->restored, t->server, t->addr, t->offset_us, t->stepped,
-			 t->sync_real, t->sync_mono, t->next_mono, t->fails, t->err);
+			 tstate_name(t->st), t->restored, t->server, t->addr, t->offset_us,
+			 t->stepped, t->sync_real, t->sync_mono, t->next_mono, t->fails, t->err);
 
 	if (ensure_dir(odi_path(P_RUNDIR)))
 		return -1;
@@ -142,7 +143,8 @@ int clock_restore(const struct hw *h, FILE *o)
 	fmt_utc(saved, d, sizeof(d));
 	if (saved * 1000000 > now) {
 		if ((rc = h->clock_step(h->ctx, saved * 1000000 - now))) {
-			fprintf(o, "odi init:   setting the clock to %s failed: %s\n", d, strerror(-rc));
+			fprintf(o, "odi init:   setting the clock to %s failed: %s\n", d,
+				strerror(-rc));
 			tstate_save(&t);
 			return 1;
 		}
@@ -188,7 +190,8 @@ int show_time(const struct hw *h, const struct cfg *c, FILE *o)
 		fmt_utc(t.restored, d, sizeof(d));
 		fprintf(o, "%-12srestored, not synced (saved time %s UTC)\n", "state", d);
 	} else {
-		fprintf(o, "%-12snot synced: no RTC and no saved time, it started at 1970\n", "state");
+		fprintf(o, "%-12snot synced: no RTC and no saved time, it started at 1970\n",
+			"state");
 	}
 	if (!cfg_list_n(c, K("ntp.servers"))) {
 		fprintf(o, "%-12soff (ntp.servers is empty)\n", "ntp");
@@ -205,8 +208,8 @@ int show_time(const struct hw *h, const struct cfg *c, FILE *o)
 		fprintf(o, "%-12snever\n", "last sync");
 	}
 	if (t.fails || t.err[0])
-		fprintf(o, "%-12s%s (%d failed round%s)\n", "error", t.err[0] ? t.err : "?", t.fails,
-			t.fails == 1 ? "" : "s");
+		fprintf(o, "%-12s%s (%d failed round%s)\n", "error", t.err[0] ? t.err : "?",
+			t.fails, t.fails == 1 ? "" : "s");
 	if (t.next_mono) {
 		ago(t.next_mono > mono ? t.next_mono - mono : 0, a, sizeof(a));
 		fprintf(o, "%-12sin %s\n", "next", a);

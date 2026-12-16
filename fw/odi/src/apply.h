@@ -30,12 +30,33 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 /* Individual backends (exported for tests). 0 or -1. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+/* MAC table keys. from NULL (boot): record the chip's own ageing and
+ * flush in P_L2CHIP, then set only the keys off their defaults.
+ * Otherwise set only the keys that differ from `from`; a key back at
+ * its default gets the recorded chip value (or unlimited). */
+int apply_l2(const struct cfg *from, const struct cfg *to, const struct rtio_rw *rt, FILE *out);
+int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+/* Does c force the host port's MAC (a host.speed/duplex/flow_control
+ * key not "auto")? */
+int port_forced(const struct cfg *c);
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
+/* omci_custom_opt.conf and omci_mib.cfg in /var/config (omci.h); a copy
+ * marked DEBUG_MODE non-zero is kept. apply_omci does it first. */
+int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out);
+
+#ifndef ODI_OMCI_MIB_IMAGE
+#define ODI_OMCI_MIB_IMAGE "/etc/omci_mib.cfg"
+#endif
 
 /* Port/type storm enables that differ from what c asks for (OMCI
  * provisioning can change them); -1 if they can't be read. */
 int storm_drift(const struct cfg *c, const struct rtio *ro);
+
+/* MAC table keys off their defaults whose chip value differs from what c
+ * asks for (the 2C3's OMCI rewrites ageing and the limit); -1 if they
+ * can't be read. apply_l2(cfg_defaults(), c, ...) sets them again. */
+int l2_drift(const struct cfg *c, const struct rtio *ro);
 
 #endif

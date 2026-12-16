@@ -56,7 +56,7 @@ static int open_devlog(const char *path, FILE *err)
 		fprintf(err, "odi daemon: %s: path too long\n", path);
 		return -1;
 	}
-	strcpy(a.sun_path, path);
+	memcpy(a.sun_path, path, strlen(path) + 1);
 	unlink(path);
 	if ((fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0)) < 0 ||
 	    bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
@@ -85,7 +85,8 @@ int logd_start(struct logd *l, const struct hw *h, const struct cfg *c, FILE *er
 	cur = l;
 	odi_log_sink = sink; /* also without a ring: the echo, and no loop through /dev/log */
 	if (ring_open(&l->ring, odi_path(P_LOGRING), l->ring_kb * 1024, &l->fresh) < 0) {
-		fprintf(err, "odi daemon: %s: %s; no log ring\n", odi_path(P_LOGRING), strerror(errno));
+		fprintf(err, "odi daemon: %s: %s; no log ring\n", odi_path(P_LOGRING),
+			strerror(errno));
 		l->ring.map = NULL;
 		return -1;
 	}
@@ -153,7 +154,8 @@ void logd_config(struct logd *l, const struct cfg *c)
 
 int logd_pollfds(const struct logd *l, struct pollfd *pf, int max)
 {
-	int fds[3] = { l->devlog, l->kmsg, l->omci }, k, n = 0;
+	const int fds[3] = { l->devlog, l->kmsg, l->omci };
+	int k, n = 0;
 
 	for (k = 0; k < 3 && n < max; k++)
 		if (fds[k] >= 0) {
@@ -164,6 +166,8 @@ int logd_pollfds(const struct logd *l, struct pollfd *pf, int max)
 	return n;
 }
 
+/* read_lines() callback: omci_line_in edits its line, so s is not const */
+/* cppcheck-suppress constParameterCallback */
 static void kmsg_line_in(struct logd *l, char *s)
 {
 	struct lrec r;
@@ -289,12 +293,15 @@ void logd_forward(struct logd *l, struct dnsc *d, long long now)
 	for (k = 0; k < l->nt; k++) {
 		struct logd_target *t = &l->t[k];
 		struct sockaddr_in to;
-		const char *why;
+		const char *why = NULL;
 		int sent = 0;
 
 		if (!t->host[0] || dns_get(d, t->host, &t->addr, now, &why) != 0) {
 			t->ok = 0;
-			snprintf(t->err, sizeof(t->err), "%s", t->host[0] ? why : "bad target");
+			snprintf(t->err, sizeof(t->err), "%s",
+				 !t->host[0] ? "bad target"
+				 : why       ? why
+					     : "resolving");
 			continue;
 		}
 		memset(&to, 0, sizeof(to));
@@ -311,10 +318,10 @@ void logd_forward(struct logd *l, struct dnsc *d, long long now)
 				t->pos = p;
 				continue;
 			}
-			n = l->fmt == 1 ? log_fmt3164(&r, l->host, line, sizeof(line)) :
-					  log_fmt5424(&r, l->host, line, sizeof(line));
-			if (sendto(l->udp, line, n, MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&to,
-				   sizeof(to)) < 0) {
+			n = l->fmt == 1 ? log_fmt3164(&r, l->host, line, sizeof(line))
+					: log_fmt5424(&r, l->host, line, sizeof(line));
+			if (sendto(l->udp, line, n, MSG_DONTWAIT | MSG_NOSIGNAL,
+				   (struct sockaddr *)&to, sizeof(to)) < 0) {
 				t->ok = 0;
 				snprintf(t->err, sizeof(t->err), "%s", strerror(errno));
 				break; /* again later, from the same line */
@@ -344,8 +351,11 @@ void logd_stop(struct logd *l)
 	ring_close(&l->ring);
 }
 
-/* ---- the daemon's stdout ---- */
+/* ---- the daemon's stdout ----
+ * The stream's buffer is ours (sio), as with odi init's tee (boot.c):
+ * MemorySanitizer cannot see glibc fill a buffer it malloc'd itself. */
 
+static char sio[1024];
 static char sbuf[LOG_MSG_MAX + 1];
 static size_t sn;
 
@@ -375,6 +385,6 @@ FILE *logd_stream(FILE *echo)
 	echo_to = echo;
 	sn = 0;
 	if ((f = fopencookie(NULL, "w", io)))
-		setvbuf(f, NULL, _IOLBF, 0);
+		setvbuf(f, sio, _IOLBF, sizeof(sio));
 	return f;
 }

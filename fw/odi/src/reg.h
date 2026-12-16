@@ -16,15 +16,17 @@ enum backend {
 	BK_OMCI,     /* omci_app argv / flash answers: restart omci_app */
 	BK_STORM,    /* rtdrv storm control */
 	BK_MAXFRAME, /* rtdrv max packet length */
+	BK_L2,       /* rtdrv MAC table ageing, learning limit, flush */
 	BK_MGMT,     /* br0 address, VLAN, gateway */
 	BK_SSHKEYS,  /* authorized_keys file */
 	BK_DAEMON,   /* read by `odi daemon` on its next pass */
 	BK_BOOT,     /* read only at boot */
+	BK_PORT,     /* rtdrv MAC force on the host port */
 	BK_COUNT
 };
 
 #define KF_CONFIRM 0x1 /* a change needs `apply --confirm` (lockout risk) */
-#define KF_SECRET  0x2 /* masked in `odi show` */
+#define KF_SECRET 0x2 /* masked in `odi show` */
 
 struct key {
 	const char *path;
@@ -45,26 +47,29 @@ extern const int reg_nkeys;
 int reg_find(const char *path);
 
 /* Names of classes/backends for output. */
-const char *reg_class_name(int aclass);
+const char *reg_class_name(int c);
 
 /* Validators, exported for tests. */
-int chk_gpon_sn(const char *s, char *msg, size_t cap);
-int chk_vendor_id(const char *s, char *msg, size_t cap);
-int chk_printable(const char *s, char *msg, size_t cap);
-int chk_mac(const char *s, char *msg, size_t cap);
-int chk_mac_key(const char *s, char *msg, size_t cap);
-int chk_cidr(const char *s, char *msg, size_t cap);
-int chk_ipv4_or_empty(const char *s, char *msg, size_t cap);
-int chk_ssh_key(const char *s, char *msg, size_t cap);
-int chk_port_name(const char *s, char *msg, size_t cap);
-int chk_hostname(const char *s, char *msg, size_t cap);
-int chk_hostname_or_empty(const char *s, char *msg, size_t cap);
-int chk_host_port(const char *s, char *msg, size_t cap);
-int chk_ipv4_port(const char *s, char *msg, size_t cap);
+int chk_gpon_sn(const char *s, char *m, size_t cap);
+int chk_vendor_id(const char *s, char *m, size_t cap);
+int chk_printable(const char *s, char *m, size_t cap);
+int chk_mac(const char *s, char *m, size_t cap);
+int chk_mac_key(const char *s, char *m, size_t cap);
+int chk_cidr(const char *s, char *m, size_t cap);
+int chk_ipv4_or_empty(const char *s, char *m, size_t cap);
+int chk_ssh_key(const char *s, char *m, size_t cap);
+int chk_port_name(const char *s, char *m, size_t cap);
+int chk_hostname(const char *s, char *m, size_t cap);
+int chk_hostname_or_empty(const char *s, char *m, size_t cap);
+int chk_host_port(const char *s, char *m, size_t cap);
+int chk_ipv4_port(const char *s, char *m, size_t cap);
 
 /* "host[:port]": the host into host (a name or an IPv4 address), and
  * *port if one is given (else *port is left alone). 0 ok, -1 bad. */
 int parse_host_port(const char *s, char *host, size_t hcap, unsigned *port);
+int chk_port_remap(const char *s, char *m, size_t cap);
+int chk_feature_opt(const char *s, char *m, size_t cap);
+int chk_mib_line(const char *s, char *m, size_t cap);
 
 /* Parse "a.b.c.d" into a host-order address; 0 ok. */
 int parse_ipv4(const char *s, unsigned long *out);
@@ -83,6 +88,10 @@ extern const char *const en_sds_mode[];
 extern const char *const en_storm_unit[];
 extern const char *const en_log_format[];
 extern const char *const en_log_level[];
+extern const char *const en_feature_module[]; /* omci_custom_opt.conf modules 0..3 */
+extern const char *const en_limit_action[];
+extern const char *const en_chip_onoff[];
+extern const char *const en_host_speed[], *const en_host_duplex[], *const en_host_fc[];
 
 /* host.sds_mode name -> LAN_SDS_MODE number. */
 int sds_mode_value(const char *name);

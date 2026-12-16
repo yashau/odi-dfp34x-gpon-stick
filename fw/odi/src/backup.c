@@ -155,7 +155,8 @@ int bk_read(FILE *in, const char *stage, struct bk_info *info, char *err, size_t
 		md5_update(&one, fbuf, len);
 		md5_hex(&one, hex);
 		if (strcmp(hex, sum))
-			return ferr(err, cap, "damaged backup: %s checksum %s, want %s", name, hex, sum);
+			return ferr(err, cap, "damaged backup: %s checksum %s, want %s", name, hex,
+				    sum);
 		bk_stage_path(stage, f, path, sizeof(path));
 		if (atomic_write(path, fbuf, len) < 0)
 			return ferr(err, cap, "%s: %s", path, strerror(errno));

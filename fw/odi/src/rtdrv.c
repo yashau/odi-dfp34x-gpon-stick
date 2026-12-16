@@ -8,74 +8,140 @@
 #include <string.h>
 
 const struct rtcall rt_calls[RT_NCALLS] = {
-	[RT_PON_STATUS]     = { "rtk_gpon_ponStatus_get", 'g', 12519, 4, 0 },
-	[RT_ALARM]          = { "rtk_gpon_alarmStatus_get", 'g', 12520, 8, 0 },
-	[RT_SERIAL]         = { "rtk_gpon_serialNumber_get", 'g', 12517, 8, 0 },
-	[RT_PON_MODE]       = { "rtk_ponmac_mode_get", 'g', 11322, 100, 0 },
-	[RT_LINK]           = { "rtk_ponmac_linkState_get", 'g', 11323, 100, 0 },
-	[RT_TRCV]           = { "rtk_ponmac_transceiver_get", 'g', 11321, 100, 0 },
-	[RT_STAT_GET]       = { "rtk_stat_port_get", 'g', 11822, 376, 0 },
-	[RT_PVID_GET]       = { "rtk_vlan_portPvid_get", 'g', 12434, 132, 0 },
-	[RT_METER_GET]      = { "rtk_rate_shareMeter_get", 'g', 12729, 64, 0 },
+	[RT_PON_STATUS] = { "rtk_gpon_ponStatus_get", 'g', 12519, 4, 0 },
+	[RT_ALARM] = { "rtk_gpon_alarmStatus_get", 'g', 12520, 8, 0 },
+	[RT_SERIAL] = { "rtk_gpon_serialNumber_get", 'g', 12517, 8, 0 },
+	[RT_PON_MODE] = { "rtk_ponmac_mode_get", 'g', 11322, 100, 0 },
+	[RT_LINK] = { "rtk_ponmac_linkState_get", 'g', 11323, 100, 0 },
+	[RT_TRCV] = { "rtk_ponmac_transceiver_get", 'g', 11321, 100, 0 },
+	[RT_STAT_GET] = { "rtk_stat_port_get", 'g', 11822, 376, 0 },
+	[RT_PVID_GET] = { "rtk_vlan_portPvid_get", 'g', 12434, 132, 0 },
+	[RT_METER_GET] = { "rtk_rate_shareMeter_get", 'g', 12729, 64, 0 },
 	[RT_METER_MODE_GET] = { "rtk_rate_shareMeterMode_get", 'g', 12732, 64, 0 },
 	[RT_STORM_PORT_GET] = { "rtk_rate_stormControlPortEnable_get", 'g', 12726, 64, 0 },
-	[RT_STORM_IDX_GET]  = { "rtk_rate_stormControlMeterIdx_get", 'g', 12725, 64, 0 },
-	[RT_STORM_EN_GET]   = { "rtk_rate_stormControlEnable_get", 'g', 12727, 64, 0 },
-	[RT_MAXPKT_GET]     = { "rtk_switch_maxPktLenByPort_get", 'g', 12127, 656, 0 },
-	[RT_DEVINFO]        = { "rtk_switch_deviceInfo_get", 'g', 12119, 656, 0 },
+	[RT_STORM_IDX_GET] = { "rtk_rate_stormControlMeterIdx_get", 'g', 12725, 64, 0 },
+	[RT_STORM_EN_GET] = { "rtk_rate_stormControlEnable_get", 'g', 12727, 64, 0 },
+	[RT_MAXPKT_GET] = { "rtk_switch_maxPktLenByPort_get", 'g', 12127, 656, 0 },
+	[RT_DEVINFO] = { "rtk_switch_deviceInfo_get", 'g', 12119, 656, 0 },
 	/* RG: librtk issues every rtk_rg_* call as a getsockopt, the mutating
 	 * ones too (rtk_rg_lanInterface_add is get 13220). Only these two
 	 * lookups are made, by `odi probe`, to capture the layouts. */
-	[RT_RG_INIT_GET]    = { "rtk_rg_initParam_get", 'g', 13218, 156, 0 },
-	[RT_RG_INTF_FIND]   = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
+	[RT_RG_INIT_GET] = { "rtk_rg_initParam_get", 'g', 13218, 156, 0 },
+	[RT_RG_INTF_FIND] = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
 	[RT_PORT_ADMIN_GET] = { "rtk_port_adminEnable_get", 'g', 11442, 260, 0 },
-	[RT_CDR_RESET]      = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
-	[RT_STAT_RESET]     = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
-	[RT_METER_SET]      = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
+	/* MAC table: switch.aging, learning_limit(_action), flush_on_link_down.
+	 * Verified: both sticks' librtk.so agree, and both sticks' diag issue
+	 * all eight (`l2-table get/set aging-time`, `limit-learning port ...
+	 * count`, `... action`, `link-down-flush state`). */
+	[RT_L2_AGING_GET] = { "rtk_l2_aging_get", 'g', 10830, 516, 1 },
+	[RT_L2_LIMIT_GET] = { "rtk_l2_portLimitLearningCnt_get", 'g', 10828, 516, 1 },
+	[RT_L2_LIMACT_GET] = { "rtk_l2_portLimitLearningCntAction_get", 'g', 10829, 516, 1 },
+	[RT_L2_FLUSH_GET] = { "rtk_l2_flushLinkDownPortAddrEnable_get", 'g', 10819, 516, 1 },
+	/* host.speed/duplex/flow_control. Not verified: both librtk.so agree
+	 * and the 2C3's diag issues all four (`port get/set mac-force`), but
+	 * no 2IY3 binary calls them (its diag has no mac-force command), so
+	 * whether the 2IY3's kernel handles them needs a 2IY3 running odi. */
+	[RT_MACFORCE_GET] = { "rtk_port_macForceAbility_get", 'g', 11450, 260, 0 },
+	[RT_MACFORCE_ST_GET] = { "rtk_port_macForceAbilityState_get", 'g', 11451, 260, 0 },
+	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
+	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
+	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
 	[RT_METER_MODE_SET] = { "rtk_rate_shareMeterMode_set", 's', 12732, 64, 0 },
 	[RT_STORM_PORT_SET] = { "rtk_rate_stormControlPortEnable_set", 's', 12726, 64, 0 },
-	[RT_STORM_IDX_SET]  = { "rtk_rate_stormControlMeterIdx_set", 's', 12725, 64, 0 },
-	[RT_STORM_EN_SET]   = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
-	[RT_MAXPKT_SET]     = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
+	[RT_STORM_IDX_SET] = { "rtk_rate_stormControlMeterIdx_set", 's', 12725, 64, 0 },
+	[RT_STORM_EN_SET] = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
+	[RT_MAXPKT_SET] = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
 	[RT_PORT_ADMIN_SET] = { "rtk_port_adminEnable_set", 's', 11439, 260, 0 },
+	/* odi daemon's PON stall recovery: what stock boa does after a
+	 * PLOAM password or serial change (deActivate, then activate O1) */
+	[RT_GPON_DEACT] = { "rtk_gpon_deActivate", 's', 12520, 4, 0 },
+	[RT_GPON_ACT] = { "rtk_gpon_activate", 's', 12519, 4, 0 },
+	[RT_L2_AGING_SET] = { "rtk_l2_aging_set", 's', 10829, 516, 1 },
+	[RT_L2_LIMIT_SET] = { "rtk_l2_portLimitLearningCnt_set", 's', 10827, 516, 1 },
+	[RT_L2_LIMACT_SET] = { "rtk_l2_portLimitLearningCntAction_set", 's', 10828, 516, 1 },
+	[RT_L2_FLUSH_SET] = { "rtk_l2_flushLinkDownPortAddrEnable_set", 's', 10820, 516, 1 },
+	[RT_MACFORCE_SET] = { "rtk_port_macForceAbility_set", 's', 11445, 260, 0 },
+	[RT_MACFORCE_ST_SET] = { "rtk_port_macForceAbilityState_set", 's', 11446, 260, 0 },
+	/* only the two laser pin writes stock startup makes (boot.c) */
+	[RT_GPIO_DATA_SET] = { "rtk_gpio_databit_set", 's', 12920, 20, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
-	"ifInOctets", "ifInUcastPkts", "ifInMulticastPkts", "ifInBroadcastPkts",
-	"ifInDiscards", "ifOutOctets", "ifOutDiscards", "ifOutUcastPkts",
-	"ifOutMulticastPkts", "ifOutBroadcastPkts", "dot1dPortDelayExceedDiscards",
-	"dot1dTpPortInDiscards", "dot1dTpHcPortInDiscards", "dot3InPauseFrames",
-	"dot3OutPauseFrames", "dot3OutPauseOnFrames", "dot3StatsAlignmentErrors",
-	"dot3StatsFcsErrors", "dot3StatsSingleCollisionFrames",
-	"dot3StatsMultipleCollisionFrames", "dot3StatsDeferredTransmissions",
-	"dot3StatsLateCollisions", "dot3StatsExcessiveCollisions",
-	"dot3StatsFrameTooLongs", "dot3StatsSymbolErrors",
-	"dot3ControlInUnknownOpcodes", "etherStatsDropEvents", "etherStatsOctets",
-	"etherStatsBroadcastPkts", "etherStatsMulticastPkts",
-	"etherStatsUndersizePkts", "etherStatsOversizePkts", "etherStatsFragments",
-	"etherStatsJabbers", "etherStatsCollisions", "etherStatsCRCAlignErrors",
-	"etherStatsPkts64Octets", "etherStatsPkts65to127Octets",
-	"etherStatsPkts128to255Octets", "etherStatsPkts256to511Octets",
-	"etherStatsPkts512to1023Octets", "etherStatsPkts1024to1518Octets",
-	"etherStatsTxOctets", "etherStatsTxUndersizePkts",
-	"etherStatsTxOversizePkts", "etherStatsTxPkts64Octets",
-	"etherStatsTxPkts65to127Octets", "etherStatsTxPkts128to255Octets",
-	"etherStatsTxPkts256to511Octets", "etherStatsTxPkts512to1023Octets",
-	"etherStatsTxPkts1024to1518Octets", "etherStatsTxPkts1519toMaxOctets",
-	"etherStatsTxBroadcastPkts", "etherStatsTxMulticastPkts",
-	"etherStatsTxFragments", "etherStatsTxJabbers",
-	"etherStatsTxCRCAlignErrors", "etherStatsRxUndersizePkts",
-	"etherStatsRxUndersizeDropPkts", "etherStatsRxOversizePkts",
-	"etherStatsRxPkts64Octets", "etherStatsRxPkts65to127Octets",
-	"etherStatsRxPkts128to255Octets", "etherStatsRxPkts256to511Octets",
-	"etherStatsRxPkts512to1023Octets", "etherStatsRxPkts1024to1518Octets",
-	"etherStatsRxPkts1519toMaxOctets", "inOamPduPkts", "outOamPduPkts",
+	"ifInOctets",
+	"ifInUcastPkts",
+	"ifInMulticastPkts",
+	"ifInBroadcastPkts",
+	"ifInDiscards",
+	"ifOutOctets",
+	"ifOutDiscards",
+	"ifOutUcastPkts",
+	"ifOutMulticastPkts",
+	"ifOutBroadcastPkts",
+	"dot1dPortDelayExceedDiscards",
+	"dot1dTpPortInDiscards",
+	"dot1dTpHcPortInDiscards",
+	"dot3InPauseFrames",
+	"dot3OutPauseFrames",
+	"dot3OutPauseOnFrames",
+	"dot3StatsAlignmentErrors",
+	"dot3StatsFcsErrors",
+	"dot3StatsSingleCollisionFrames",
+	"dot3StatsMultipleCollisionFrames",
+	"dot3StatsDeferredTransmissions",
+	"dot3StatsLateCollisions",
+	"dot3StatsExcessiveCollisions",
+	"dot3StatsFrameTooLongs",
+	"dot3StatsSymbolErrors",
+	"dot3ControlInUnknownOpcodes",
+	"etherStatsDropEvents",
+	"etherStatsOctets",
+	"etherStatsBroadcastPkts",
+	"etherStatsMulticastPkts",
+	"etherStatsUndersizePkts",
+	"etherStatsOversizePkts",
+	"etherStatsFragments",
+	"etherStatsJabbers",
+	"etherStatsCollisions",
+	"etherStatsCRCAlignErrors",
+	"etherStatsPkts64Octets",
+	"etherStatsPkts65to127Octets",
+	"etherStatsPkts128to255Octets",
+	"etherStatsPkts256to511Octets",
+	"etherStatsPkts512to1023Octets",
+	"etherStatsPkts1024to1518Octets",
+	"etherStatsTxOctets",
+	"etherStatsTxUndersizePkts",
+	"etherStatsTxOversizePkts",
+	"etherStatsTxPkts64Octets",
+	"etherStatsTxPkts65to127Octets",
+	"etherStatsTxPkts128to255Octets",
+	"etherStatsTxPkts256to511Octets",
+	"etherStatsTxPkts512to1023Octets",
+	"etherStatsTxPkts1024to1518Octets",
+	"etherStatsTxPkts1519toMaxOctets",
+	"etherStatsTxBroadcastPkts",
+	"etherStatsTxMulticastPkts",
+	"etherStatsTxFragments",
+	"etherStatsTxJabbers",
+	"etherStatsTxCRCAlignErrors",
+	"etherStatsRxUndersizePkts",
+	"etherStatsRxUndersizeDropPkts",
+	"etherStatsRxOversizePkts",
+	"etherStatsRxPkts64Octets",
+	"etherStatsRxPkts65to127Octets",
+	"etherStatsRxPkts128to255Octets",
+	"etherStatsRxPkts256to511Octets",
+	"etherStatsRxPkts512to1023Octets",
+	"etherStatsRxPkts1024to1518Octets",
+	"etherStatsRxPkts1519toMaxOctets",
+	"inOamPduPkts",
+	"outOamPduPkts",
 };
 
 const char *const rt_pon_state_names[8] = {
-	"unknown", "O1 initial", "O2 standby", "O3 serial number", "O4 ranging",
-	"O5 operation", "O6 popup", "O7 emergency stop",
+	"unknown",    "O1 initial",   "O2 standby", "O3 serial number",
+	"O4 ranging", "O5 operation", "O6 popup",   "O7 emergency stop",
 };
 
 const char *const rt_alarm_names[8] = {
@@ -108,10 +174,16 @@ void rt_enc_alarm(uint8_t *buf, int type)
 	rt_put32(buf + 0, (uint32_t)type);
 }
 
-uint32_t rt_dec_alarm(const uint8_t *buf) { return rt_be32(buf + 4); }
+uint32_t rt_dec_alarm(const uint8_t *buf)
+{
+	return rt_be32(buf + 4);
+}
 
 /* ponStatus_get: the caller's int is the buffer (a3 = a0 at 93c6c). */
-uint32_t rt_dec_pon_status(const uint8_t *buf) { return rt_be32(buf); }
+uint32_t rt_dec_pon_status(const uint8_t *buf)
+{
+	return rt_be32(buf);
+}
 
 /* serialNumber_get: the caller's 8-byte struct is the buffer (93ddc):
  * 4 vendor characters, then 4 bytes of vendor-specific serial. */
@@ -120,12 +192,15 @@ void rt_dec_serial(const uint8_t *buf, char out[13])
 	int k;
 
 	for (k = 0; k < 4; k++)
-		out[k] = buf[k] >= 0x20 && buf[k] < 0x7f ? (char)buf[k] : '?';
+		out[k] = (char)(buf[k] >= 0x20 && buf[k] < 0x7f ? buf[k] : '?'); /* ASCII */
 	snprintf(out + 4, 9, "%02X%02X%02X%02X", buf[4], buf[5], buf[6], buf[7]);
 }
 
 /* ponmac_mode_get: buffer sp+0x24, mode read from 0x64(sp) (a21b0). */
-uint32_t rt_dec_pon_mode(const uint8_t *buf) { return rt_be32(buf + 0x40); }
+uint32_t rt_dec_pon_mode(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x40);
+}
 
 /* ponmac_linkState_get: buffer sp+0x24 (a1fdc); mode stored at
  * 0x64(sp) (a1f98); sd and sync read from 0x68/0x6c(sp) (a1ff8). */
@@ -149,7 +224,10 @@ void rt_enc_trcv(uint8_t *buf, int type)
 	rt_put32(buf + 0x24, (uint32_t)type);
 }
 
-const uint8_t *rt_dec_trcv(const uint8_t *buf) { return buf + 0x28; }
+const uint8_t *rt_dec_trcv(const uint8_t *buf)
+{
+	return buf + 0x28;
+}
 
 /* stat_port_get: buffer sp+0x28 (c0b3c); port at 0x28(sp) (c0af4),
  * counter index at 0x48(sp) (c0afc); the u64 is read as the words at
@@ -181,7 +259,10 @@ void rt_enc_pvid_get(uint8_t *buf, int port)
 	rt_put32(buf + 0x34, (uint32_t)port);
 }
 
-uint32_t rt_dec_pvid(const uint8_t *buf) { return rt_be32(buf + 0x44); }
+uint32_t rt_dec_pvid(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x44);
+}
 
 /* rate_shareMeter_get: buffer sp+0x24; index at 0x40(sp) (974a0);
  * rate and ifg read from 0x28/0x2c(sp) (97514). The set variant uses
@@ -214,7 +295,10 @@ void rt_enc_meter_mode_get(uint8_t *buf, int idx)
 	rt_put32(buf + 0x1c, (uint32_t)idx);
 }
 
-uint32_t rt_dec_meter_mode(const uint8_t *buf) { return rt_be32(buf + 0x34); }
+uint32_t rt_dec_meter_mode(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x34);
+}
 
 void rt_enc_meter_mode_set(uint8_t *buf, int idx, int mode)
 {
@@ -232,7 +316,10 @@ void rt_enc_storm_port_get(uint8_t *buf, int port, int type)
 	rt_put32(buf + 0x18, (uint32_t)type);
 }
 
-uint32_t rt_dec_storm_port(const uint8_t *buf) { return rt_be32(buf + 0xc); }
+uint32_t rt_dec_storm_port(const uint8_t *buf)
+{
+	return rt_be32(buf + 0xc);
+}
 
 void rt_enc_storm_port_set(uint8_t *buf, int port, int type, int enable)
 {
@@ -251,7 +338,10 @@ void rt_enc_storm_idx_get(uint8_t *buf, int port, int type)
 	rt_put32(buf + 0x18, (uint32_t)type);
 }
 
-uint32_t rt_dec_storm_idx(const uint8_t *buf) { return rt_be32(buf + 0x1c); }
+uint32_t rt_dec_storm_idx(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x1c);
+}
 
 void rt_enc_storm_idx_set(uint8_t *buf, int port, int type, int idx)
 {
@@ -284,7 +374,10 @@ void rt_enc_maxpkt_get(uint8_t *buf, int port)
 	rt_put32(buf + 0x240, (uint32_t)port);
 }
 
-uint32_t rt_dec_maxpkt(const uint8_t *buf) { return rt_be32(buf + 0x24c); }
+uint32_t rt_dec_maxpkt(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x24c);
+}
 
 void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len)
 {
@@ -297,7 +390,10 @@ void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len)
  * offset 0 (a441c..a4500). libmib's RTK_Setup_Storm_Control reads the
  * shared-meter count from that struct at 0xd4 - 0x20 = 0xb4 (2dab0)
  * and uses the last meter. */
-uint32_t rt_dec_devinfo_meters(const uint8_t *buf) { return rt_be32(buf + 0xb4); }
+uint32_t rt_dec_devinfo_meters(const uint8_t *buf)
+{
+	return rt_be32(buf + 0xb4);
+}
 
 /* port_adminEnable_get: buffer sp+0x24, port stored at 0x24(sp)
  * (b7e48), enable read from 0x3c(sp) (b7ea8). The set: buffer sp+0x20,
@@ -308,11 +404,152 @@ void rt_enc_port_admin_get(uint8_t *buf, int port)
 	rt_put32(buf, (uint32_t)port);
 }
 
-uint32_t rt_dec_port_admin(const uint8_t *buf) { return rt_be32(buf + 0x18); }
+uint32_t rt_dec_port_admin(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x18);
+}
 
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable)
 {
 	rt_enc(buf, RT_PORT_ADMIN_SET);
+	rt_put32(buf, (uint32_t)port);
+	rt_put32(buf + 0x18, (uint32_t)enable);
+}
+
+/* gpon_deActivate (953a8): a 4-byte buffer at sp+0x20, never written.
+ * gpon_activate (95454): initState stored at 0x30(sp), the buffer; stock
+ * boa calls it with 0 (41c48c: move a0,zero), after printing "GPON
+ * Activate again.". */
+void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state)
+{
+	rt_enc(buf, RT_GPON_ACT);
+	rt_put32(buf, init_state);
+}
+
+/* The largest learning limit, which the chip takes as "unlimited":
+ * rtk_switch_devInfo_t's L2 learning maximum. Each stick's OMCI module
+ * compares the OLT's limit with it to mean "no limit"
+ * (pf_rtl96xx_SetMacLearnLimit): the 2IY3's pf_rg.ko reads 0x180(sp)
+ * with the struct at sp+0x20, the 2C3's pf_rtk.ko 0x170(sp) with it at
+ * sp+0x10; both 0x160. The RTDRV buffer is that struct. Both sticks'
+ * diag write the chip maximum for `limit-learning count unlimited`. */
+uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x160);
+}
+
+/* L2 (all 516 bytes; gets: buffer sp+0x24, sets: sp+0x20).
+ * aging_set: time 0x58(sp) (adc70) -> 0x38; aging_get reads 0x5c(sp)
+ * (b02f4) -> 0x38. The unit is 0.1 s on both sticks: the 2C3's
+ * pf_rtk.ko (pf_rtl96xx_SetMacAgeTime) passes OMCI's seconds times 10;
+ * the 2IY3's pf_rg.ko (pf_rtl96xx_GetBridgeTblPerPort) reports an
+ * entry's age as age * (aging / 70), seconds per step of the 3-bit age
+ * (its fallback, 42, is 300 s / 7). */
+void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths)
+{
+	rt_enc(buf, RT_L2_AGING_SET);
+	rt_put32(buf + 0x38, tenths);
+}
+uint32_t rt_dec_l2_aging(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x38);
+}
+
+/* portLimitLearningCnt_get: port 0x58(sp) (b0454) -> 0x34, count read
+ * from 0x50(sp) (b04b4) -> 0x2c. The action get: port 0x58(sp) (b0374),
+ * action from 0x54(sp) (b03d4) -> 0x30. */
+void rt_enc_l2_limit_get(uint8_t *buf, enum rt_call c, int port)
+{
+	rt_enc(buf, c);
+	rt_put32(buf + 0x34, (uint32_t)port);
+}
+uint32_t rt_dec_l2_limit(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x2c);
+}
+uint32_t rt_dec_l2_limact(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x30);
+}
+
+/* portLimitLearningCnt_set: port 0x54(sp) (addd0) -> 0x34, count
+ * 0x4c(sp) (addd8) -> 0x2c. The action set: port 0x54(sp) (add1c),
+ * action 0x50(sp) (add24) -> 0x30. */
+void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count)
+{
+	rt_enc(buf, RT_L2_LIMIT_SET);
+	rt_put32(buf + 0x34, (uint32_t)port);
+	rt_put32(buf + 0x2c, count);
+}
+void rt_enc_l2_limact_set(uint8_t *buf, int port, int action)
+{
+	rt_enc(buf, RT_L2_LIMACT_SET);
+	rt_put32(buf + 0x34, (uint32_t)port);
+	rt_put32(buf + 0x30, (uint32_t)action);
+}
+
+/* flushLinkDownPortAddrEnable: set 0x20(sp) (ae350) -> 0, get reads
+ * 0x24(sp) (b0db0) -> 0. */
+void rt_enc_l2_flush_set(uint8_t *buf, int enable)
+{
+	rt_enc(buf, RT_L2_FLUSH_SET);
+	rt_put32(buf, (uint32_t)enable);
+}
+uint32_t rt_dec_l2_flush(const uint8_t *buf)
+{
+	return rt_be32(buf);
+}
+
+/* port_macForceAbility_get: buffer sp+0x24, port at 0x24(sp) (b75f0);
+ * the 44-byte rtk_port_macAbility_t copied out from 0xf0(sp) = buffer
+ * 0xcc (b7650..b769c). The set copies the struct, passed by value, to
+ * 0xec(sp) with the buffer at sp+0x20: also 0xcc (b97b4..b9824), port at
+ * 0x20(sp). Field order: the columns of the 2C3 diag's `port get
+ * mac-force` (Speed Duplex Fiber1G Link TX_FC RX_FC NWAY MASTER FAULT
+ * LPI-100M LPI-Giga), read from the words 0x58..0x80 of its frame;
+ * its `port set mac-force ... ability 1000f` writes speed 2 duplex 1
+ * and `flow-control enable` TX_FC and RX_FC (508140..5086d8). */
+void rt_enc_macforce_get(uint8_t *buf, int port)
+{
+	rt_enc(buf, RT_MACFORCE_GET);
+	rt_put32(buf, (uint32_t)port);
+}
+
+void rt_dec_macforce(const uint8_t *buf, struct rt_macab *m)
+{
+	int k;
+
+	for (k = 0; k < RT_MACAB_WORDS; k++)
+		m->w[k] = rt_be32(buf + 0xcc + 4 * (size_t)k);
+}
+
+void rt_enc_macforce_set(uint8_t *buf, int port, const struct rt_macab *m)
+{
+	int k;
+
+	rt_enc(buf, RT_MACFORCE_SET);
+	rt_put32(buf, (uint32_t)port);
+	for (k = 0; k < RT_MACAB_WORDS; k++)
+		rt_put32(buf + 0xcc + 4 * (size_t)k, m->w[k]);
+}
+
+/* port_macForceAbilityState_get: buffer sp+0x24, port 0x24(sp)
+ * (b7510), state read from 0x18 (rtk_abi). The set: buffer sp+0x20,
+ * port 0x20(sp), state 0x38(sp) = 0x18 (b9708, b9710). */
+void rt_enc_macforce_st_get(uint8_t *buf, int port)
+{
+	rt_enc(buf, RT_MACFORCE_ST_GET);
+	rt_put32(buf, (uint32_t)port);
+}
+
+uint32_t rt_dec_macforce_st(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x18);
+}
+
+void rt_enc_macforce_st_set(uint8_t *buf, int port, int enable)
+{
+	rt_enc(buf, RT_MACFORCE_ST_SET);
 	rt_put32(buf, (uint32_t)port);
 	rt_put32(buf + 0x18, (uint32_t)enable);
 }
@@ -343,8 +580,8 @@ int rt_trcv_value(int type, const uint8_t *raw, double *v)
 		}
 		*v = 10.0 * log10(w / 10000.0); /* dBm */
 		return 0;
+	default: return -1;
 	}
-	return -1;
 }
 
 int rt_do_get(const struct rtio *io, enum rt_call c, uint8_t *buf)
@@ -462,4 +699,14 @@ const char *rt_strerr(int rc, char *buf, unsigned cap)
 	else
 		snprintf(buf, cap, "RT_ERR 0x%x", (unsigned)rc);
 	return buf;
+}
+
+/* gpio_databit_set: buffer sp+32; pin stored at 0x20(sp) (9f948), value
+ * at 0x2c(sp) (9f950). The 2C3's wrapper (9cac0) is instruction for
+ * instruction the same. */
+void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value)
+{
+	rt_enc(buf, RT_GPIO_DATA_SET);
+	rt_put32(buf + 0, (uint32_t)pin);
+	rt_put32(buf + 12, (uint32_t)value);
 }

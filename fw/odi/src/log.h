@@ -19,16 +19,16 @@ enum { LS_EMERG, LS_ALERT, LS_CRIT, LS_ERR, LS_WARNING, LS_NOTICE, LS_INFO, LS_D
 
 /* Time quality of a record: the wall clock was synced by NTP, or set
  * from the fake-hwclock file (an estimate); neither: 1970 plus uptime. */
-#define LT_SYNCED   1
+#define LT_SYNCED 1
 #define LT_RESTORED 2
 
-#define LOG_APP_MAX    48
+#define LOG_APP_MAX 48
 #define LOG_PROCID_MAX 16
-#define LOG_MSGID_MAX  32
-#define LOG_SD_MAX     256
-#define LOG_MSG_MAX    480
-#define LOG_REC_MAX    1024 /* encoded, in the ring */
-#define LOG_LINE_MAX   1024 /* one formatted line or datagram */
+#define LOG_MSGID_MAX 32
+#define LOG_SD_MAX 256
+#define LOG_MSG_MAX 480
+#define LOG_REC_MAX 1024 /* encoded, in the ring */
+#define LOG_LINE_MAX 1024 /* one formatted line or datagram */
 
 struct lrec {
 	int pri;            /* facility * 8 + severity */
@@ -50,7 +50,7 @@ struct lrec {
  * then checks the tail has not passed it. One writer: the stick has one
  * CPU, so compiler barriers are enough. */
 struct ring {
-	unsigned char *map;  /* header + data */
+	void *map; /* header + data */
 	size_t maplen;
 	uint32_t size;
 	int fd;
@@ -102,8 +102,18 @@ void log_parse_kmsg(const char *s, struct lrec *r, long long *kts_ms);
  * ("<PRI>Mmm dd hh:mm:ss TAG[PID]: MSG"), or bare text (user.notice). */
 void log_parse_local(const char *buf, size_t n, struct lrec *r);
 
-/* Append [id name="value" ...] to sd (cap bytes), the values escaped as
- * RFC 5424 wants; the arguments are name, value pairs ending in NULL. */
+/* odi's own SD-IDs are name@LOG_SD_PEN (RFC 5424 6.3.2: an SD-ID without
+ * an "@" is reserved for IANA, like timeQuality and meta); the number is
+ * odi's enterprise number, ODI_PEN (snmp_mib.h; a unit test checks they
+ * agree). */
+#define LOG_SD_PEN "1187710599"
+/* log_sd()'s last argument: a typed null pointer, which a variadic
+ * function can read as const char *, unlike a bare NULL. */
+#define LOG_SD_END ((const char *)0)
+
+/* Append [id@LOG_SD_PEN name="value" ...] to sd (cap bytes), the values
+ * escaped as RFC 5424 wants; the arguments are name, value pairs ending in
+ * NULL. */
 void log_sd(char *sd, size_t cap, const char *id, ...);
 
 /* ---- odi's own events ----
@@ -113,6 +123,6 @@ void log_sd(char *sd, size_t cap, const char *id, ...);
  * daemon. sd: STRUCTURED-DATA or NULL. */
 extern void (*odi_log_sink)(struct lrec *r);
 void odi_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
-	__attribute__((format(printf, 4, 5)));
+    __attribute__((format(printf, 4, 5)));
 
 #endif

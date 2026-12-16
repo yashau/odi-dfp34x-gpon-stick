@@ -1,6 +1,7 @@
 /* odi: the stick's management CLI. Also /bin/nv when called as nv. */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -34,32 +35,38 @@
 #endif
 
 #include "ctl.h"
+#include "reference.h"
+
+/* Also the Commands section of docs/odi-reference.md. */
+static const char usage_text[] =
+    "usage:\n"
+    "  odi show [status|system|identity|pon|optics|omci|time]\n"
+    "  odi show dns [<name>]         resolvers; resolve a name once\n"
+    "  odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n"
+    "  odi show counters [lan|pon] [--all] [--clear]\n"
+    "  odi set <key> <value>...      change the pending config\n"
+    "  odi unset <key>               back to the default\n"
+    "  odi config diff [applied|startup]\n"
+    "  odi config apply [--confirm <time>] [--yes]\n"
+    "  odi config confirm | rollback | save\n"
+    "  odi config show [pending|applied|startup] [--all] [--reveal]\n"
+    "  odi config keys\n"
+    "  odi config boot | tick         (for init and the daemon)\n"
+    "  odi import                    stock lastgood*.xml -> pending config\n"
+    "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no file)\n"
+    "  odi system firmware install --commit\n"
+    "  odi system firmware status\n"
+    "  odi system safe-mode [off]    boot-loop safe mode; off: next boot normal\n"
+    "  odi system backup [<file>]    odi.toml, identity, host key, stock XML\n"
+    "  odi system restore [<file>] [--force] [--confirm <time>]\n"
+    "  odi probe [-v]                read-only RTDRV layout check\n"
+    "  odi version                   odi's version and the image's manifest\n"
+    "  odi init | daemon | sshd      (run by the image's init)\n"
+    "  odi clock save                (at shutdown: the fake-hwclock)\n";
 
 static int usage(void)
 {
-	fputs("usage:\n"
-	      "  odi show [status|system|identity|pon|optics|omci|time]\n"
-	      "  odi show dns [<name>]         resolvers; resolve a name once\n"
-	      "  odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n"
-	      "  odi show counters [lan|pon] [--all] [--clear]\n"
-	      "  odi set <key> <value>...      change the pending config\n"
-	      "  odi unset <key>               back to the default\n"
-	      "  odi config diff [applied|startup]\n"
-	      "  odi config apply [--confirm <time>] [--yes]\n"
-	      "  odi config confirm | rollback | save\n"
-	      "  odi config show [pending|applied|startup] [--all] [--reveal]\n"
-	      "  odi config keys\n"
-	      "  odi config boot | tick         (for init and the daemon)\n"
-	      "  odi import                    stock lastgood*.xml -> pending config\n"
-	      "  odi system firmware install --md5 <padded md5> [<image>]  (stdin if no file)\n"
-	      "  odi system firmware install --commit\n"
-	      "  odi system firmware status\n"
-	      "  odi system safe-mode [off]    boot-loop safe mode; off: next boot normal\n"
-	      "  odi system backup [<file>]    odi.toml, identity, host key, stock XML\n"
-	      "  odi system restore [<file>] [--force] [--confirm <time>]\n"
-	      "  odi probe [-v]                read-only RTDRV layout check\n"
-	      "  odi init | daemon | sshd      (run by the image's init)\n"
-	      "  odi clock save                (at shutdown: the fake-hwclock)\n", stderr);
+	fputs(usage_text, stderr);
 	return 2;
 }
 
@@ -156,7 +163,8 @@ static int write_reboot_list(const struct plan *p)
 
 	for (i = 0; i < p->n; i++)
 		if (reg_keys[p->keys[i]].aclass == AC_REBOOT && o + 70 < sizeof(t))
-			o += (size_t)snprintf(t + o, sizeof(t) - o, "%s\n", reg_keys[p->keys[i]].path);
+			o += (size_t)snprintf(t + o, sizeof(t) - o, "%s\n",
+					      reg_keys[p->keys[i]].path);
 	if (!o)
 		return 0;
 	/* Merge with keys from an earlier apply. */
@@ -198,9 +206,11 @@ static int cmd_apply(int argc, char **argv)
 			return usage();
 	}
 	if (safe_active(e, sizeof(e)))
-		return err1("SAFE MODE (%s): the running config is the defaults and odi.toml is not "
-			    "applied; fix it with odi set and odi config save, then odi system "
-			    "safe-mode off and reboot", e);
+		return err1(
+		    "SAFE MODE (%s): the running config is the defaults and odi.toml is not "
+		    "applied; fix it with odi set and odi config save, then odi system "
+		    "safe-mode off and reboot",
+		    e);
 	if (lock_run() || load_pending(&cb, &have) || load_applied(&ca))
 		return 1;
 	if (!have) {
@@ -216,14 +226,15 @@ static int cmd_apply(int argc, char **argv)
 		return 0;
 	}
 	if (p.confirm && !timeout) {
-		fprintf(stderr, "odi: these changes can cut off management; apply them with --confirm <time>:\n");
+		fprintf(stderr, "odi: these changes can cut off management; apply them with "
+				"--confirm <time>:\n");
 		for (i = 0; i < p.n; i++)
 			if (reg_keys[p.keys[i]].flags & KF_CONFIRM)
 				fprintf(stderr, "  %s\n", reg_keys[p.keys[i]].path);
 		return 1;
 	}
 	if (p.mac && cfg_key_equal(&ca, &cb, K("identity.mac")) !=
-		     cfg_key_equal(&ca, &cb, K("identity.mac_key")))
+			 cfg_key_equal(&ca, &cb, K("identity.mac_key")))
 		return err1("identity.mac and identity.mac_key change together");
 	if (p.omci && !yes &&
 	    !ask_yes("This restarts omci_app: the PON link drops for a few seconds. Continue?"))
@@ -231,7 +242,8 @@ static int cmd_apply(int argc, char **argv)
 	state_load(&s);
 	act = confirm_step(&s, CE_APPLY, mono_now(), (unsigned)timeout, p.reboot);
 	if (act & CA_REFUSE)
-		return err1("an apply is waiting for confirmation: odi config confirm, or odi config rollback");
+		return err1("an apply is waiting for confirmation: odi config confirm, or odi "
+			    "config rollback");
 	s.mac = p.mac;
 	printf("applying %d change%s:\n", p.n, p.n == 1 ? "" : "s");
 	print_diff(&ca, &cb);
@@ -257,11 +269,17 @@ static int cmd_apply(int argc, char **argv)
 	bad = apply_run(&p, &ca, &cb, odi_hw(), stdout);
 	if (bad) {
 		if (s.st == CS_ARMED) {
-			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad, bad == 1 ? "" : "s");
+			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad,
+				bad == 1 ? "" : "s");
+			/* The steps before the failure did take: roll back
+			 * from what was applied, not from applied.toml. */
+			write_cfg(P_APPLIED, &cb);
 			do_rollback(stdout);
 		} else {
-			fprintf(stderr, "odi: %d step%s failed; the pending config is kept, "
-				"fix it and run odi config apply again\n", bad, bad == 1 ? "" : "s");
+			fprintf(stderr,
+				"odi: %d step%s failed; the pending config is kept, "
+				"fix it and run odi config apply again\n",
+				bad, bad == 1 ? "" : "s");
 		}
 		return 1;
 	}
@@ -390,7 +408,6 @@ static int cmd_config_show(int argc, char **argv)
 			continue;
 		if (strlen(table) != tl || strncmp(table, path, tl)) {
 			printf("%s[%.*s]\n", *table ? "\n" : "", (int)tl, path);
-			table = path;
 			{
 				static char t[TOML_PATH_MAX];
 
@@ -453,6 +470,8 @@ static int cmd_config(int argc, char **argv)
 		return cmd_config_show(argc - 1, argv + 1);
 	if (!strcmp(argv[0], "keys") && argc == 1)
 		return cmd_keys();
+	if (!strcmp(argv[0], "keys") && argc == 2 && !strcmp(argv[1], "--markdown"))
+		return odi_reference(usage_text, stdout);
 	if (!strcmp(argv[0], "tick") && argc == 1)
 		return lock_run() ? 1 : do_tick(stdout);
 	if (!strcmp(argv[0], "boot") && argc == 1)
@@ -460,15 +479,14 @@ static int cmd_config(int argc, char **argv)
 	return usage();
 }
 
-static int show_dns(int argc, char **argv)
+/* name: resolve it once, or NULL */
+static int show_dns(const char *name)
 {
 	static struct dnsc d;
 	char a[16], e[160];
 	unsigned long addr;
 	int k;
 
-	if (argc > 1)
-		return usage();
 	if (load_applied(&ca))
 		return 1;
 	dns_init(&d);
@@ -480,12 +498,12 @@ static int show_dns(int argc, char **argv)
 		printf("%-12s%s:%u%s\n", k ? "" : "resolvers", a, d.port[k],
 		       cfg_list_n(&ca, K("management.dns")) ? "" : "  (management.gateway)");
 	}
-	if (!argc)
+	if (!name)
 		return 0;
-	if (dns_resolve_once(&ca, argv[0], 3000, &addr, e, sizeof(e)))
+	if (dns_resolve_once(&ca, name, 3000, &addr, e, sizeof(e)))
 		return err1("%s", e);
 	fmt_ipv4(addr, a, sizeof(a));
-	printf("%-12s%s\n", argv[0], a);
+	printf("%-12s%s\n", name, a);
 	return 0;
 }
 
@@ -502,13 +520,15 @@ static int cmd_log(int argc, char **argv)
 	for (i = 0; i < argc; i++) {
 		if (!strcmp(argv[i], "-f"))
 			follow = 1;
-		else if (!strcmp(argv[i], "-n") && i + 1 < argc && (last = atol(argv[++i])) >= 0)
-			;
+		else if (!strcmp(argv[i], "-n") && i + 1 < argc && argv[i + 1][0] >= '0' &&
+			 argv[i + 1][0] <= '9')
+			last = (long)str_num(argv[++i], 0, LONG_MAX);
 		else
 			return usage();
 	}
 	if (ring_open_ro(&r, odi_path(P_LOGRING)))
-		return err1("%s: %s (odi daemon keeps the log)", odi_path(P_LOGRING), strerror(errno));
+		return err1("%s: %s (odi daemon keeps the log)", odi_path(P_LOGRING),
+			    strerror(errno));
 	if (last >= 0) {
 		for (pos = ring_tail(&r); ring_get(&r, &pos, &x, NULL);)
 			total++;
@@ -522,7 +542,8 @@ static int cmd_log(int argc, char **argv)
 			puts(line);
 		}
 		if (lost) {
-			fprintf(stderr, "odi log: some lines were overwritten before they were read\n");
+			fprintf(stderr,
+				"odi log: some lines were overwritten before they were read\n");
 			lost = 0;
 		}
 		if (!follow)
@@ -557,10 +578,12 @@ static int show_system(const struct hw_ro *ro)
 	int n = safe_boots(), t;
 
 	if (safe_active(why, sizeof(why)))
-		printf("mode        SAFE MODE: %s\n"
-		       "            running on the defaults with the baked SSH keys, no omci_app;\n"
-		       "            odi set + odi config save fix odi.toml, then odi system safe-mode "
-		       "off and reboot\n", why);
+		printf(
+		    "mode        SAFE MODE: %s\n"
+		    "            running on the defaults with the baked SSH keys, no omci_app;\n"
+		    "            odi set + odi config save fix odi.toml, then odi system safe-mode "
+		    "off and reboot\n",
+		    why);
 	else
 		printf("mode        normal\n");
 	t = safe_threshold();
@@ -568,7 +591,8 @@ static int show_system(const struct hw_ro *ro)
 		printf("boots       %d in a row not healthy yet (safe mode after %d)\n", n, t);
 	else
 		printf("boots       %d in a row not healthy yet (safe mode off: "
-		       "system.safe_mode.boots = 0)\n", n);
+		       "system.safe_mode.boots = 0)\n",
+		       n);
 	return fw_status(ro, stdout);
 }
 
@@ -611,8 +635,19 @@ static int cmd_show(int argc, char **argv)
 		}
 		return 0;
 	}
-	if (!strcmp(area, "dns"))
-		return show_dns(argc - 1, argv + 1);
+	if (!strcmp(area, "dns")) {
+		const char *name = NULL;
+		int i;
+
+		/* a loop over argc, as for counters: gcc -fanalyzer loses
+		 * track of argc through odi_main and flags argv[1] */
+		for (i = 1; i < argc; i++) {
+			if (name)
+				return usage();
+			name = argv[i];
+		}
+		return show_dns(name);
+	}
 	if (argc > 1)
 		return usage();
 	if (!strcmp(area, "pon"))
@@ -793,14 +828,15 @@ static int restore(int argc, char **argv, const char *stage)
 		return 1;
 	plan_build(&ca, &cb, &p);
 	if (p.mac && cfg_key_equal(&ca, &cb, K("identity.mac")) !=
-		     cfg_key_equal(&ca, &cb, K("identity.mac_key")))
-		return err1("the backup changes only one of identity.mac and mac_key; nothing restored");
+			 cfg_key_equal(&ca, &cb, K("identity.mac_key")))
+		return err1(
+		    "the backup changes only one of identity.mac and mac_key; nothing restored");
 	if (safe && p.mac)
 		return err1("SAFE MODE: the backup changes identity.mac; leave safe mode first "
 			    "(odi system safe-mode off, reboot); nothing restored");
 	if (!safe && p.confirm && !tm[0]) {
 		fprintf(stderr, "odi: the backup changes settings that can cut off management; "
-			"restore it with --confirm <time>:\n");
+				"restore it with --confirm <time>:\n");
 		for (i = 0; i < p.n; i++)
 			if (reg_keys[p.keys[i]].flags & KF_CONFIRM)
 				fprintf(stderr, "  %s\n", reg_keys[p.keys[i]].path);
@@ -811,8 +847,9 @@ static int restore(int argc, char **argv, const char *stage)
 	for (f = 0; f < BKF_N; f++) {
 		bk_stage_path(stage, f, sp, sizeof(sp));
 		printf("  %-26s %s\n", bk_name(f),
-		       !info.have[f] ? "not in the backup: left as it is" :
-		       file_differs(sp, odi_path(bk_paths[f])) ? "replaced" : "the same");
+		       !info.have[f] ? "not in the backup: left as it is"
+		       : file_differs(sp, odi_path(bk_paths[f])) ? "replaced"
+								 : "the same");
 	}
 	if (p.n || p.unknown) {
 		printf("running config -> backup:\n");
@@ -833,18 +870,21 @@ static int restore(int argc, char **argv, const char *stage)
 	if (safe) {
 		if (write_cfg(P_STARTUP, &cb))
 			return 1;
-		printf("restored to %s (SAFE MODE: odi system safe-mode off and reboot to run it)\n",
-		       odi_path(P_STARTUP));
+		printf(
+		    "restored to %s (SAFE MODE: odi system safe-mode off and reboot to run it)\n",
+		    odi_path(P_STARTUP));
 		return 0;
 	}
 	if (write_cfg(P_PENDING, &cb))
 		return 1;
 	{
-		char *av[4] = { (char *)"--yes", (char *)"--confirm", tm, NULL };
+		char yes[] = "--yes", conf[] = "--confirm";
+		char *av[4] = { yes, conf, tm, NULL };
 		struct cstate s;
 
 		if (cmd_apply(tm[0] ? 3 : 1, av))
-			return err1("files restored; the config is pending (odi config diff, apply)");
+			return err1(
+			    "files restored; the config is pending (odi config diff, apply)");
 		state_load(&s);
 		if (s.st != CS_IDLE) {
 			printf("restored; odi config confirm in time, then odi config save\n");
@@ -881,9 +921,11 @@ static int cmd_restore(int argc, char **argv)
 
 static int cmd_system(int argc, char **argv)
 {
-	struct hw *hw = odi_hw();
+	const struct hw *hw = odi_hw();
 	struct hw_ro ro = hw_readonly(hw);
-	const char *md5 = NULL, *file = NULL;
+	const char *mpath = NULL, *file = NULL;
+	struct manifest m;
+	char err[160];
 	int i, fd = 0, rc, commit = 0;
 
 	if (argc >= 1 && !strcmp(argv[0], "backup"))
@@ -901,9 +943,10 @@ static int cmd_system(int argc, char **argv)
 			return err1("the config partition is not mounted; nothing to clear");
 		if (safe_off())
 			return err1("%s: %s", odi_path(P_BOOTS), strerror(errno));
-		printf(safe_active(NULL, 0) ? "boot-loop count cleared: the next boot uses odi.toml "
-					      "(reboot to leave safe mode)\n"
-					    : "boot-loop count cleared\n");
+		printf(safe_active(NULL, 0)
+			   ? "boot-loop count cleared: the next boot uses odi.toml "
+			     "(reboot to leave safe mode)\n"
+			   : "boot-loop count cleared\n");
 		return 0;
 	}
 	if (argc < 2 || strcmp(argv[0], "firmware"))
@@ -913,8 +956,8 @@ static int cmd_system(int argc, char **argv)
 	if (strcmp(argv[1], "install"))
 		return usage();
 	for (i = 2; i < argc; i++) {
-		if (!strcmp(argv[i], "--md5") && i + 1 < argc)
-			md5 = argv[++i];
+		if (!strcmp(argv[i], "--manifest") && i + 1 < argc)
+			mpath = argv[++i];
 		else if (!strcmp(argv[i], "--commit"))
 			commit = 1;
 		else if (argv[i][0] != '-' && !file)
@@ -925,12 +968,17 @@ static int cmd_system(int argc, char **argv)
 	if (lock_run())
 		return 1;
 	if (commit)
-		return md5 || file ? usage() : fw_commit(hw, stdout);
+		return mpath || file ? usage() : fw_commit(hw, stdout);
+	if (!mpath)
+		return err1("%s", "--manifest takes the build's <rootfs.bin>.manifest "
+				  "(fw/build-image.sh writes it)");
+	if (fw_manifest_read(mpath, 1, &m, err, sizeof(err)))
+		return err1("invalid manifest: %s; nothing written", err);
 	if (file && (fd = open(file, O_RDONLY)) < 0)
 		return err1("%s: %s", file, strerror(errno));
 	if (!file && isatty(0))
 		return err1("stream the image on stdin, or name the file");
-	rc = fw_install(hw, fd, md5, stdout);
+	rc = fw_install(hw, fd, &m, stdout);
 	if (file)
 		close(fd);
 	return rc;
@@ -942,7 +990,7 @@ static int cmd_daemon(int argc, char **argv)
 
 	for (i = 0; i < argc; i++) {
 		if (!strcmp(argv[i], "--passes") && i + 1 < argc)
-			passes = atoi(argv[++i]);
+			passes = (int)str_num(argv[++i], 0, INT_MAX);
 		else if (!strcmp(argv[i], "--foreground"))
 			fg = 1;
 		else
@@ -973,7 +1021,7 @@ static int nv_main(int argc, char **argv)
 			}
 		}
 	}
-	argv[0] = (char *)ODI_NV_REAL;
+	argv[0] = exec_arg(ODI_NV_REAL);
 	execv(ODI_NV_REAL, argv);
 	fprintf(stderr, "nv: %s: %s\n", ODI_NV_REAL, strerror(errno));
 	return 127;
@@ -1014,14 +1062,18 @@ int main(int argc, char **argv)
 	else if (!strcmp(argv[1], "log"))
 		rc = cmd_log(argc - 2, argv + 2);
 	else if (!strcmp(argv[1], "clock") && argc == 3 && !strcmp(argv[2], "save"))
-		rc = clock_save(odi_hw(), 0) < 0 ? err1("%s: %s", odi_path(P_CLOCK), strerror(errno)) : 0;
+		rc = clock_save(odi_hw(), 0) < 0 ? err1("%s: %s", odi_path(P_CLOCK), strerror(errno))
+						 : 0;
 	else if (!strcmp(argv[1], "flash"))
 		rc = flash_main(argc - 1, argv + 1);
+	else if (!strcmp(argv[1], "version") && argc == 2)
+		rc = fw_print_version(ODI_VERSION, stdout);
 	else if (!strcmp(argv[1], "--version"))
 		rc = printf("odi %s\n", ODI_VERSION) < 0;
 	else
 		rc = usage();
 	hw_linux_close();
+	unlock_run();
 	if (fflush(stdout) == EOF)
 		return 1;
 	return rc;

@@ -47,24 +47,28 @@ void us_to_ntp(long long us, uint32_t *sec, uint32_t *frac)
 void sntp_request(unsigned char p[NTP_PACKET], uint32_t xsec, uint32_t xfrac)
 {
 	memset(p, 0, NTP_PACKET);
-	p[0] = 0 << 6 | 4 << 3 | 3; /* LI 0, VN 4, mode 3 (client) */
+	p[0] = 4 << 3 | 3; /* LI 0, VN 4, mode 3 (client) */
 	put32(p + 40, xsec);
 	put32(p + 44, xfrac);
 }
 
-static const char *const errs[] = {
-	"ok", "short reply", "not a server reply", "unknown NTP version", "kiss-o'-death",
-	"server not synchronised", "bad stratum", "not our request", "zero timestamp",
-	"server too far from its reference"
-};
+static const char *const errs[] = { "ok",
+				    "short reply",
+				    "not a server reply",
+				    "unknown NTP version",
+				    "kiss-o'-death",
+				    "server not synchronised",
+				    "bad stratum",
+				    "not our request",
+				    "zero timestamp",
+				    "server too far from its reference" };
 
 const char *sntp_strerr(int e)
 {
 	return e >= 0 && e <= SNTP_DIST ? errs[e] : "?";
 }
 
-int sntp_parse(const unsigned char *p, size_t n, const unsigned char orig[8],
-	       struct sntp_reply *r)
+int sntp_parse(const unsigned char *p, size_t n, const unsigned char orig[8], struct sntp_reply *r)
 {
 	int vn, k;
 	long long dist;
@@ -81,8 +85,11 @@ int sntp_parse(const unsigned char *p, size_t n, const unsigned char orig[8],
 		return SNTP_ORIGIN;
 	r->stratum = p[1];
 	if (p[1] == 0) {
-		for (k = 0; k < 4; k++)
-			r->kiss[k] = p[12 + k] >= 32 && p[12 + k] < 127 ? (char)p[12 + k] : '?';
+		for (k = 0; k < 4; k++) {
+			r->kiss[k] = '?';
+			if (p[12 + k] >= 32 && p[12 + k] < 127)
+				r->kiss[k] = (char)p[12 + k];
+		}
 		return SNTP_KOD;
 	}
 	if (p[0] >> 6 == 3)
@@ -174,11 +181,8 @@ static void save_state(const struct sntpc *c, const char *err)
 	tstate_save(&t);
 }
 
-static void fail(struct sntpc *c, long long now, const char *fmt, const char *a)
+static void fail(struct sntpc *c, long long now, const char *why)
 {
-	char why[96];
-
-	snprintf(why, sizeof(why), fmt, a);
 	sntp_close(c);
 	odi_log(LS_DEBUG, "ntp", NULL, "%s: %s", c->srv[c->cur], why);
 	c->cur = (c->cur + 1) % (c->nsrv ? c->nsrv : 1);
@@ -190,9 +194,10 @@ static void fail(struct sntpc *c, long long now, const char *fmt, const char *a)
 		c->round_fails = 0;
 		c->fails++;
 		c->next_ms = now + sntp_retry_ms(c->fails, c->interval_ms, c->synced);
-		log_sd(sd, sizeof(sd), "ntp", "error", why, NULL);
-		odi_log(LS_WARNING, "ntp", sd, "no NTP server answered (last: %s); next try in %lld s",
-			why, (c->next_ms - now) / 1000);
+		log_sd(sd, sizeof(sd), "ntp", "error", why, LOG_SD_END);
+		odi_log(LS_WARNING, "ntp", sd,
+			"no NTP server answered (last: %s); next try in %lld s", why,
+			(c->next_ms - now) / 1000);
 	}
 	save_state(c, why);
 }
@@ -212,24 +217,27 @@ void sntp_tick(struct sntpc *c, const struct hw *h, struct dnsc *d, long long no
 	}
 	if (c->fd >= 0) {
 		if (now - c->sent_ms >= SNTP_TIMEOUT_MS)
-			fail(c, now, "%s", "no reply");
+			fail(c, now, "no reply");
 		return;
 	}
 	if (now < c->next_ms)
 		return;
 	snprintf(c->server, sizeof(c->server), "%s", c->srv[c->cur]);
 	if (parse_host_port(c->server, host, sizeof(host), &port)) {
-		fail(c, now, "%s", "not host[:port]");
+		fail(c, now, "not host[:port]");
 		return;
 	}
 	if ((rc = dns_get(d, host, &c->addr, now, &why)) == 1)
 		return; /* resolving: try again at the next pass */
 	if (rc < 0) {
-		fail(c, now, "cannot resolve: %s", why);
+		char w[96];
+
+		snprintf(w, sizeof(w), "cannot resolve: %s", why);
+		fail(c, now, w);
 		return;
 	}
 	if ((c->fd = udp_open(c->addr, port)) < 0) {
-		fail(c, now, "%s", strerror(errno));
+		fail(c, now, strerror(errno));
 		return;
 	}
 	c->t1_us = h->clock_now(h->ctx);
@@ -239,7 +247,7 @@ void sntp_tick(struct sntpc *c, const struct hw *h, struct dnsc *d, long long no
 	sntp_request(p, s, f);
 	memcpy(c->orig, p + 40, 8);
 	if (send(c->fd, p, sizeof(p), MSG_NOSIGNAL) < 0) {
-		fail(c, now, "%s", strerror(errno));
+		fail(c, now, strerror(errno));
 		return;
 	}
 	c->sent_ms = now;
@@ -259,8 +267,8 @@ int sntp_input(struct sntpc *c, const struct hw *h, long long now)
 		if ((n = recv(c->fd, p, sizeof(p), 0)) < 0) {
 			if (errno == EINTR)
 				continue;
-			if (errno != EAGAIN && errno != EWOULDBLOCK)
-				fail(c, now, "%s", strerror(errno)); /* e.g. ICMP port unreachable */
+			if (errno != EAGAIN) /* EWOULDBLOCK is EAGAIN */
+				fail(c, now, strerror(errno)); /* e.g. ICMP port unreachable */
 			return 0;
 		}
 		t4 = h->clock_now(h->ctx);
@@ -271,11 +279,11 @@ int sntp_input(struct sntpc *c, const struct hw *h, long long now)
 		char k[48];
 
 		snprintf(k, sizeof(k), "kiss-o'-death %s", r.kiss);
-		fail(c, now, "%s", k);
+		fail(c, now, k);
 		return 0;
 	}
 	if (e != SNTP_OK) {
-		fail(c, now, "%s", sntp_strerr(e));
+		fail(c, now, sntp_strerr(e));
 		return 0;
 	}
 	sntp_offset(c->t1_us, r.t2_us, r.t3_us, t4, &off, &delay);
@@ -287,7 +295,7 @@ int sntp_input(struct sntpc *c, const struct hw *h, long long now)
 		char m[64];
 
 		snprintf(m, sizeof(m), "setting the clock: %s", strerror(-rc));
-		fail(c, now, "%s", m);
+		fail(c, now, m);
 		return 0;
 	}
 	sntp_close(c);
@@ -310,10 +318,10 @@ int sntp_input(struct sntpc *c, const struct hw *h, long long now)
 	snprintf(st, sizeof(st), "%d", r.stratum);
 	snprintf(a, sizeof(a), "%s", t.addr);
 	log_sd(sd, sizeof(sd), "ntp", "server", c->server, "addr", a, "offset", o, "delay", dl,
-	       "stratum", st, "action", act == SA_STEP ? "step" : "slew", NULL);
-	odi_log(!c->synced || act == SA_STEP ? LS_NOTICE : LS_INFO, "ntp", sd,
-		"%s %s by %s s (%s)", c->synced ? "clock" : "first sync: clock",
-		act == SA_STEP ? "stepped" : "slewed", o, c->server);
+	       "stratum", st, "action", act == SA_STEP ? "step" : "slew", LOG_SD_END);
+	odi_log(!c->synced || act == SA_STEP ? LS_NOTICE : LS_INFO, "ntp", sd, "%s %s by %s s (%s)",
+		c->synced ? "clock" : "first sync: clock", act == SA_STEP ? "stepped" : "slewed", o,
+		c->server);
 	c->synced = 1;
 	c->fails = c->round_fails = 0;
 	c->next_ms = now + c->interval_ms;

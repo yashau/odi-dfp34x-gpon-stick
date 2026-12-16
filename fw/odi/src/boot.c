@@ -30,8 +30,10 @@ static int bad(FILE *o, const char *what, int rc)
 /* MTD number of the partition called name in /proc/mtd, or -1. */
 static int mtd_by_name(const struct hw *h, const char *name)
 {
-	char mtd[2048], q[24], *line, *p;
+	char mtd[2048], q[24];
+	const char *line, *p;
 	long n = h->read_file(h->ctx, "/proc/mtd", mtd, sizeof(mtd) - 1);
+	unsigned long size;
 	int idx;
 
 	if (n <= 0)
@@ -39,8 +41,7 @@ static int mtd_by_name(const struct hw *h, const char *name)
 	mtd[n] = 0;
 	snprintf(q, sizeof(q), "\"%s\"", name);
 	for (line = mtd; line; line = (p = strchr(line, '\n')) ? p + 1 : NULL)
-		if (sscanf(line, "mtd%d:", &idx) == 1 && (p = strchr(line, '"')) &&
-		    !strncmp(p, q, strlen(q)))
+		if (!mtd_line(line, &idx, &size, &p) && !strncmp(p, q, strlen(q)))
 			return idx;
 	return -1;
 }
@@ -55,8 +56,8 @@ static int cmdline_has(const struct hw *h, const char *word)
 		return 0;
 	c[n] = 0;
 	for (p = c; (p = strstr(p, word)); p++)
-		if ((p == c || p[-1] == ' ') && (p[strlen(word)] == ' ' || p[strlen(word)] == '\n' ||
-						 !p[strlen(word)]))
+		if ((p == c || p[-1] == ' ') &&
+		    (p[strlen(word)] == ' ' || p[strlen(word)] == '\n' || !p[strlen(word)]))
 			return 1;
 	return 0;
 }
@@ -78,7 +79,6 @@ static int step_config_fs(const struct hw *h, FILE *o)
 	STEP(o, "config partition");
 	unlink(odi_path(P_CFGFAIL));
 	if (m < 0) {
-		rc = -ENODEV;
 		fprintf(o, "odi init:   no \"config\" partition in /proc/mtd\n");
 	} else {
 		snprintf(dev, sizeof(dev), "/dev/mtdblock%d", m);
@@ -173,54 +173,26 @@ static int wproc(const struct hw *h, FILE *o, const char *path, const char *val)
 	return 0;
 }
 
-/* A copy someone marked "# DEBUG_MODE=<non-zero>" is kept, as stock
- * runomci.sh does. */
-static int debug_copy(int which)
+static int hexval(char c)
 {
-	char line[128], *p;
-	FILE *f = fopen(odi_path(which), "r");
-	int keep = 0;
-
-	if (!f)
-		return 0;
-	while (!keep && fgets(line, sizeof(line), f))
-		if ((p = strstr(line, "DEBUG_MODE=")))
-			keep = p[11] && p[11] != '0' && p[11] != '\n';
-	fclose(f);
-	return keep;
+	return c >= '0' && c <= '9'   ? c - '0'
+	       : c >= 'a' && c <= 'f' ? c - 'a' + 10
+	       : c >= 'A' && c <= 'F' ? c - 'A' + 10
+				      : -1;
 }
 
-/* Copy an image file to the config partition only when it differs
- * (stock runomci.sh rewrites both on every boot). */
-static int copy_if_changed(const struct hw *h, FILE *o, const char *src, int dst)
-{
-	static char buf[16384];
-	long n;
-
-	if (debug_copy(dst)) {
-		fprintf(o, "odi init:   %s has DEBUG_MODE set: kept\n", odi_path(dst));
-		return 0;
-	}
-	n = h->read_file(h->ctx, src, buf, sizeof(buf));
-
-	if (n < 0)
-		return bad(o, src, (int)n);
-	if (n == (long)sizeof(buf))
-		return bad(o, src, EFBIG);
-	if (atomic_write(odi_path(dst), buf, (size_t)n) < 0)
-		return bad(o, odi_path(dst), errno);
-	return 0;
-}
-
+/* "00:11:22:aa:bb:cc" */
 static int parse_mac(const char *s, unsigned char m[6])
 {
-	unsigned v[6];
 	int k;
 
-	if (sscanf(s, "%2x:%2x:%2x:%2x:%2x:%2x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6)
-		return -1;
-	for (k = 0; k < 6; k++)
-		m[k] = (unsigned char)v[k];
+	for (k = 0; k < 6; k++, s += 3) {
+		int hi = hexval(s[0]), lo = hi < 0 ? -1 : hexval(s[1]);
+
+		if (lo < 0 || s[2] != (k < 5 ? ':' : 0))
+			return -1;
+		m[k] = (unsigned char)(hi << 4 | lo);
+	}
 	return 0;
 }
 
@@ -245,13 +217,52 @@ static int step_guard(const struct hw *h, FILE *o)
 	}
 	if (guard_arm(h, bank, (unsigned)cfg_int(d, K("system.trial_timeout")),
 		      (int)cfg_int(d, K("system.trial_omci")), (int)cfg_int(d, K("ssh.port")))) {
-		fprintf(o, "odi init:   trial boot of bank %d, but the guard did not start: %s\n", bank,
-			strerror(errno));
+		fprintf(o, "odi init:   trial boot of bank %d, but the guard did not start: %s\n",
+			bank, strerror(errno));
 		return 1;
 	}
-	fprintf(o, "odi init:   trial boot of bank %d: rebooting to the committed bank unless "
-		   "healthy in time\n", bank);
+	fprintf(o,
+		"odi init:   trial boot of bank %d: rebooting to the committed bank unless "
+		"healthy in time\n",
+		bank);
 	return 0;
+}
+
+/* Stock startup's two laser pin writes, made the same way, at the same
+ * point, on both sticks (docs/custom-firmware.md decision 17). After
+ * startELan succeeds, /bin/startup (run from rc32, once omci_app is up)
+ * does system("diag debug gpio set pin %d databit 0") for pin 0, then
+ * pin 13: 2IY3 402cb8 (a2 = 0) and 402cdc (a2 = 13), 2C3 402fa0 and
+ * 402fe8, format string at 0x3a54 / 0x3cb8. That diag command (2C3
+ * handler 539d9c) checks pin < 72 and value < 2 and makes one call,
+ * rtk_gpio_databit_set(pin, value). Pins 13 and 0 are the laser's TX
+ * disable and TX power (insert_europa.sh: TXDIS_PIN=13 TXPWR_PIN=0).
+ * The pins' power-on state is not in the dumps, so a failed write may
+ * leave the laser off and the PON short of O5: loud on the console,
+ * the kernel log at KERN_CRIT, and a failure for the trial guard. */
+static int step_laser_pins(const struct hw *h, FILE *o)
+{
+	static const int pins[] = { 0, 13 };
+	uint8_t buf[RT_BUF_MAX];
+	char e[48], line[160], kmsg[176];
+	unsigned k;
+	int rc, fails = 0;
+
+	STEP(o, "laser pins");
+	for (k = 0; k < sizeof(pins) / sizeof(pins[0]); k++) {
+		rt_enc_gpio_data_set(buf, pins[k], 0);
+		if (!(rc = rt_do_set(&h->rt, RT_GPIO_DATA_SET, buf)))
+			continue;
+		snprintf(line, sizeof(line),
+			 "rtk_gpio_databit_set pin %d databit 0 failed: %s; the laser may stay "
+			 "off and the PON short of O5",
+			 pins[k], rt_strerr(rc, e, sizeof(e)));
+		fprintf(o, "odi init:   CRIT: %s\n", line);
+		snprintf(kmsg, sizeof(kmsg), "<2>odi: %s\n", line);
+		(void)h->write_proc(h->ctx, "/dev/kmsg", kmsg);
+		fails++;
+	}
+	return fails != 0;
 }
 
 static int init_steps(const struct hw *h, FILE *o)
@@ -272,8 +283,9 @@ static int init_steps(const struct hw *h, FILE *o)
 	unlink(odi_path(P_SAFE));
 	if (cfg_ok && (safe = safe_boot(o, why, sizeof(why)))) {
 		fprintf(o, "odi init:   SAFE MODE: %s\n", why);
-		fprintf(o, "odi init:   SAFE MODE: odi.toml is not used: built-in defaults, the baked "
-			   "SSH keys, no omci_app; fix the config and run odi system safe-mode off\n");
+		fprintf(o,
+			"odi init:   SAFE MODE: odi.toml is not used: built-in defaults, the baked "
+			"SSH keys, no omci_app; fix the config and run odi system safe-mode off\n");
 		if (safe_mark(why))
 			fails += bad(o, odi_path(P_SAFE), errno);
 	}
@@ -331,10 +343,13 @@ static int init_steps(const struct hw *h, FILE *o)
 	STEP(o, "switch");
 	fails += apply_storm(c, &h->rt, o) != 0;
 	fails += apply_maxframe(c, &h->rt, o) != 0;
+	fails += apply_l2(NULL, c, &h->rt, o) != 0;
+	/* stock never forces the host MAC: only touched when configured */
+	if (port_forced(c))
+		fails += apply_port(c, &h->rt, o) != 0;
 
 	STEP(o, "OMCI");
-	fails += copy_if_changed(h, o, "/etc/omci_mib.cfg", P_OMCI_MIB);
-	fails += copy_if_changed(h, o, "/etc/omci_custom_opt.conf", P_OMCI_OPT);
+	fails += apply_omci_files(c, h, o) != 0;
 	if (safe) {
 		fprintf(o, "odi init:   SAFE MODE: omci_app not started\n");
 	} else if (omci_build_argv(c, &av, e, sizeof(e))) {
@@ -346,12 +361,14 @@ static int init_steps(const struct hw *h, FILE *o)
 	} else {
 		fprintf(o, "odi init:   omci_app started\n");
 	}
+	fails += step_laser_pins(h, o);
 
 	STEP(o, "SSH");
 	fails += apply_sshkeys(c, o) != 0;
 	if (!exists(P_HOSTKEY)) {
-		char *argv[] = { (char *)ODI_DROPBEARKEY, (char *)"-t", (char *)"ed25519",
-				 (char *)"-f", (char *)odi_path(P_HOSTKEY), NULL };
+		char *argv[] = { exec_arg(ODI_DROPBEARKEY),     exec_arg("-t"),
+				 exec_arg("ed25519"),           exec_arg("-f"),
+				 exec_arg(odi_path(P_HOSTKEY)), NULL };
 
 		if ((r = h->run(h->ctx, argv)) != 0) {
 			fprintf(o, "odi init:   dropbearkey failed (%d)\n", r);
@@ -370,8 +387,14 @@ static int init_steps(const struct hw *h, FILE *o)
 }
 
 /* odi init's output goes to the console and, line by line, to the
- * kernel log, where odi daemon finds it (the daemon starts after). */
+ * kernel log, where odi daemon finds it (the daemon starts after).
+ * The stream's buffer is ours (tee_io): glibc formats into it and hands
+ * tee_write exactly the bytes it wrote. With glibc's own malloc'd
+ * buffer MemorySanitizer cannot see those writes (libc is not
+ * instrumented) and reports every byte as uninitialised; the format
+ * arguments are still checked by its printf interceptors. */
 static FILE *tee_out;
+static char tee_io[1024];
 static char tee_buf[480];
 static size_t tee_n;
 
@@ -387,8 +410,10 @@ static ssize_t tee_write(void *c, const char *b, size_t n)
 			continue;
 		}
 		tee_buf[tee_n] = 0;
-		kmsg_line(strstr(tee_buf, "SAFE MODE") ? 2 :
-			  strstr(tee_buf, "failed") || strstr(tee_buf, "NOT ") ? 3 : 6, "%s", tee_buf);
+		kmsg_line(strstr(tee_buf, "SAFE MODE")                           ? 2
+			  : strstr(tee_buf, "failed") || strstr(tee_buf, "NOT ") ? 3
+										 : 6,
+			  "%s", tee_buf);
 		tee_n = 0;
 		if (b[k] != '\n')
 			tee_buf[tee_n++] = b[k];
@@ -407,7 +432,7 @@ int odi_init(const struct hw *h, FILE *out)
 	if (!(o = fopencookie(NULL, "w", io)))
 		o = out;
 	else
-		setvbuf(o, NULL, _IOLBF, 0);
+		setvbuf(o, tee_io, _IOLBF, sizeof(tee_io));
 	rc = init_steps(h, o);
 	/* The guard reboots a trial boot at once for anything but 0. */
 	fflush(o);
@@ -421,8 +446,15 @@ int odi_init(const struct hw *h, FILE *out)
 int odi_sshd(const struct hw *h)
 {
 	char port[8];
-	char *argv[] = { (char *)ODI_DROPBEAR, (char *)"-F", (char *)"-E", (char *)"-s",
-			 (char *)"-p", port, (char *)"-r", (char *)odi_path(P_HOSTKEY), NULL };
+	char *argv[] = { exec_arg(ODI_DROPBEAR),
+			 exec_arg("-F"),
+			 exec_arg("-E"),
+			 exec_arg("-s"),
+			 exec_arg("-p"),
+			 port,
+			 exec_arg("-r"),
+			 exec_arg(odi_path(P_HOSTKEY)),
+			 NULL };
 	int k;
 
 	(void)h;

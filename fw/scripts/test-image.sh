@@ -67,7 +67,7 @@ else
 fi
 tree=$D/rootfs.bin.tree
 for want in "/bin/nv.real" "/bin/nv -> odi" "/etc/scripts/flash -> /bin/odi" \
-	"/.ssh/authorized_keys -> /var/run/odi/authorized_keys" "/etc/odi/authorized_keys" \
+	"/.ssh/authorized_keys -> /var/run/odi/authorized_keys" "/etc/odi/authorized_keys" "/etc/odi/manifest" \
 	"/etc/passwd" "/bin/flash -> odi" "/dev/console" "/sbin -> bin" "/bin/sh -> busybox" \
 	"/bin/dropbear -> dropbearmulti" "/etc/init.d/rcS" "/lib/omci/me_a.so"; do
 	if [ -f "$tree" ] && awk '{ $1 = ""; print substr($0, 2) }' "$tree" | grep -qxF "$want"; then
@@ -91,6 +91,46 @@ else
 	fail "reproducible: $(sha256sum "$D/rootfs.bin" "$D/again.bin" | cut -c1-16 | tr '\n' ' ')"
 fi
 
+# The manifest: in the image and in the sidecar, with the build's values.
+M=$D/m
+rm -rf "$M" && unsquashfs -n -d "$M" "$D/rootfs.bin" etc/odi/manifest > /dev/null 2>&1 || true
+for want in 'device = "dfp-34x-2iy3"' "version = \"${ODI_VERSION:-dev}\"" \
+	"build_time = ${SOURCE_DATE_EPOCH:-0}"; do
+	if grep -qxF "$want" "$M/etc/odi/manifest" 2>/dev/null; then pass "manifest has $want"; else fail "manifest has $want"; fi
+done
+if grep -qE '^payload_sha256 = "[0-9a-f]{64}"$' "$M/etc/odi/manifest" 2>/dev/null &&
+	grep -qxF "image_sha256 = \"$(sha256sum < "$D/rootfs.bin" | cut -d' ' -f1)\"" "$D/rootfs.bin.manifest" &&
+	grep -qE '^padded_md5 = "[0-9a-f]{32}"$' "$D/rootfs.bin.manifest"; then
+	pass "manifest payload hash and sidecar"
+else
+	fail "manifest payload hash and sidecar"
+fi
+
+# check-image must reject an image whose payload doesn't match its manifest,
+# and one for another device. Repacked by hand, as the assembler packs.
+repack() { # <name> <sed script for etc/odi/manifest> [<file to append to>]
+	rm -rf "$D/tamper" && unsquashfs -n -d "$D/tamper" "$D/rootfs.bin" > /dev/null 2>&1 || true
+	sed -i "$2" "$D/tamper/etc/odi/manifest"
+	[ -z "${3:-}" ] || echo tampered >> "$D/tamper/$3"
+	mksquashfs "$D/tamper" "$D/$1.bin" -comp lzma -b 131072 -all-root -no-xattrs -noappend -quiet -no-progress
+}
+repack payload '' etc/profile
+if sh "$FW/scripts/check-image.sh" "$D/payload.bin" > "$D/payload.log" 2>&1; then
+	fail "image with a changed file rejected"
+elif grep -q 'payload_sha256 .* but the image' "$D/payload.log"; then
+	pass "image with a changed file rejected"
+else
+	cat "$D/payload.log" >&2; fail "image with a changed file rejected (for the right reason)"
+fi
+repack device 's/^device = .*/device = "dfp-34x-2c3"/'
+if sh "$FW/scripts/check-image.sh" "$D/device.bin" > "$D/device.log" 2>&1; then
+	fail "image for another device rejected"
+elif grep -q "manifest: device 'dfp-34x-2c3'" "$D/device.log"; then
+	pass "image for another device rejected"
+else
+	cat "$D/device.log" >&2; fail "image for another device rejected (for the right reason)"
+fi
+
 # The checks must catch a keep list that ships something dropped, and one
 # that drops a library a vendor binary needs.
 for bad in bin/diag lib/libmib.so bin/telnetd home/httpd/web/index.html; do
@@ -111,6 +151,24 @@ elif grep -q 'bin/omci_app: NEEDED librtk.so missing' "$D/rtk.log"; then
 else
 	cat "$D/rtk.log" >&2; fail "keep list without librtk.so rejected (for the right reason)"
 fi
+
+# dropbear takes ed25519 keys only: other key types and a file with no key
+# are refused before anything is assembled.
+printf '# a comment\n\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC test\n' > "$D/keys.rsa"
+printf 'no-pty ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY test\n' > "$D/keys.ecdsa"
+printf '# only a comment\n' > "$D/keys.none"
+for k in "rsa:line 3: an ssh-rsa key; the image takes ssh-ed25519 keys only" \
+	"ecdsa:line 1: an ecdsa-sha2-nistp256 key; the image takes ssh-ed25519 keys only" \
+	"none:no keys; nobody could log in"; do
+	t=${k%%:*}; want=${k#*:}
+	if sh "$A" "$D/dump.bin" "$D/keys.$t" "$D/bad.bin" > "$D/key.log" 2>&1; then
+		fail "authorized_keys with $t rejected"
+	elif grep -qF "$want" "$D/key.log"; then
+		pass "authorized_keys with $t rejected"
+	else
+		cat "$D/key.log" >&2; fail "authorized_keys with $t rejected (for the right reason)"
+	fi
+done
 
 rm -rf "$D"
 [ $fails -eq 0 ] || { echo "test-image: $fails failure(s)" >&2; exit 1; }

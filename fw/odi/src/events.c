@@ -57,6 +57,8 @@ int ev_detect(struct ev_det *d, const struct odi_stat *s, const struct ev_cfg *c
 		d->started = 1;
 		d->rollbacks = s->cfg_rollbacks;
 		d->omci_checks = s->omci_checks;
+		d->rec_actions = s->rec_actions;
+		d->omci_planned = s->omci_planned;
 		n = emit(out, n, max, TRAP_COLDSTART, 0, 0);
 	}
 	/* GPON: out of O5, once O5 was seen or the boot grace is over. */
@@ -70,14 +72,24 @@ int ev_detect(struct ev_det *d, const struct odi_stat *s, const struct ev_cfg *c
 	for (t = 1; t <= 7; t++)
 		n = cond(d, EC_ALARM + t - 1, s->alarm_rc ? -1 : (int)(s->alarms >> t & 1),
 			 TRAP_ALARM_RAISED, TRAP_ALARM_CLEARED, t, 1, c, now, out, n, max);
-	/* omci_app: gone at a check; back, or a new pid between checks. */
+	/* omci_app: gone at a check; back, or a new pid between checks
+	 * (not after a restart the recovery made: it has its own trap). */
+	if (s->omci_planned != d->omci_planned) {
+		d->omci_planned = s->omci_planned;
+		d->omci_skip = 1;
+	}
 	if (s->omci_checks != d->omci_checks && s->omci_pid >= 0) {
 		int was = d->c[EC_OMCI].active;
 
 		n = cond(d, EC_OMCI, s->omci_pid == 0, TRAP_OMCI_DOWN, TRAP_OMCI_UP, 0, 1, c, now,
 			 out, n, max);
-		if (!was && s->omci_pid > 0 && d->omci_pid > 0 && s->omci_pid != d->omci_pid)
-			n = emit(out, n, max, TRAP_OMCI_UP, 0, 0);
+		if (!was && s->omci_pid > 0 && d->omci_pid > 0 && s->omci_pid != d->omci_pid) {
+			if (!d->omci_skip)
+				n = emit(out, n, max, TRAP_OMCI_UP, 0, 0);
+			d->omci_skip = 0;
+		}
+		if (s->omci_pid == 0)
+			d->omci_skip = 0;
 		d->omci_pid = s->omci_pid;
 	}
 	d->omci_checks = s->omci_checks;
@@ -91,12 +103,16 @@ int ev_detect(struct ev_det *d, const struct odi_stat *s, const struct ev_cfg *c
 	else if (s->optics_rc == 0)
 		a = s->rx_cdbm < c->rx_low + (d->c[EC_RXLOW].active ? EV_RX_HYST : 0);
 	n = cond(d, EC_RXLOW, a, TRAP_RX_LOW, TRAP_RX_NORMAL, 0, 1, c, now, out, n, max);
+	if (d->rec_actions != s->rec_actions) {
+		d->rec_actions = s->rec_actions;
+		n = emit(out, n, max, TRAP_PON_RECOVERY, s->rec_last, s->rec_attempt);
+	}
 	/* no repeats: the link that would carry them is down */
 	n = cond(d, EC_LINK, s->link_dropped != 0, TRAP_LINK_DROPPED, TRAP_LINK_RESTORED, 0, 0, c,
 		 now, out, n, max);
 	/* safe mode lasts the whole boot: raised once, repeated, never cleared */
-	n = cond(d, EC_SAFE, s->safe_mode != 0, TRAP_SAFE_MODE, TRAP_SAFE_MODE, 0, 1, c, now, out, n,
-		 max);
+	n = cond(d, EC_SAFE, s->safe_mode != 0, TRAP_SAFE_MODE, TRAP_SAFE_MODE, 0, 1, c, now, out,
+		 n, max);
 	return n;
 }
 
@@ -127,6 +143,64 @@ int ld_step(struct ld *l, int enabled, int pon_known, uint32_t pon, long long no
 	l->changed = 1;
 	l->change = now;
 	return l->down ? LD_DROP : LD_RESTORE;
+}
+
+void pr_init(struct prec *p)
+{
+	memset(p, 0, sizeof(*p));
+	p->state = PRS_IDLE;
+	p->since = -1;
+}
+
+int pr_step(struct prec *p, int enabled, int pon_known, uint32_t pon, int omci_alive, int blocked,
+	    long long now, unsigned stall, unsigned cap)
+{
+	int stuck = pon >= 2 && pon <= 4;
+
+	if (!pon_known)
+		return PR_NONE;
+	if (pon == 5) {
+		int was = p->attempt > 0;
+
+		pr_init(p);
+		p->state = enabled ? PRS_IDLE : PRS_DISABLED;
+		return was ? PR_RECOVERED : PR_NONE;
+	}
+	if (!stuck)
+		p->since = -1;
+	else if (p->since < 0)
+		p->since = now;
+	if (!enabled) {
+		p->state = PRS_DISABLED;
+		return PR_NONE;
+	}
+	if (!stuck) {
+		p->state = p->attempt ? PRS_RECOVERING : PRS_IDLE;
+		return PR_NONE;
+	}
+	if (blocked || !omci_alive) {
+		p->state = PRS_BLOCKED;
+		return PR_NONE;
+	}
+	if (!p->attempt) {
+		if (now - p->since < (long long)stall) {
+			p->state = PRS_STALLED;
+			return PR_NONE;
+		}
+		p->backoff = stall;
+		p->last = PR_OMCI;
+	} else {
+		if (now < p->next) {
+			p->state = PRS_RECOVERING;
+			return PR_NONE;
+		}
+		p->backoff = p->backoff > cap / 2 ? cap : p->backoff * 2;
+		p->last = p->last == PR_OMCI ? PR_PON : PR_OMCI;
+	}
+	p->attempt++;
+	p->next = now + p->backoff;
+	p->state = PRS_RECOVERING;
+	return p->last;
 }
 
 int ev_power_cdbm(unsigned w)
