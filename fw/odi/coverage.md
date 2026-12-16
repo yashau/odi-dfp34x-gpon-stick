@@ -8,13 +8,13 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 179 | 18 | 215 | 1284 | 1696 |
-| 2c3 | 173 | 13 | 208 | 994 | 1388 |
-| either (rows) | 190 | 19 | 215 | 1321 | 1745 |
+| 2iy3 | 179 | 10 | 215 | 1292 | 1696 |
+| 2c3 | 173 | 6 | 208 | 1001 | 1388 |
+| either (rows) | 190 | 11 | 215 | 1329 | 1745 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
-| omci_app-argv | 16 | 2 | 0 | 3 |
+| omci_app-argv | 16 | 0 | 0 | 5 |
 | omci_app-flash | 16 | 0 | 0 | 2 |
 | omci_app-env | 0 | 0 | 0 | 1 |
 | omci_app-proc | 0 | 0 | 0 | 1 |
@@ -26,26 +26,19 @@ do not edit. Method, SerDes tables, batches and decisions:
 | igmp_gpon.conf | 2 | 0 | 0 | 8 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
 | mib-cs | 35 | 7 | 0 | 158 |
-| mib-hs | 10 | 1 | 0 | 51 |
+| mib-hs | 10 | 0 | 0 | 52 |
 | mib-rs | 0 | 0 | 0 | 12 |
 | mib-chain | 3 | 0 | 0 | 19 |
-| proc | 3 | 2 | 18 | 56 |
+| proc | 3 | 1 | 18 | 57 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
-| boot | 4 | 2 | 0 | 6 |
+| boot | 4 | 1 | 0 | 7 |
 | daemon | 1 | 0 | 0 | 8 |
 | odi | 20 | 0 | 0 | 0 |
 | serdes | 13 | 1 | 0 | 2 |
-| rtdrv | 36 | 4 | 190 | 956 |
+| rtdrv | 36 | 1 | 190 | 959 |
 
 ### Class b: proposed keys, by batch
-
-#### vlan
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `vlan.mode:remote_access` | enum value | adds remote_access | - | omci_app -iot_vt 1 -iot_vm 2 | omci | both | omci_app-argv -iot_vm 2 |
-| `vlan.mode:special_case` | enum value | adds special_case | - | omci_app -iot_vt 1 -iot_vm 3 | omci | both | omci_app-argv -iot_vm 3 |
 
 #### system
 
@@ -58,8 +51,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
 |---|---|---|---|---|---|---|---|
-| `pon.led_spec` | int | 0..15 (verify) | 0 | rtk_pon_led_SpecType_set | reboot | both | mib-hs PON_LED_SPEC, boot startup: PON LED spec, rtdrv rtk_pon_led_SpecType_set |
-| `sfp.eeprom` | table | vendor_name, vendor_oui, vendor_pn, vendor_rev, vendor_sn, date_code | unset = factory EEPROM untouched | 2iy3: rtk_i2c_eepMirror_write (or /proc/lan_sds/eeprom) | live | both | proc /proc/lan_sds/eeprom, rtdrv rtk_i2c_eepMirror_set, rtdrv rtk_i2c_eepMirror_write |
 | `sfp.ddm` | bool |  | true (stock echo 1 > /proc/lan_sds/sfp_app) | /proc/lan_sds/sfp_app | reboot | 2iy3 | proc /proc/lan_sds/sfp_app |
 
 #### multicast
@@ -195,6 +186,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | omci_app-argv | TR-069 over OMCI (DUAL_MGMT_MODE: disable\|enable_wq\|enable_bc_mc\|enable_wq_bc_mc); TR-069 is out of scope, odi always passes disable | -m |
 | both | omci_app-argv | device type bridge\|router\|hybrid: fixed bridge by design (router/hybrid are router-only) | -t |
 | both | omci_app-argv | VoIP vendor (1 with /etc/rc_voip): VoIP, no POTS on the stick; odi passes 0 | -voice_vendor |
+| both | omci_app-argv | not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/transparent/pvid covers the ISP VLAN | -iot_vm 2, -iot_vm 3 |
 | both | omci_app-flash | omci_app writes runtime values back; the shim keeps them in RAM (design), nothing to configure | set <KEY> <n> |
 | both | omci_app-flash | MIB reset to factory defaults from the hsq plugin: refused by the shim (OMCI hazards) | default cs\|hs |
 | both | omci_app-env | OLT bank activate/commit: refused by the nv shim (decided) | nv setenv sw_* |
@@ -257,6 +249,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-cs | read by no kept program (omci_app/plugins do not ask the shim for it); purpose unknown, web UI only | OMCI_PORT_TYPE |
 | both | mib-hs | TR-069 DeviceInfo OUI (web GPON page); no OMCI reader | OUI |
 | both | mib-hs | GPON/EPON auto-detect + reboot: off by design | PON_DETECT_ENABLE |
+| both | mib-hs | not offered (owner): an SFP stick has no LED anyone sees | PON_LED_SPEC |
 | both | mib-hs | always GPON (EPON/fibre modes need hardware/firmware this image drops) | PON_MODE |
 | both | mib-cs | PPPoE: router | PROVINCE_TRAP_PPPOE_TRAFFIC |
 | both | mib-cs | scheduled reboot: owner decided not needed | REBOOT_TIME |
@@ -289,6 +282,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-chain | PPPoE: router | PPPOE_SESSION_TBL |
 | both | mib-chain | routing: router | RIP_TBL |
 | 2c3 | proc | SerDes debug | /proc/lan_sds/lan_sds_debug |
+| 2iy3 | proc | not offered (owner): vendor fields only matter to a host that whitelists SFP vendors, and stick-side writes are unproven | /proc/lan_sds/eeprom |
 | 2iy3 | proc | SerDes mirror, debug | /proc/lan_sds/mirror |
 | both | proc | kernel default, stock never writes it; a wrong value reboot-loops the stick | /proc/watchdog/kick_wdg_time |
 | both | proc | as kick_wdg_time | /proc/watchdog/wdg_timeout |
@@ -347,6 +341,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | uboot-env | not in the dumps; audit `nv getenv` output from a stick (bootargs, baudrate, ethaddr, ...); nothing there is a bridge setting | <rest of the environment> |
 | 2c3 | file | per-stick laser calibration (europacli init flash): must be kept and loaded as is; never a config key | /var/config/europa.data, rtl8290b.data |
 | 2c3 | file | BOSA calibration backup loaded by rc32; keep the stock behaviour | /var/config/rtl-3320-backup.bin (rtkbosa -c) |
+| both | boot | not offered (owner): an SFP stick has no LED anyone sees | startup: PON LED spec |
 | both | boot | no copper PHY on either stick; a no-op kept out (verify nothing changes on a stick) | startup: phy-force-power-down disable on all ports |
 | both | boot | odi is key-only SSH plus the console shell | startup: /var/passwd from SUPER_NAME/USER_NAME |
 | 2c3 | boot | board GPIO cleared at boot; which pin and why is unknown: read startup on a 2C3 before shipping its image | startup: diag debug gpio set pin <n> databit 0 |
@@ -371,6 +366,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine) | rtk_gpon_autoBoh_set, rtk_gpon_autoDisTx_set, rtk_gpon_autoTcont_set, rtk_gpon_berTimerEnable_set, rtk_gpon_broadcastPass_set, rtk_gpon_dbruBlockSize_set, rtk_gpon_deinitial, rtk_gpon_dsFlow_set, rtk_gpon_eqdOffset_set, rtk_gpon_extMsg_set, rtk_gpon_initial, rtk_gpon_macEntry_add, rtk_gpon_macEntry_del, rtk_gpon_macFilterMode_set, rtk_gpon_mcForceMode_set, rtk_gpon_multicastAddrCheck_set, rtk_gpon_nonMcastPass_set, rtk_gpon_parameter_set, rtk_gpon_powerLevel_set, rtk_gpon_rdi_set, rtk_gpon_rogueOnt_set, rtk_gpon_tcont_create, rtk_gpon_tcont_destroy, rtk_gpon_usFlow_set |
 | both | rtdrv | test/debug; forcing the laser can disturb every ONU on the PON | rtk_gpon_debug_set, rtk_gpon_omci_tx, rtk_gpon_test_get, rtk_gpon_test_set, rtk_gpon_txForceIdle_get, rtk_gpon_txForceIdle_set, rtk_gpon_txForceLaser_get, rtk_gpon_txForceLaser_set, rtk_gpon_txForcePRBS_get, rtk_gpon_txForcePRBS_set, rtk_gpon_unit_test |
 | both | rtdrv | raw I2C bus access/setup: debug, and a wrong write can corrupt the optics | rtk_i2c_addrWidth_get, rtk_i2c_addrWidth_set, rtk_i2c_clock_get, rtk_i2c_clock_set, rtk_i2c_dataWidth_get, rtk_i2c_dataWidth_set, rtk_i2c_enable_get, rtk_i2c_enable_set, rtk_i2c_init, rtk_i2c_noWait_write, rtk_i2c_read, rtk_i2c_width_get, rtk_i2c_width_set, rtk_i2c_write |
+| both | rtdrv | not offered (owner): vendor fields only matter to a host that whitelists SFP vendors, and stick-side writes are unproven | rtk_i2c_eepMirror_set, rtk_i2c_eepMirror_write |
 | both | rtdrv | kernel interrupt plumbing | rtk_intr_gphyStatus_clear, rtk_intr_gphyStatus_get, rtk_intr_imr_get, rtk_intr_imr_restore, rtk_intr_imr_set, rtk_intr_ims_clear, rtk_intr_ims_get, rtk_intr_init, rtk_intr_isr_counter_dump, rtk_intr_isr_get, rtk_intr_isr_set, rtk_intr_linkdownStatus_clear, rtk_intr_linkdownStatus_get, rtk_intr_linkupStatus_clear, rtk_intr_linkupStatus_get, rtk_intr_polarity_get, rtk_intr_polarity_set, rtk_intr_speedChangeStatus_clear, rtk_intr_speedChangeStatus_get |
 | both | rtdrv | L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups | rtk_l2_addr_add, rtk_l2_addr_del, rtk_l2_addr_delAll, rtk_l2_camState_set, rtk_l2_extMemberConfig_set, rtk_l2_extPortEgrFilterMask_set, rtk_l2_illegalPortMoveAction_set, rtk_l2_init, rtk_l2_ip6mcReservedAddrEnable_set, rtk_l2_ipMcastAddr_add, rtk_l2_ipMcastAddr_del, rtk_l2_ipmcGroupExtMemberIdx_add, rtk_l2_ipmcGroupExtPortmask_add, rtk_l2_ipmcGroupLookupMissHash_set, rtk_l2_ipmcGroup_add, rtk_l2_ipmcGroup_del, rtk_l2_ipmcMode_set, rtk_l2_ipmcSipFilter_set, rtk_l2_ipmcVlanMode_set, rtk_l2_ipv6mcMode_set, rtk_l2_limitLearningPortMask_set, rtk_l2_lookupMissAction_set, rtk_l2_lookupMissFloodPortMask_add, rtk_l2_lookupMissFloodPortMask_del, rtk_l2_lookupMissFloodPortMask_set, rtk_l2_mcastAddr_add, rtk_l2_mcastAddr_del, rtk_l2_newMacOp_set, rtk_l2_portAgingEnable_set, rtk_l2_portIpmcAction_set, rtk_l2_srcPortEgrFilterMask_set, rtk_l2_vidUnmatchAction_set |
 | both | rtdrv | the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does | rtk_l2_limitLearningCntAction_set, rtk_l2_limitLearningEntryAction_set |
@@ -385,6 +381,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | 802.3ah OAM: the EPON management channel (eponoamd) | rtk_oam_init, rtk_oam_multiplexerAction_get, rtk_oam_multiplexerAction_set, rtk_oam_parserAction_get, rtk_oam_parserAction_set |
 | both | rtdrv | packet buffer init | rtk_pbo_init |
 | both | rtdrv | debug packet TX/RX dump | rtk_pkt_continuouslyTxCnt_get, rtk_pkt_continuouslyTxCnt_set, rtk_pkt_continuouslyTx_send, rtk_pkt_rxDumpEnable_set, rtk_pkt_rxDump_clear, rtk_pkt_rxDump_get, rtk_pkt_rxFifoDump_get, rtk_pkt_tx_send |
+| both | rtdrv | not offered (owner): an SFP stick has no LED anyone sees | rtk_pon_led_SpecType_set |
 | both | rtdrv | LED state driven by the stack | rtk_pon_led_status_set |
 | both | rtdrv | T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows | rtk_ponmac_bwThreshold_set, rtk_ponmac_egrBandwidthCtrlRate_set, rtk_ponmac_egrScheduleIdRate_set, rtk_ponmac_flow2Queue_set, rtk_ponmac_init, rtk_ponmac_queueDrainOut_set, rtk_ponmac_queue_add, rtk_ponmac_queue_del, rtk_ponmac_schedulingType_set, rtk_ponmac_sidValid_set |
 | both | rtdrv | fixed GPON | rtk_ponmac_mode_set |

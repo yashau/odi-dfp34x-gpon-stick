@@ -187,14 +187,13 @@ logic or stick verification first). Each batch is independent.
 6. **Multicast / IGMP**: dropped (see Decisions). `odi init` makes stock's
    unknown IPv4 multicast flood writes (no key).
 7. **Loop detection**: dropped (see Decisions).
-8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
-   `sfp.eeprom.*` (vendor fields the host sees).
+8. **PON / optics / SFP**: dropped (see Decisions); stock's DDM write
+   (`/proc/lan_sds/sfp_app`) is made by `odi init`, no key.
 9. **System** (M): `management.extra_addresses`, `system.timezone`. NTP
    and remote syslog are done: `odi daemon` has its own SNTP client and
    syslog forwarding (`[ntp]`, `[log]`; no BusyBox applets), see
    custom-firmware.md, "Logging and time".
-10. **VLAN** (S once verified): `vlan.mode` values `remote_access` and
-    `special_case` (`-iot_vm 2`, `3`), after their effect is known.
+10. **VLAN**: no new values (see Decisions).
 
 ## Unknowns that need a stick
 
@@ -203,13 +202,10 @@ logic or stick verification first). Each batch is independent.
 | `LAN_SDS_MODE` 2, 5, 6 on each stick (4 is shelved: no 2.5G host) | the 2.5G trial in custom-firmware.md, per value: link, speed and AN state on the host, and any kernel message after the write |
 | What register `0x021808 = 0x70e0` does with 1000BASE-X | `diag register get 0x021808` in modes 1 and 3 on the stock bank |
 | What the 2C3 does with `LAN_SDS_MODE` 0 | `cat /proc/lan_sds/lan_sds_cfg` on a 2C3 whose hs XML lacks the key |
-| `-iot_vm 2` (remote access) and `3` (special case) | OMCI VLAN rules (`/proc/omci/*`, `diag vlan`) in each mode against the same OLT |
 | `OMCI_FAKE_OK` semantics | OMCI log with 0 and 1 |
 | The `/proc/rg` names (the rest) | `ls /proc/rg` |
 | IPv6 multicast lookup-miss action (type 4; neither stock nor odi writes it) | `diag l2-table get lookup-miss port 0,2` |
-| Whether `/proc/lan_sds/eeprom` or `rtk_i2c_eepMirror_write` changes what the host reads | write a vendor-name byte, read it from the host |
 | `/proc/lan_sds/sfp_app`, `/proc/power_flag`, `/proc/fastbridge` | the effect of 0 and 1 on DDM, management traffic |
-| `pon.led_spec` range and what the LED pins drive on an SFP stick | `rtk_pon_led_SpecType_set` values against the SFP LOS pin |
 | The 2C3 `startup` GPIO | disassemble `startup` on the 2C3 (offline), then check the pin |
 | The rest of the U-Boot environment | `nv getenv` with no argument |
 
@@ -223,6 +219,8 @@ part ways:
 | Loop detection | **dropped** (class d; stock ships `LBD_ENABLE=1`) | the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it; on a one-port stick it could also shut the only LAN port |
 | Multicast / IGMP / MLD snooping | **dropped** (class d) | IPTV is not supported (owner), and on one host port snooping prunes nothing |
 | Port rate limits | **dropped** (class d) | shaping belongs at the ISP or the router (owner) |
+| VLAN modes `remote_access`, `special_case` (`-iot_vm 2`, `3`) | **not offered** (class d) | effect unknown and no ISP need shown; `vlan.mode` auto/transparent/pvid covers tagging the ISP VLAN |
+| `pon.led_spec`, `sfp.eeprom` vendor fields | **not offered** (class d) | an SFP stick has no LED anyone sees; vendor fields only matter to a host that whitelists SFP vendors |
 | Keys in general | a key only if an internet bridge user needs it: the OLT or ISP requires it, or it manages or recovers the stick (owner) | everything else is class d with a one-line reason |
 | NTP, remote syslog, time zone | keys for all three; NTP and syslog live in `odi daemon` (`[ntp]`, `[log]`), no BusyBox applets | log timestamps and off-stick logs |
 | Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |
