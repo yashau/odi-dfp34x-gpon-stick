@@ -19,16 +19,16 @@ enum { LS_EMERG, LS_ALERT, LS_CRIT, LS_ERR, LS_WARNING, LS_NOTICE, LS_INFO, LS_D
 
 /* Time quality of a record: the wall clock was synced by NTP, or set
  * from the fake-hwclock file (an estimate); neither: 1970 plus uptime. */
-#define LT_SYNCED   1
+#define LT_SYNCED 1
 #define LT_RESTORED 2
 
-#define LOG_APP_MAX    48
+#define LOG_APP_MAX 48
 #define LOG_PROCID_MAX 16
-#define LOG_MSGID_MAX  32
-#define LOG_SD_MAX     256
-#define LOG_MSG_MAX    480
-#define LOG_REC_MAX    1024 /* encoded, in the ring */
-#define LOG_LINE_MAX   1024 /* one formatted line or datagram */
+#define LOG_MSGID_MAX 32
+#define LOG_SD_MAX 256
+#define LOG_MSG_MAX 480
+#define LOG_REC_MAX 1024 /* encoded, in the ring */
+#define LOG_LINE_MAX 1024 /* one formatted line or datagram */
 
 struct lrec {
 	int pri;            /* facility * 8 + severity */
@@ -113,6 +113,6 @@ void log_sd(char *sd, size_t cap, const char *id, ...);
  * daemon. sd: STRUCTURED-DATA or NULL. */
 extern void (*odi_log_sink)(struct lrec *r);
 void odi_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
-	__attribute__((format(printf, 4, 5)));
+    __attribute__((format(printf, 4, 5)));
 
 #endif

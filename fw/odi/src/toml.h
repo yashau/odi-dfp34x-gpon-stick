@@ -25,9 +25,9 @@ enum { TV_STR = 1, TV_INT, TV_BOOL, TV_LIST };
 struct tval {
 	int type;
 	long long i;     /* TV_INT, TV_BOOL */
-	const char *s;   /* TV_STR: NUL-terminated; TV_LIST: n strings, each NUL-terminated, back to back */
-	size_t len;      /* TV_STR: strlen; TV_LIST: total bytes incl. NULs */
-	unsigned n;      /* TV_LIST: item count */
+	const char *s; /* TV_STR: NUL-terminated; TV_LIST: n strings, each NUL-terminated, back to back */
+	size_t len; /* TV_STR: strlen; TV_LIST: total bytes incl. NULs */
+	unsigned n; /* TV_LIST: item count */
 };
 
 struct toml_err {
@@ -37,17 +37,15 @@ struct toml_err {
 
 /* Return 0 to continue; nonzero aborts the parse. The callback fills
  * err->msg itself when it fails; err->line is set by the parser. */
-typedef int (*toml_cb)(void *ud, const char *path, const struct tval *v,
-		       struct toml_err *err);
+typedef int (*toml_cb)(void *ud, const char *path, const struct tval *v, struct toml_err *err);
 
 /* 0 on success, -1 on error (err filled). */
-int toml_parse(const char *text, size_t len, toml_cb cb, void *ud,
-	       struct toml_err *err);
+int toml_parse(const char *text, size_t len, toml_cb cb, void *ud, struct toml_err *err);
 
 /* Parse one value literal (used for `odi set` lists and registry
  * defaults). Same rules as a value in a file. */
-int toml_parse_value(const char *text, struct tval *out, char *scratch,
-		     size_t cap, struct toml_err *err);
+int toml_parse_value(const char *text, struct tval *out, char *scratch, size_t cap,
+		     struct toml_err *err);
 
 /* Writer helpers: append to buf (bounded). Return the new length, or
  * (size_t)-1 once cap would be exceeded. */

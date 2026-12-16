@@ -50,6 +50,15 @@ void odi_path_reset(void); /* tests: the directories changed */
 int atomic_write(const char *path, const char *data, size_t len);
 
 int ensure_dir(const char *path);
+
+/* The decimal number s starts with (after blanks and a sign), like atoll()
+ * but defined for every input: no digits gives 0, a value outside lo..hi
+ * the nearest bound. For numbers from odi's own state files and procfs. */
+long long str_num(const char *s, long long lo, long long hi);
+
+/* One /proc/mtd line, `mtd<n>: <size> <erasesize> "<name>"` (sizes in
+ * hex): 0 with *idx, *size and *name (at the opening quote) set, or -1. */
+int mtd_line(const char *line, int *idx, unsigned long *size, const char **name);
 long long mono_now(void);
 long long mono_ms(void);
 
@@ -73,5 +82,20 @@ const char *sys_path(int which);
 /* One line into the kernel log (sys_path(SP_DEVKMSG)):
  * "<level>" and the text; odi daemon reads it back from /proc/kmsg. */
 void kmsg_line(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+/* Marks a deliberate fall-through between switch labels: GCC accepts a
+ * comment, clang's -Wimplicit-fallthrough only this. */
+#define FALLTHROUGH __attribute__((fallthrough))
+
+/* An argument for execv(). Its char *const argv[] is that way only for
+ * compatibility with pre-const C: POSIX guarantees exec does not modify
+ * the strings. So this is the one place a const is dropped. */
+static inline char *exec_arg(const char *s)
+{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-qual"
+	return (char *)s;
+#pragma GCC diagnostic pop
+}
 
 #endif

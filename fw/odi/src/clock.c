@@ -67,8 +67,8 @@ int tstate_save(const struct tstate *t)
 	int n = snprintf(b, sizeof(b),
 			 "state=%s\nrestored=%lld\nserver=%s\naddr=%s\noffset_us=%lld\nstepped=%d\n"
 			 "sync_real=%lld\nsync_mono=%lld\nnext_mono=%lld\nfails=%d\nerr=%s\n",
-			 tstate_name(t->st), t->restored, t->server, t->addr, t->offset_us, t->stepped,
-			 t->sync_real, t->sync_mono, t->next_mono, t->fails, t->err);
+			 tstate_name(t->st), t->restored, t->server, t->addr, t->offset_us,
+			 t->stepped, t->sync_real, t->sync_mono, t->next_mono, t->fails, t->err);
 
 	if (ensure_dir(odi_path(P_RUNDIR)))
 		return -1;
@@ -142,7 +142,8 @@ int clock_restore(const struct hw *h, FILE *o)
 	fmt_utc(saved, d, sizeof(d));
 	if (saved * 1000000 > now) {
 		if ((rc = h->clock_step(h->ctx, saved * 1000000 - now))) {
-			fprintf(o, "odi init:   setting the clock to %s failed: %s\n", d, strerror(-rc));
+			fprintf(o, "odi init:   setting the clock to %s failed: %s\n", d,
+				strerror(-rc));
 			tstate_save(&t);
 			return 1;
 		}
@@ -188,7 +189,8 @@ int show_time(const struct hw *h, const struct cfg *c, FILE *o)
 		fmt_utc(t.restored, d, sizeof(d));
 		fprintf(o, "%-12srestored, not synced (saved time %s UTC)\n", "state", d);
 	} else {
-		fprintf(o, "%-12snot synced: no RTC and no saved time, it started at 1970\n", "state");
+		fprintf(o, "%-12snot synced: no RTC and no saved time, it started at 1970\n",
+			"state");
 	}
 	if (!cfg_list_n(c, K("ntp.servers"))) {
 		fprintf(o, "%-12soff (ntp.servers is empty)\n", "ntp");
@@ -205,8 +207,8 @@ int show_time(const struct hw *h, const struct cfg *c, FILE *o)
 		fprintf(o, "%-12snever\n", "last sync");
 	}
 	if (t.fails || t.err[0])
-		fprintf(o, "%-12s%s (%d failed round%s)\n", "error", t.err[0] ? t.err : "?", t.fails,
-			t.fails == 1 ? "" : "s");
+		fprintf(o, "%-12s%s (%d failed round%s)\n", "error", t.err[0] ? t.err : "?",
+			t.fails, t.fails == 1 ? "" : "s");
 	if (t.next_mono) {
 		ago(t.next_mono > mono ? t.next_mono - mono : 0, a, sizeof(a));
 		fprintf(o, "%-12sin %s\n", "next", a);

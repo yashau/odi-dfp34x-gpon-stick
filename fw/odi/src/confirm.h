@@ -18,13 +18,13 @@
 enum { CS_IDLE, CS_ARMED, CS_TRIAL };
 enum { CE_APPLY, CE_CONFIRM, CE_ROLLBACK, CE_TICK, CE_BOOT };
 
-#define CA_REFUSE           0x01 /* not allowed in this state */
-#define CA_SAVE_POINT       0x02 /* keep applied (and startup) to roll back to */
-#define CA_START_TIMER      0x04
-#define CA_RESTORE_APPLIED  0x08 /* re-apply the saved applied config */
-#define CA_RESTORE_STARTUP  0x10 /* put the saved startup file back */
-#define CA_REBOOT           0x20
-#define CA_DROP_POINT       0x40 /* delete the rollback point and state */
+#define CA_REFUSE 0x01 /* not allowed in this state */
+#define CA_SAVE_POINT 0x02 /* keep applied (and startup) to roll back to */
+#define CA_START_TIMER 0x04
+#define CA_RESTORE_APPLIED 0x08 /* re-apply the saved applied config */
+#define CA_RESTORE_STARTUP 0x10 /* put the saved startup file back */
+#define CA_REBOOT 0x20
+#define CA_DROP_POINT 0x40 /* delete the rollback point and state */
 
 struct cstate {
 	int st;
@@ -42,8 +42,7 @@ struct cstate {
 
 /* For CE_APPLY: timeout 0 means a plain apply (no confirm); reboot says
  * whether the apply writes the startup config. */
-unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout,
-		      int reboot);
+unsigned confirm_step(struct cstate *s, int ev, long long now, unsigned timeout, int reboot);
 
 /* In a trial boot after a MAC change, omci_app exits when the MAC and
  * MAC_KEY don't match ("mac_check fail"). Call once per check with

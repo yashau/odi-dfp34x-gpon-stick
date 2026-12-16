@@ -32,8 +32,8 @@ int dns_query(unsigned char *b, size_t cap, unsigned id, const char *name);
 /* Check an answer to that query and take the first A record of name
  * (following CNAMEs inside the answer). DNS_BAD: not an answer to it
  * (wrong ID, question or flags, or malformed): ignore it. */
-int dns_answer(const unsigned char *p, size_t n, unsigned id, const char *name,
-	       unsigned long *addr, unsigned *ttl);
+int dns_answer(const unsigned char *p, size_t n, unsigned id, const char *name, unsigned long *addr,
+	       unsigned *ttl);
 
 struct dns_ent {
 	char name[DNS_NAME_MAX + 1];

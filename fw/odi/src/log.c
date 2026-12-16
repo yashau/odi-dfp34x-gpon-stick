@@ -337,13 +337,13 @@ fail:
 
 /* ---- formats ---- */
 
-static const char *const fac_names[24] = {
-	"kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron",
-	"authpriv", "ftp", "ntp", "audit", "alert", "clock", "local0", "local1", "local2",
-	"local3", "local4", "local5", "local6", "local7"
-};
-static const char *const sev_names[8] = { "emerg", "alert", "crit", "err", "warning", "notice",
-					  "info", "debug" };
+static const char *const fac_names[24] = { "kern",     "user",   "mail",   "daemon", "auth",
+					   "syslog",   "lpr",    "news",   "uucp",   "cron",
+					   "authpriv", "ftp",    "ntp",    "audit",  "alert",
+					   "clock",    "local0", "local1", "local2", "local3",
+					   "local4",   "local5", "local6", "local7" };
+static const char *const sev_names[8] = { "emerg",   "alert",  "crit", "err",
+					  "warning", "notice", "info", "debug" };
 
 const char *log_facility_name(int f)
 {
@@ -454,7 +454,9 @@ static void put_tag(struct ob *o, const struct lrec *r)
 
 	for (n = 0; r->app[n] && n < 32; n++)
 		t[n] = (unsigned char)r->app[n] > 32 && (unsigned char)r->app[n] < 127 &&
-		       r->app[n] != ':' && r->app[n] != '[' ? r->app[n] : '_';
+			       r->app[n] != ':' && r->app[n] != '['
+			   ? r->app[n]
+			   : '_';
 	t[n] = 0;
 	puts_(o, n ? t : "odi");
 	if (r->procid[0]) {
@@ -674,7 +676,8 @@ void log_parse_local(const char *buf, size_t n, struct lrec *r)
 
 		if (*q == '[') {
 			pid = q + 1;
-			for (pidend = pid; *pidend && *pidend != ']' && pidend - pid < LOG_PROCID_MAX;)
+			for (pidend = pid;
+			     *pidend && *pidend != ']' && pidend - pid < LOG_PROCID_MAX;)
 				pidend++;
 			q = *pidend == ']' ? pidend + 1 : pidend;
 		}

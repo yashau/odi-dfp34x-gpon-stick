@@ -24,18 +24,32 @@ const char *odi_path(int which)
 {
 	char (*p)[128] = paths;
 	static const char *const name[P_NPATHS] = {
-		[P_STARTUP] = "odi.toml", [P_STARTUP_PREV] = "odi.toml.prev",
-		[P_MARKER] = "odi.confirm", [P_APPLIED] = "applied.toml",
-		[P_PENDING] = "pending.toml", [P_ROLLBACK] = "rollback.toml",
-		[P_STATE] = "confirm", [P_LOCK] = "lock",
-		[P_AUTHKEYS] = "authorized_keys", [P_REBOOTREQ] = "reboot-required",
-		[P_XML_HS] = "lastgood_hs.xml", [P_XML_CS] = "lastgood.xml",
-		[P_STARTUP_RST] = "odi.toml.rst2dfl", [P_HOSTKEY] = "dropbear_ed25519_host_key",
-		[P_OMCI_MIB] = "omci_mib.cfg", [P_OMCI_OPT] = "omci_custom_opt.conf",
-		[P_DAEMONPID] = "daemon.pid", [P_FLASHSET] = "flash-set",
-		[P_CFGFAIL] = "config-unmounted", [P_GUARD] = "trial-guard",
-		[P_INITDONE] = "init-done", [P_LOGRING] = "log", [P_TIME] = "time",
-		[P_CLOCK] = "odi.clock", [P_OMCIOUT] = "omci-out", [P_RESOLV] = "resolv.conf",
+		[P_STARTUP] = "odi.toml",
+		[P_STARTUP_PREV] = "odi.toml.prev",
+		[P_MARKER] = "odi.confirm",
+		[P_APPLIED] = "applied.toml",
+		[P_PENDING] = "pending.toml",
+		[P_ROLLBACK] = "rollback.toml",
+		[P_STATE] = "confirm",
+		[P_LOCK] = "lock",
+		[P_AUTHKEYS] = "authorized_keys",
+		[P_REBOOTREQ] = "reboot-required",
+		[P_XML_HS] = "lastgood_hs.xml",
+		[P_XML_CS] = "lastgood.xml",
+		[P_STARTUP_RST] = "odi.toml.rst2dfl",
+		[P_HOSTKEY] = "dropbear_ed25519_host_key",
+		[P_OMCI_MIB] = "omci_mib.cfg",
+		[P_OMCI_OPT] = "omci_custom_opt.conf",
+		[P_DAEMONPID] = "daemon.pid",
+		[P_FLASHSET] = "flash-set",
+		[P_CFGFAIL] = "config-unmounted",
+		[P_GUARD] = "trial-guard",
+		[P_INITDONE] = "init-done",
+		[P_LOGRING] = "log",
+		[P_TIME] = "time",
+		[P_CLOCK] = "odi.clock",
+		[P_OMCIOUT] = "omci-out",
+		[P_RESOLV] = "resolv.conf",
 	};
 	const char *dir;
 	int n;
@@ -47,9 +61,9 @@ const char *odi_path(int which)
 		snprintf(p[which], sizeof(p[which]), "%s", dir ? dir : "/etc/odi/authorized_keys");
 		return p[which];
 	}
-	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV || which == P_MARKER ||
-	    which == P_XML_HS || which == P_XML_CS || which == P_STARTUP_RST || which == P_HOSTKEY ||
-	    which == P_OMCI_MIB || which == P_OMCI_OPT || which == P_CLOCK) {
+	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV ||
+	    which == P_MARKER || which == P_XML_HS || which == P_XML_CS || which == P_STARTUP_RST ||
+	    which == P_HOSTKEY || which == P_OMCI_MIB || which == P_OMCI_OPT || which == P_CLOCK) {
 		dir = getenv("ODI_CONFIG_DIR");
 		if (!dir)
 			dir = "/var/config";
@@ -64,7 +78,8 @@ const char *odi_path(int which)
 		n = snprintf(p[which], sizeof(p[which]), "%s/%s", dir, name[which]);
 	if (n < 0 || (size_t)n >= sizeof(p[which])) {
 		/* a cut path names another file: never use it */
-		fprintf(stderr, "odi: path too long (%zu bytes at most): %s\n", sizeof(p[which]) - 1, dir);
+		fprintf(stderr, "odi: path too long (%zu bytes at most): %s\n",
+			sizeof(p[which]) - 1, dir);
 		exit(2);
 	}
 	return p[which];
@@ -143,6 +158,40 @@ fail:
 	return -1;
 }
 
+long long str_num(const char *s, long long lo, long long hi)
+{
+	long long v;
+
+	errno = 0;
+	v = strtoll(s, NULL, 10);
+	if (errno == ERANGE)
+		v = v < 0 ? lo : hi;
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+int mtd_line(const char *line, int *idx, unsigned long *size, const char **name)
+{
+	const char *p = line + 3;
+	char *end;
+	long n;
+
+	if (strncmp(line, "mtd", 3) || *p < '0' || *p > '9')
+		return -1;
+	errno = 0;
+	n = strtol(p, &end, 10);
+	if (errno || n > 4096 || *end != ':')
+		return -1;
+	p = end + 1;
+	while (*p == ' ')
+		p++;
+	errno = 0;
+	*size = strtoul(p, &end, 16);
+	if (errno || end == p || !(*name = strchr(end, '"')))
+		return -1;
+	*idx = (int)n; /* 0..4096 */
+	return 0;
+}
+
 int ensure_dir(const char *path)
 {
 	if (mkdir(path, 0700) < 0 && errno != EEXIST)
@@ -167,8 +216,8 @@ void fmt_time(long long sec, int style, char *buf, size_t cap)
 	if (!gmtime_r(&s, &tm))
 		memset(&tm, 0, sizeof(tm));
 	if (style == TF_BSD)
-		snprintf(buf, cap, "%.3s %2d %02d:%02d:%02d", mon + 3 * (tm.tm_mon % 12), tm.tm_mday,
-			 tm.tm_hour, tm.tm_min, tm.tm_sec);
+		snprintf(buf, cap, "%.3s %2d %02d:%02d:%02d", mon + 3 * (tm.tm_mon % 12),
+			 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 	else
 		snprintf(buf, cap, "%04d-%02d-%02d%c%02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1,
 			 tm.tm_mday, style == TF_ISO ? 'T' : ' ', tm.tm_hour, tm.tm_min, tm.tm_sec);
@@ -178,7 +227,11 @@ void fmt_secs(long long us, int sign, char *buf, size_t cap)
 {
 	unsigned long long a = us < 0 ? 0ULL - (unsigned long long)us : (unsigned long long)us;
 
-	snprintf(buf, cap, "%s%llu.%06llu", us < 0 ? "-" : sign ? "+" : "", a / 1000000, a % 1000000);
+	snprintf(buf, cap, "%s%llu.%06llu",
+		 us < 0 ? "-"
+		 : sign ? "+"
+			: "",
+		 a / 1000000, a % 1000000);
 }
 
 long long mono_ms(void)
