@@ -51,6 +51,7 @@ docs/huawei.md                 Huawei OLT specifics
 docs/dfp-34x-2iy3.md           the DFP-34X-2IY3: defaults, telnet, setup
 docs/ssh-firmware.md           2IY3: building and flashing the SSH firmware
 docs/custom-firmware.md        2IY3: design of the replacement firmware (odi CLI, TOML config)
+docs/odi-reference.md          2IY3: every odi command and config key (generated)
 docs/first-flash.md            2IY3: runbook for the first flash of the custom firmware
 AGENTS.md                      notes for AI agents working on the stick or this repo
 ```
