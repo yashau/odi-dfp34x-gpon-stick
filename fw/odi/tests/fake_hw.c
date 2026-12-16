@@ -181,6 +181,8 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 		return r;
 	if (!strcmp(path, "/proc/lan_sds/lan_sds_cfg"))
 		s = "1\n";
+	else if (!strcmp(path, "/etc/omci_mib.cfg"))
+		s = "# image omci_mib.cfg\n";
 	else if (!strcmp(path, "/proc/mtd"))
 		s = "dev:    size   erasesize  name\n"
 		    "mtd0: 00040000 00001000 \"boot\"\n"
