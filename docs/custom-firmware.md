@@ -552,6 +552,7 @@ One process, one thread, a loop with a 1-second pass:
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 10 s | storm-control port enables differ from the config → re-asserted (`switch.enforce_storm_control`) |
+| 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
 | 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to syslog and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
 | between passes | the SNMP agent: the 1-second sleep is a `select` on its UDP socket, answering requests from the snapshot |
 
@@ -651,6 +652,7 @@ aging = 0                  # MAC ageing in seconds; 0 = the chip's own
 learning_limit = 0         # live + confirm; MACs learned on the LAN port; 0 = no limit
 learning_limit_action = "drop"   # live + confirm; forward | drop | trap, once at the limit
 flush_on_link_down = "chip"      # chip | on | off: flush the LAN port's MACs on link down
+enforce_mac_table = false  # odi daemon re-asserts the four above after OMCI changes them (2C3)
 
 [pon]
 cdr_reset = true           # live; odi daemon
@@ -742,6 +744,7 @@ calls above. v1 = exposed in the first release.
 | `switch.aging` | (`BR_AGEING_TIME` is `br0`'s, not the switch's) | `rtk_l2_aging_set` | live | yes |
 | `switch.learning_limit`, `learning_limit_action` | — | `rtk_l2_portLimitLearningCnt(Action)_set` on port 0 | live + confirm | yes |
 | `switch.flush_on_link_down` | — | `rtk_l2_flushLinkDownPortAddrEnable_set` | live | yes |
+| `switch.enforce_mac_table` | — (the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit) | `odi daemon` | live | yes |
 | `switch.rate_limit.{ingress,egress}` | — | `rtk_rate_port{Igr,Egr}BandwidthCtrlRate_set` | live | no |
 | `rg.*` rate limits | — | `/proc/rg/*` | live | no |
 | `pon.cdr_reset` | (`pondetect`) | `odi daemon` | live | yes |
@@ -1220,32 +1223,21 @@ Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
 
 ### MAC table
 
-All eight `rtk_l2_*` calls are unverified (layouts from both sticks'
-`librtk.so`). Check their probe blocks (the table above) first.
+The eight `rtk_l2_*` calls are settled from the stock binaries: both sticks'
+`librtk.so` agree on options and layouts, both sticks' `diag` issue them, and
+both OMCI modules confirm the 0.1 s unit and the learning maximum at
+deviceInfo 0x160. What only a stick shows:
 
-1. `odi show status`: the `mac table` line matches `diag l2-table get
-   aging-time`, `limit-learning port 0 count` and `link-down-flush state`.
-   `cat /var/run/odi/l2-chip` holds the ageing (0.1 s) and flush state read at
-   boot, before anything changed them.
-2. **The ageing unit**: `odi set switch.aging 30; odi config apply`, then
-   `diag l2-table get aging-time` shows 300. Stop traffic from one host, and
-   check with `diag l2-table get entry address valid` that its MAC is gone
-   after about 30 s (the chip may round). Report the time it took.
-3. `odi unset switch.aging; odi config apply`: the value in `l2-chip` is back.
-4. **The learning limit can lock a new host out**: ask the owner first, and
-   use `--confirm`. `odi set switch.learning_limit 1; odi config apply
-   --confirm 5m`: `odi show status` says `learning limit 1 then drop`, and
-   `diag l2-table get limit-learning port 0 action` says drop. A second MAC on
-   the host side (another VLAN interface) gets no replies. `odi unset
-   switch.learning_limit; odi config apply --confirm 5m`: the count is the
-   chip maximum (`learning max` in the probe), action forward.
-5. `odi set switch.flush_on_link_down on` (or `off`, whichever differs from
-   `l2-chip`), apply, and compare `diag l2-table get link-down-flush state`.
-6. After the OLT provisions the MAC bridge, read the `mac table` line again.
-   On a 2C3, `pf_rtk.ko` sets ageing and the LAN port's limit from the OLT's
-   MAC bridge profile, replacing what `odi` set. On a 2IY3, `pf_rg.ko` sends
-   them to the RG software instead, so the line should not change. Report
-   the values on each.
+1. **Real timing**: `odi set switch.aging 30; odi config apply`, stop traffic
+   from one host, and time how long until `diag l2-table get entry address
+   valid` no longer lists its MAC (the chip ages in steps, so expect 26–34 s).
+2. **What the live OLT sends**: after the OLT provisions the MAC bridge, read
+   the `mac table` line of `odi show status`. On a 2C3, `pf_rtk.ko` writes
+   the OLT's ageing and limit to the chip; report them, then set
+   `switch.enforce_mac_table = true` with a non-default `switch.aging` and
+   check that `odi daemon` logs the re-assert within 10 s of a
+   re-provisioning. On a 2IY3 the line should not change (`pf_rg.ko` sends
+   them to the RG software).
 
 ### OMCI options
 
