@@ -697,6 +697,11 @@ static void test_dns_client(void)
 	CHECK(dns_get(&d, "ntp.example.org", &a, 1001, &why) == 0 && a == 0xc0000207UL);
 	CHECK(d.e[0].next_ms == 1000 + 300 * 1000); /* the TTL, inside the clamp */
 	CHECK(dns_pollfds(&d, pf, 4) == 0); /* socket closed */
+	/* a send to it failed: asked again at the next lookup, any case */
+	dns_expire(&d, "NTP.Example.org");
+	CHECK(d.e[0].next_ms == 0);
+	dns_expire(&d, "other.example.org");
+	d.e[0].next_ms = 1000 + 300 * 1000;
 
 	/* the refresh fails: the last good address stays */
 	CHECK(dns_get(&d, "ntp.example.org", &a, 301000, &why) == 0 && a == 0xc0000207UL);

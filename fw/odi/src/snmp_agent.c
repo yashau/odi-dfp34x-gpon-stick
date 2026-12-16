@@ -15,10 +15,12 @@
 #include <unistd.h>
 
 #include "ctl.h"
+#include "dns.h"
 #include "events.h"
 #include "fw.h"
 #include "log.h"
 #include "metrics.h"
+#include "reg.h"
 #include "safe.h"
 #include "show.h"
 #include "snmp_mib.h"
@@ -121,15 +123,14 @@ int parse_source(const char *s, uint32_t *net, uint32_t *mask)
 	return 0;
 }
 
-int parse_receiver(const char *s, uint32_t *addr, unsigned *port)
+/* host[:port], port 162 if not given; host is a name or an IPv4
+ * address, not 0.0.0.0. */
+int parse_receiver(const char *s, char *host, size_t hcap, unsigned *port)
 {
-	const char *c = strchr(s, ':');
-
 	*port = 162;
-	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) ||
-	    (c && (num(c + 1, 65535, port) || !*port)))
+	if (parse_host_port(s, host, hcap, port))
 		return -1;
-	return *addr ? 0 : -1;
+	return strcmp(host, "0.0.0.0") ? 0 : -1;
 }
 
 int parse_dbm(const char *s, int *cdbm)
@@ -163,11 +164,12 @@ int chk_source(const char *s, char *m, size_t cap)
 
 int chk_receiver(const char *s, char *m, size_t cap)
 {
-	uint32_t a;
+	char h[DNS_NAME_MAX + 1];
 	unsigned p;
 
-	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port")
-					 : 0;
+	return parse_receiver(s, h, sizeof(h), &p)
+		       ? msg(m, cap, "must be host[:port], a host name or IPv4 address")
+		       : 0;
 }
 
 int chk_dbm(const char *s, char *m, size_t cap)
@@ -304,6 +306,54 @@ void agent_input(void)
 static const char *const alarm_ids[8] = { "",   "LOS", "LOF",       "LOM",
 					  "SF", "SD",  "TxTooLong", "TxMismatch" };
 
+/* Trap receivers may be host names, resolved by odi daemon's
+ * non-blocking DNS client: cached for the answer's TTL, asked again
+ * after a send fails. A name that does not resolve is logged once per
+ * reason, and again when it resolves. */
+static struct dnsc *dnsp;
+static char recv_err[4][48];
+
+void agent_dns(struct dnsc *d)
+{
+	dnsp = d;
+}
+
+/* 0 and the receiver's address, 1 while it resolves, -1 if it does not. */
+static int receiver(unsigned k, char *host, size_t hcap, unsigned long *a, unsigned *port)
+{
+	const char *why = "no DNS client";
+	int rc;
+
+	if (parse_receiver(cfg_list_item(&ca, k_recv, k), host, hcap, port))
+		return -1;
+	if (!dnsp)
+		rc = parse_ipv4(host, a) ? -1 : 0;
+	else
+		rc = dns_get(dnsp, host, a, mono_ms(), &why);
+	if (k >= sizeof(recv_err) / sizeof(recv_err[0]))
+		return rc;
+	if (rc < 0 && strcmp(recv_err[k], why)) {
+		odi_log(LS_WARNING, "trapReceiver", "",
+			"trap receiver %s does not resolve (%s): its traps are dropped", host, why);
+		snprintf(recv_err[k], sizeof(recv_err[k]), "%s", why);
+	} else if (rc == 0 && recv_err[k][0]) {
+		odi_log(LS_NOTICE, "trapReceiver", "", "trap receiver %s resolves again", host);
+		recv_err[k][0] = 0;
+	}
+	return rc;
+}
+
+/* Every pass: start lookups before a trap needs them. */
+static void resolve_receivers(void)
+{
+	char host[DNS_NAME_MAX + 1];
+	unsigned k, port;
+	unsigned long a;
+
+	for (k = 0; k < cfg_list_n(&ca, k_recv); k++)
+		(void)receiver(k, host, sizeof(host), &a, &port);
+}
+
 static void send_trap(const struct ev *ev)
 {
 	unsigned k, n = cfg_list_n(&ca, k_recv);
@@ -316,17 +366,20 @@ static void send_trap(const struct ev *ev)
 	if (!(len = snmp_trap(outbuf, sizeof(outbuf), &c, ev, ++trap_id & 0x7fffffff)))
 		return;
 	for (k = 0; k < n; k++) {
+		char host[DNS_NAME_MAX + 1];
 		struct sockaddr_in to;
-		uint32_t a;
+		unsigned long a;
 		unsigned port;
 
-		if (parse_receiver(cfg_list_item(&ca, k_recv, k), &a, &port))
+		if (receiver(k, host, sizeof(host), &a, &port))
 			continue;
 		memset(&to, 0, sizeof(to));
 		to.sin_family = AF_INET;
 		to.sin_port = htons((uint16_t)port);
-		to.sin_addr.s_addr = htonl(a);
-		sendto(sock, outbuf, len, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to));
+		to.sin_addr.s_addr = htonl((uint32_t)a);
+		if (sendto(sock, outbuf, len, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to)) < 0 &&
+		    dnsp)
+			dns_expire(dnsp, host);
 	}
 }
 
@@ -531,6 +584,7 @@ void agent_pass(const struct hw *h, int pass, const struct cstate *s, int reload
 	int act;
 
 	sock_sync(o);
+	resolve_receivers();
 	min.uptime = (now_ms() - start_ms) / 1000;
 	metrics_sync(o, &min);
 	ev_collect(&ro, &ev_stat, pass, now, ticks());
