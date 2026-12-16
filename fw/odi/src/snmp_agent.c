@@ -168,8 +168,8 @@ int chk_receiver(const char *s, char *m, size_t cap)
 	unsigned p;
 
 	return parse_receiver(s, h, sizeof(h), &p)
-		       ? msg(m, cap, "must be host[:port], a host name or IPv4 address")
-		       : 0;
+		   ? msg(m, cap, "must be host[:port], a host name or IPv4 address")
+		   : 0;
 }
 
 int chk_dbm(const char *s, char *m, size_t cap)

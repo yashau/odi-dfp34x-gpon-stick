@@ -744,9 +744,9 @@ That is one small JFFS2 write a day plus one per reboot. A time outside
 
 ### DNS
 
-NTP servers and syslog targets may be host names (SNMP trap receivers are
-IPv4 addresses for now), and `getaddrinfo()` would block the daemon's loop, so the
-daemon has its own A-record client (IPv4 only).
+NTP servers, syslog targets and SNMP trap receivers may be host names, and
+`getaddrinfo()` would block the daemon's loop, so the daemon has its own
+A-record client (IPv4 only).
 
 - Resolvers: `management.dns` (up to three `IPv4[:port]`), else
   `management.gateway`.
@@ -867,7 +867,7 @@ allowed_sources = []       # addresses or a.b.c.d/n; empty = any
 sys_name = ""
 sys_location = ""
 sys_contact = ""
-trap_receivers = []        # "a.b.c.d" or "a.b.c.d:port" (162), up to 4
+trap_receivers = []        # "host" or "host:port" (162), a name or IPv4, up to 4
 trap_repeat = 300          # s between repeats of a still-active trap; 0 = never
 rx_power_low = ""          # dBm, e.g. "-28"; empty = no rxPowerLow
 
@@ -1116,7 +1116,12 @@ answered, a SetRequest gets `noAccess`, and SNMPv1/v3, a wrong community or
 a source outside `snmp.allowed_sources` get no answer at all. It is off
 until `snmp.enable = true` and a `snmp.community` are set; every `[snmp]`
 key applies live (the socket is reopened when `listen` or `port` change).
-Traps go from the agent's socket to each of `snmp.trap_receivers`.
+Traps go from the agent's socket to each of `snmp.trap_receivers`. A
+receiver given as a name is looked up in the background (see [DNS](#dns))
+and kept for the answer's TTL; a failed send asks again at the next trap.
+Until a name resolves its traps are dropped, and a `trapReceiver` warning
+in the log names it and the reason (once per reason, with a notice when it
+resolves again).
 
 The objects are a static table sorted by OID: the discovery scalars of the
 SNMPv2-MIB system group (`sysDescr`, `sysObjectID`, `sysUpTime`, which is
@@ -1996,6 +2001,19 @@ with no traffic, `rtk_port_adminEnable_set` doesn't drop the SerDes on this
 chip: turn the feature off again (`odi set pon.link_drop.enable false; odi
 config apply`) and report it. A power cycle with the fibre out always gives
 the link back (the drop needs O5 first).
+
+**6. A receiver by name.** Use a name your resolver answers for the
+machine running `snmptrapd` (`nms.lan` here), plus one that does not exist:
+
+```sh
+timeout 20 tools/stick-ssh.sh 'odi set snmp.trap_receivers nms.lan nx.invalid;
+  odi config apply; sleep 5; odi log -n 20'
+```
+
+Expected: one `trapReceiver` warning, `trap receiver nx.invalid does not
+resolve (no such name)`, and none for `nms.lan`. Briefly pull the fibre:
+`odiGponDown` reaches `snmptrapd` as in step 4. Report the log lines and
+whether the trap arrived. Set the receiver back to its address afterwards.
 
 ### PON stall recovery and /metrics
 

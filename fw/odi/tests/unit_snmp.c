@@ -783,8 +783,7 @@ static void test_snmp_cfg(void)
 	CHECK(parse_dbm("-28.55", &v) == -1 && parse_dbm("-2a", &v) == -1 &&
 	      parse_dbm("-28.", &v) == -1 && parse_dbm("99999999999", &v) == -1);
 	CHECK(chk_dbm("", m, sizeof(m)) == 0 && chk_dbm("x", m, sizeof(m)) == -1);
-	CHECK(parse_receiver("10.0.2.1", h, sizeof(h), &p) == 0 && !strcmp(h, "10.0.2.1") &&
-	      p == 162);
+	CHECK(parse_receiver("10.0.2.1", h, sizeof(h), &p) == 0 && !strcmp(h, "10.0.2.1") && p == 162);
 	CHECK(parse_receiver("10.0.2.1:1162", h, sizeof(h), &p) == 0 && p == 1162);
 	CHECK(parse_receiver("traps.example.net:1162", h, sizeof(h), &p) == 0 &&
 	      !strcmp(h, "traps.example.net") && p == 1162);

@@ -189,7 +189,7 @@ Defaults are TOML values, as in `odi.toml`.
 | `snmp.sys_name` | string | up to 63 bytes | `""` | live | sysName |
 | `snmp.sys_location` | string | up to 63 bytes | `""` | live | sysLocation |
 | `snmp.sys_contact` | string | up to 63 bytes | `""` | live | sysContact |
-| `snmp.trap_receivers` | list | 0 to 4 items of up to 21 bytes | `[]` | live | where SNMPv2 traps go: a.b.c.d or a.b.c.d:port (default 162) |
+| `snmp.trap_receivers` | list | 0 to 4 items of up to 80 bytes | `[]` | live | where SNMPv2 traps go: host[:port], port 162 if not given |
 | `snmp.trap_repeat` | integer | 0 to 86400 | `300` | live | seconds between repeats of a trap whose condition is still active; 0 = never |
 | `snmp.rx_power_low` | string | up to 5 bytes | `""` | live | optical RX power (dBm) below which rxPowerLow is raised; empty = off |
 
