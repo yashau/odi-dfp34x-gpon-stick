@@ -191,9 +191,7 @@ logic or stick verification first). Each batch is independent.
    `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
    `multicast.igmp_version`, `lookup_mode`, `unknown_action`,
    `query_by_profile`, `drop_igmpv1`, `vid_type`, `tag_decision`.
-7. **Loop detection** (L): `loop_detect.{enable,interval,recovery,ether_type,vlans}`
-   in `odi daemon` (send LBD frames, `/proc/loopback_detect`), optionally
-   `loop_detect.hw_rldp`. Off by default (see Decisions).
+7. **Loop detection**: dropped (see Decisions).
 8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
    `sfp.eeprom.*` (vendor fields the host sees).
 9. **System** (M): `management.extra_addresses`, `system.timezone`. NTP
@@ -228,7 +226,7 @@ part ways:
 
 | Topic | Decided | Why |
 |---|---|---|
-| Loop detection | implemented, **off** by default (stock ships `LBD_ENABLE=1`) | on a one-port stick it can shut the only LAN port, a lockout |
+| Loop detection | **dropped** (class d; stock ships `LBD_ENABLE=1`) | the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it; on a one-port stick it could also shut the only LAN port |
 | NTP, remote syslog, time zone | keys for all three; NTP and syslog live in `odi daemon` (`[ntp]`, `[log]`), no BusyBox applets | log timestamps and off-stick logs |
 | Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |
 | Raw `omci_mib.cfg` lines | `omci.mib_cfg`, a list appended to the image's file | power users edit this file on stock |

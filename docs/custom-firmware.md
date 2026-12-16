@@ -970,7 +970,7 @@ calls above. v1 = exposed in the first release.
 | `snmp.*` | — | `odi daemon` | live | yes |
 | `metrics.*` | — | `odi daemon` | live | yes |
 | `pon.led_spec` | `PON_LED_SPEC` | `rtk_pon_led_SpecType_set` | reboot | no |
-| `loop_detect.*` | `LBD_*` | `rldp_drv.ko` isn't in the image | — | no |
+| — (dropped) | `LBD_*` | not offered: a loop can only form on the host side of the one host link, where the host's STP handles it | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
 | `system.trial_timeout`, `trial_omci` | — | the trial guard | reboot | yes |
 | `ssh.port` | — | dropbear | reboot + confirm | yes |
