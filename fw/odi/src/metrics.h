@@ -19,6 +19,8 @@
 #define HTTP_REQ_MAX 1024
 /* The response, headers included. */
 #define METRICS_OUT_MAX 6144
+/* Room for the response headers in front of the body (one buffer). */
+#define HTTP_HEAD_MAX 192
 /* A connection gets this long for its request and our answer. */
 #define METRICS_TIMEOUT_MS 3000
 
@@ -49,8 +51,11 @@ struct metrics_in {
  * fit in cap. Unreadable values are left out, as SNMP leaves them. */
 size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m);
 
-/* A full response for status (body only with 200); its length. */
-size_t http_response(char *out, size_t cap, int status, const char *body, size_t blen);
+/* A full response for status in out; its length, or 0. With 200, the
+ * blen-byte body is already at out + HTTP_HEAD_MAX (metrics_render()
+ * wrote it there) and is moved up behind the headers; other statuses
+ * have no body. */
+size_t http_response(char *out, size_t cap, int status, size_t blen);
 
 /* Daemon glue. sync: (re)open or close the listener from the applied
  * config; m stays referenced. pollfd: fill p with the one descriptor

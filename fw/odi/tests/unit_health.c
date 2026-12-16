@@ -428,21 +428,27 @@ static void test_metrics_render(void)
 	m.octets = fake_octets;
 	m.fw_version = "V2.0.0-odi-a-long-version-string-of-forty-bytes";
 	n = metrics_render(out, sizeof(out), &m);
-	CHECK(n > 0 && n + 256 < METRICS_OUT_MAX);
+	CHECK(n > 0 && n + HTTP_HEAD_MAX < METRICS_OUT_MAX);
 
-	/* responses */
-	n = http_response(out, sizeof(out), HTTP_OK, "a 1\n", 4);
+	/* responses: the body is rendered at HTTP_HEAD_MAX and moved up */
+	memcpy(out + HTTP_HEAD_MAX, "a 1\n", 4);
+	n = http_response(out, sizeof(out), HTTP_OK, 4);
 	CHECK(n > 0 && !strncmp(out, "HTTP/1.1 200 OK\r\n", 17) &&
 	      strstr(out, "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n") &&
 	      strstr(out, "Content-Length: 4\r\n") && !memcmp(out + n - 8, "\r\n\r\na 1\n", 8));
-	n = http_response(out, sizeof(out), HTTP_METHOD, "ignored", 7);
+	memcpy(out + HTTP_HEAD_MAX, "ignored", 8);
+	n = http_response(out, sizeof(out), HTTP_METHOD, 7);
 	out[n] = 0;
 	CHECK(strstr(out, "405 Method Not Allowed\r\n") && strstr(out, "Allow: GET\r\n") &&
 	      strstr(out, "Content-Length: 0\r\n") && !strstr(out, "ignored"));
-	n = http_response(out, sizeof(out), HTTP_BAD, NULL, 0);
+	n = http_response(out, sizeof(out), HTTP_BAD, 0);
 	out[n] = 0;
 	CHECK(strstr(out, "400 Bad Request") && !strstr(out, "Content-Type"));
-	CHECK(http_response(small, 20, HTTP_OK, "x", 1) == 0);
+	CHECK(http_response(small, 20, HTTP_OK, 1) == 0);
+	/* a body that fills the buffer behind the reserve exactly */
+	memset(out + HTTP_HEAD_MAX, 'z', METRICS_OUT_MAX - HTTP_HEAD_MAX);
+	CHECK(http_response(out, METRICS_OUT_MAX, HTTP_OK, METRICS_OUT_MAX - HTTP_HEAD_MAX) > 0);
+	CHECK(http_response(out, METRICS_OUT_MAX, HTTP_OK, METRICS_OUT_MAX - HTTP_HEAD_MAX + 1) == 0);
 }
 
 /* ---- /metrics: the socket, through the daemon's poll ---- */

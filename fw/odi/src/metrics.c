@@ -305,8 +305,9 @@ size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m)
 	return o.full ? 0 : o.n;
 }
 
-size_t http_response(char *out, size_t cap, int status, const char *body, size_t blen)
+size_t http_response(char *out, size_t cap, int status, size_t blen)
 {
+	char head[HTTP_HEAD_MAX];
 	const char *reason = status == HTTP_OK          ? "OK"
 			     : status == HTTP_NOT_FOUND ? "Not Found"
 			     : status == HTTP_METHOD    ? "Method Not Allowed"
@@ -318,17 +319,20 @@ size_t http_response(char *out, size_t cap, int status, const char *body, size_t
 
 	if (status != HTTP_OK)
 		blen = 0;
-	n = snprintf(out, cap,
+	if (blen && (cap < HTTP_HEAD_MAX || blen > cap - HTTP_HEAD_MAX))
+		return 0;
+	n = snprintf(head, sizeof(head),
 		     "HTTP/1.1 %d %s\r\n%sContent-Length: %lu\r\nConnection: close\r\n%s\r\n",
 		     status, reason,
 		     status == HTTP_OK ? "Content-Type: text/plain; version=0.0.4; "
 					 "charset=utf-8\r\n"
 				       : "",
 		     (unsigned long)blen, status == HTTP_METHOD ? "Allow: GET\r\n" : "");
-	if (n < 0 || (size_t)n + blen > cap)
+	if (n < 0 || (size_t)n >= sizeof(head) || (size_t)n > cap)
 		return 0;
 	if (blen)
-		memcpy(out + n, body, blen);
+		memmove(out + n, out + HTTP_HEAD_MAX, blen);
+	memcpy(out, head, (size_t)n);
 	return (size_t)n + blen;
 }
 
@@ -338,7 +342,7 @@ static int lfd = -1, cfd = -1, k_enable, k_listen, k_port, k_src, bind_failed;
 static uint32_t cur_addr;
 static unsigned cur_port;
 static const struct metrics_in *mi;
-static char req[HTTP_REQ_MAX], out[METRICS_OUT_MAX], body[METRICS_OUT_MAX];
+static char req[HTTP_REQ_MAX], out[METRICS_OUT_MAX];
 static size_t rlen, olen, opos;
 static int writing;
 static long long deadline;
@@ -458,9 +462,10 @@ static void answer(int status)
 {
 	size_t blen = 0;
 
-	if (status == HTTP_OK && mi && !(blen = metrics_render(body, sizeof(body), mi)))
+	if (status == HTTP_OK && mi &&
+	    !(blen = metrics_render(out + HTTP_HEAD_MAX, sizeof(out) - HTTP_HEAD_MAX, mi)))
 		status = 500; /* did not fit: a bug, not the client's fault */
-	olen = http_response(out, sizeof(out), status, body, blen);
+	olen = http_response(out, sizeof(out), status, blen);
 	opos = 0;
 	writing = 1;
 	if (!olen)
