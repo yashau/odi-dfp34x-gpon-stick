@@ -47,8 +47,7 @@ done
 echo "$COMMIT" | grep -qxE '[0-9a-f]{40}' || fail "ODI_COMMIT is not 40 hex digits: $COMMIT"
 echo "$VERSION" | grep -qxE '[A-Za-z0-9._+-]{1,64}' || fail "ODI_VERSION is not a plain version: $VERSION"
 echo "$EPOCH" | grep -qxE '[0-9]{1,12}' || fail "SOURCE_DATE_EPOCH is not a number: $EPOCH"
-grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-) ' "$KEYS" ||
-	fail "$KEYS has no public key (ssh-ed25519, ssh-rsa, ...)"
+sh "$FW/scripts/check-keys.sh" "$KEYS" || fail "authorized_keys rejected"
 
 # 1. The keep set, and nothing else, from the dump.
 mkdir -p "$WORK"
