@@ -14,14 +14,21 @@ const char *const en_omci_debug[] = { "off", "err", "warn", "info", "dbg", NULL 
 const char *const en_vlan_mode[] = { "auto", "transparent", "pvid", NULL };
 /* LAN_SDS_MODE 1, 3 and 7 are known; 4-6 are the 2.5G modes, not yet
  * told apart (README "SFP host interface"), so they keep their numbers. */
-const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force",
-				    "mode4", "mode5", "mode6", NULL };
+const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force", "mode4",
+				    "mode5",      "mode6",     NULL };
 static const int sds_values[] = { 1, 3, 7, 4, 5, 6 };
 const char *const en_storm_unit[] = { "pps", "kbps", NULL };
 const char *const en_log_format[] = { "rfc5424", "rfc3164", NULL };
 /* syslog severities, 0..7 */
-const char *const en_log_level[] = { "emerg", "alert", "crit", "err", "warning", "notice",
-				     "info", "debug", NULL };
+const char *const en_log_level[] = { "emerg",  "alert", "crit",  "err", "warning",
+				     "notice", "info",  "debug", NULL };
+/* in RT_LIMACT_* order */
+const char *const en_limit_action[] = { "forward", "drop", "trap", NULL };
+/* "chip": odi leaves the chip's own value (read at boot) */
+const char *const en_chip_onoff[] = { "chip", "on", "off", NULL };
+const char *const en_host_speed[] = { "auto", "1000", "100", "10", NULL };
+const char *const en_host_duplex[] = { "auto", "full", "half", NULL };
+const char *const en_host_fc[] = { "auto", "on", "off", NULL };
 
 static int msg(char *m, size_t cap, const char *s)
 {
@@ -182,24 +189,19 @@ int chk_ipv4_or_empty(const char *s, char *m, size_t cap)
 	return msg(m, cap, "must be an IPv4 address or empty");
 }
 
-/* One authorized_keys line: "<type> <base64> [comment]", no options. */
+/* One authorized_keys line: "ssh-ed25519 <base64> [comment]", no options.
+ * dropbear is built with ed25519 keys only (fw/dropbear/localoptions.h). */
 int chk_ssh_key(const char *s, char *m, size_t cap)
 {
-	static const char *const types[] = {
-		"ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-nistp256 ",
-		"ecdsa-sha2-nistp384 ", "ecdsa-sha2-nistp521 ", NULL
-	};
+	static const char type[] = "ssh-ed25519 ";
 	const char *b;
-	int k, n = 0;
+	int n = 0;
 
 	if (chk_printable(s, m, cap))
 		return -1;
-	for (k = 0; types[k]; k++)
-		if (!strncmp(s, types[k], strlen(types[k])))
-			break;
-	if (!types[k])
-		return msg(m, cap, "must start with ssh-ed25519, ssh-rsa or ecdsa-sha2-nistp*");
-	for (b = s + strlen(types[k]); *b && *b != ' '; b++, n++)
+	if (strncmp(s, type, strlen(type)))
+		return msg(m, cap, "must start with ssh-ed25519 (dropbear takes ed25519 keys only)");
+	for (b = s + strlen(type); *b && *b != ' '; b++, n++)
 		if (!((*b >= 'A' && *b <= 'Z') || (*b >= 'a' && *b <= 'z') ||
 		      (*b >= '0' && *b <= '9') || *b == '+' || *b == '/' || *b == '='))
 			return msg(m, cap, "the key body is not base64");
@@ -281,6 +283,99 @@ int chk_ipv4_port(const char *s, char *m, size_t cap)
 	return 0;
 }
 
+/* PORT_REMAPPING: four hex bytes, "00,01,00,00". */
+int chk_port_remap(const char *s, char *m, size_t cap)
+{
+	int k;
+
+	if (strlen(s) != 11)
+		return msg(m, cap, "must be four hex bytes, e.g. 00,01,00,00");
+	for (k = 0; k < 11; k++)
+		if (k % 3 == 2 ? s[k] != ',' : !ishex((unsigned char)s[k]))
+			return msg(m, cap, "must be four hex bytes, e.g. 00,01,00,00");
+	return 0;
+}
+
+const char *const en_feature_module[] = { "bdp", "rdp", "mc", "me", NULL };
+
+/* omci.feature_options item: "<bdp|rdp|mc|me>:<8 hex digits>=<1-8 hex
+ * digits>", one omci_custom_opt.conf line (module, feature, option). */
+int chk_feature_opt(const char *s, char *m, size_t cap)
+{
+	static const char form[] = "must be <bdp|rdp|mc|me>:<8 hex digits>=<hex option>, "
+				   "e.g. bdp:00000080=3";
+	const char *c = strchr(s, ':');
+	char mod[4];
+	int k;
+
+	if (!c || c - s > 3)
+		return msg(m, cap, form);
+	memcpy(mod, s, (size_t)(c - s));
+	mod[c - s] = 0;
+	if (enum_index(en_feature_module, mod) < 0)
+		return msg(m, cap, form);
+	for (k = 1; k <= 8; k++)
+		if (!ishex((unsigned char)c[k]))
+			return msg(m, cap, form);
+	if (c[9] != '=' || !c[10] || strlen(c + 10) > 8)
+		return msg(m, cap, form);
+	for (k = 10; c[k]; k++)
+		if (!ishex((unsigned char)c[k]))
+			return msg(m, cap, form);
+	return 0;
+}
+
+static int is_num(const char *s, size_t n)
+{
+	size_t k = 0;
+
+	if (n > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+		for (k = 2; k < n; k++)
+			if (!ishex((unsigned char)s[k]))
+				return 0;
+		return 1;
+	}
+	for (; k < n; k++)
+		if (s[k] < '0' || s[k] > '9')
+			return 0;
+	return n > 0;
+}
+
+/* omci.mib_cfg item: one omci_mib.cfg line as omci_app's parser
+ * (omci_mib_cfg_parse_line) reads it: an optional token of '!'/'^'
+ * flags, the ME class id and the entity id (decimal or 0x hex), then
+ * the attribute values. A line it cannot parse stops it loading the
+ * rest of the file, so the two ids are checked here. */
+int chk_mib_line(const char *s, char *m, size_t cap)
+{
+	static const char form[] = "must be [!^] <class id> <entity id> <attribute values...>";
+	int tok = 0, nums = 0;
+
+	if (chk_printable(s, m, cap))
+		return -1;
+	while (*s) {
+		size_t n;
+
+		while (*s == ' ')
+			s++;
+		if (!*s)
+			break;
+		n = strcspn(s, " ");
+		if (tok == 0 && strspn(s, "!^") == n) {
+			/* the flags token */
+		} else if (nums < 2) {
+			if (!is_num(s, n))
+				return msg(m, cap, form);
+			nums++;
+		}
+		tok++;
+		s += n;
+	}
+	if (nums < 2)
+		return msg(m, cap, form);
+	return 0;
+}
+
 int chk_port_name(const char *s, char *m, size_t cap)
 {
 	if (!strcmp(s, "lan") || !strcmp(s, "pon"))
@@ -307,18 +402,18 @@ int sds_mode_value(const char *name)
 
 const char *reg_class_name(int c)
 {
-	return c == AC_LIVE ? "live" : c == AC_OMCI ? "omci-restart" :
-	       c == AC_REBOOT ? "reboot" : "?";
+	return c == AC_LIVE     ? "live"
+	       : c == AC_OMCI   ? "omci-restart"
+	       : c == AC_REBOOT ? "reboot"
+				: "?";
 }
 
 #define S(p, cls, bk, fl, len, chk, def, help) \
 	{ p, VT_STR, cls, bk, fl, 0, 0, len, NULL, chk, def, help }
 #define I(p, cls, bk, fl, lo, hi, def, help) \
 	{ p, VT_INT, cls, bk, fl, lo, hi, 0, NULL, NULL, def, help }
-#define B(p, cls, bk, fl, def, help) \
-	{ p, VT_BOOL, cls, bk, fl, 0, 1, 0, NULL, NULL, def, help }
-#define E(p, cls, bk, fl, en, def, help) \
-	{ p, VT_ENUM, cls, bk, fl, 0, 0, 0, en, NULL, def, help }
+#define B(p, cls, bk, fl, def, help) { p, VT_BOOL, cls, bk, fl, 0, 1, 0, NULL, NULL, def, help }
+#define E(p, cls, bk, fl, en, def, help) { p, VT_ENUM, cls, bk, fl, 0, 0, 0, en, NULL, def, help }
 #define L(p, cls, bk, fl, lo, hi, len, chk, def, help) \
 	{ p, VT_LIST, cls, bk, fl, lo, hi, len, NULL, chk, def, help }
 
@@ -327,31 +422,30 @@ const struct key reg_keys[] = {
 	  "GPON serial (GPON_SN), omci_app -s"),
 	S("identity.ploam_password", AC_OMCI, BK_OMCI, KF_SECRET, 36, chk_token, "\"\"",
 	  "PLOAM password (GPON_PLOAM_PASSWD), omci_app -p"),
-	S("identity.loid", AC_OMCI, BK_OMCI, 0, 24, chk_token, "\"\"",
-	  "LOID, omci_app -l"),
+	S("identity.loid", AC_OMCI, BK_OMCI, 0, 24, chk_token, "\"\"", "LOID, omci_app -l"),
 	S("identity.loid_password", AC_OMCI, BK_OMCI, KF_SECRET, 12, chk_token, "\"\"",
 	  "LOID password, omci_app -w"),
 	S("identity.vendor_id", AC_OMCI, BK_OMCI, 0, 4, chk_vendor_id, "\"\"",
 	  "PON_VENDOR_ID; empty = the first 4 characters of gpon_sn"),
-	S("identity.hw_serial", AC_OMCI, BK_OMCI, 0, 32, chk_printable, "\"\"",
-	  "HW_SERIAL_NO"),
+	S("identity.hw_serial", AC_OMCI, BK_OMCI, 0, 32, chk_printable, "\"\"", "HW_SERIAL_NO"),
 	S("identity.onu_model", AC_OMCI, BK_OMCI, 0, 63, chk_printable, "\"IGD\"",
 	  "GPON_ONU_MODEL (stock default IGD)"),
 	S("identity.hw_version", AC_OMCI, BK_OMCI, 0, 31, chk_printable, "\"RTL960x\"",
 	  "HW_HWVER (stock default RTL960x)"),
 	I("identity.vendor_product_code", AC_OMCI, BK_OMCI, 0, 0, 65535, "15",
 	  "OMCI_VENDOR_PRODUCT_CODE (stock default 15)"),
+	S("identity.manufacturer", AC_OMCI, BK_OMCI, 0, 63, chk_printable, "\"Realtek\"",
+	  "HW_CWMP_MANUFACTURER (stock default Realtek)"),
 	S("identity.mac", AC_REBOOT, BK_BOOT, KF_CONFIRM, 17, chk_mac, "\"auto\"",
 	  "ELAN_MAC_ADDR; \"auto\" = the stick's own. Change with mac_key, under --confirm"),
-	S("identity.mac_key", AC_REBOOT, BK_BOOT, KF_CONFIRM | KF_SECRET, 64,
-	  chk_mac_key, "\"auto\"", "MAC_KEY matching identity.mac; omci_app stops if it does not"),
+	S("identity.mac_key", AC_REBOOT, BK_BOOT, KF_CONFIRM | KF_SECRET, 64, chk_mac_key,
+	  "\"auto\"", "MAC_KEY matching identity.mac; omci_app stops if it does not"),
 
 	E("omci.olt_mode", AC_OMCI, BK_OMCI, 0, en_olt_mode, "\"generic\"",
 	  "OMCI_OLT_MODE: software version and OMCC tables"),
 	L("omci.sw_version", AC_OMCI, BK_OMCI, 0, 2, 2, 14, chk_printable, "[\"\", \"\"]",
 	  "OMCI_SW_VER1/2; empty = from olt_mode"),
-	I("omci.omcc_version", AC_OMCI, BK_OMCI, 0, 0, 255, "0",
-	  "OMCC_VER; 0 = from olt_mode"),
+	I("omci.omcc_version", AC_OMCI, BK_OMCI, 0, 0, 255, "0", "OMCC_VER; 0 = from olt_mode"),
 	I("omci.tm_option", AC_OMCI, BK_OMCI, 0, 0, 2, "2", "OMCI_TM_OPT"),
 	I("omci.veip_slot", AC_OMCI, BK_OMCI, 0, 0, 255, "255",
 	  "omci_app -slot_veip (OMCI_VEIP_SLOT_ID, stock default 255)"),
@@ -361,6 +455,17 @@ const struct key reg_keys[] = {
 	  "omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted"),
 	E("omci.debug", AC_OMCI, BK_OMCI, 0, en_omci_debug, "\"err\"",
 	  "omci_app -d (stock OMCI_DBGLVL 0 = err)"),
+	I("omci.wan_qos_queues", AC_OMCI, BK_OMCI, 0, 1, 8, "1",
+	  "OMCI_WAN_QOS_QUEUE_NUM: queues per T-CONT (stock default 1)"),
+	S("omci.port_remapping", AC_OMCI, BK_OMCI, 0, 11, chk_port_remap, "\"00,01,00,00\"",
+	  "PORT_REMAPPING: UNI port remapping, four hex bytes (stock default)"),
+	I("omci.fake_ok", AC_OMCI, BK_OMCI, 0, 0, 65535, "1",
+	  "OMCI_FAKE_OK (stock default 1; effect unverified)"),
+	L("omci.feature_options", AC_OMCI, BK_OMCI, 0, 0, 16, 21, chk_feature_opt,
+	  "[\"bdp:00000080=3\", \"me:00100000=c\"]",
+	  "omci_custom_opt.conf: <bdp|rdp|mc|me>:<feature>=<option> (stock: these two)"),
+	L("omci.mib_cfg", AC_OMCI, BK_OMCI, 0, 0, 32, 160, chk_mib_line, "[]",
+	  "lines appended to the image's omci_mib.cfg"),
 	I("omci.custom.bdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "136", "omci_app -cb"),
 	I("omci.custom.rdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cr"),
 	I("omci.custom.mcast", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cmc"),
@@ -373,6 +478,12 @@ const struct key reg_keys[] = {
 
 	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode, "\"sgmii-mac\"",
 	  "LAN_SDS_MODE: the SFP edge interface"),
+	E("host.speed", AC_LIVE, BK_PORT, KF_CONFIRM, en_host_speed, "\"auto\"",
+	  "host port MAC speed; auto = not forced (stock), else forced"),
+	E("host.duplex", AC_LIVE, BK_PORT, KF_CONFIRM, en_host_duplex, "\"auto\"",
+	  "host port duplex; auto = not forced, full when another host key forces"),
+	E("host.flow_control", AC_LIVE, BK_PORT, KF_CONFIRM, en_host_fc, "\"auto\"",
+	  "host port pause frames; auto = not forced, as the MAC has them when forced"),
 
 	S("management.address", AC_LIVE, BK_MGMT, KF_CONFIRM, 18, chk_cidr, "\"192.168.1.1/24\"",
 	  "management address on br0"),
@@ -403,6 +514,16 @@ const struct key reg_keys[] = {
 	  "re-assert storm control when OMCI changes it"),
 	I("switch.max_frame", AC_LIVE, BK_MAXFRAME, 0, 1518, 16383, "1536",
 	  "max frame length on the LAN and PON ports"),
+	I("switch.aging", AC_LIVE, BK_L2, 0, 0, 1000000, "0",
+	  "MAC table ageing time in seconds; 0 = the chip's own"),
+	I("switch.learning_limit", AC_LIVE, BK_L2, KF_CONFIRM, 0, 2048, "0",
+	  "most MACs learned on the LAN port; 0 = unlimited"),
+	E("switch.learning_limit_action", AC_LIVE, BK_L2, KF_CONFIRM, en_limit_action, "\"drop\"",
+	  "frames from a new MAC once the limit is reached: forward unlearned, drop, trap to CPU"),
+	E("switch.flush_on_link_down", AC_LIVE, BK_L2, 0, en_chip_onoff, "\"chip\"",
+	  "flush the LAN port's MACs when its link goes down; chip = the chip's own"),
+	B("switch.enforce_mac_table", AC_LIVE, BK_DAEMON, 0, "false",
+	  "re-assert the MAC table keys when OMCI changes them (the 2C3's does)"),
 
 	B("pon.cdr_reset", AC_LIVE, BK_DAEMON, 0, "true",
 	  "reset the PON SerDes CDR while there is signal without sync"),
@@ -412,6 +533,12 @@ const struct key reg_keys[] = {
 	  "seconds out of O5 before the host link is taken down"),
 	I("pon.link_drop.hold_down", AC_LIVE, BK_DAEMON, 0, 0, 3600, "30",
 	  "minimum seconds between host link changes (against flapping)"),
+	B("pon.recovery.enable", AC_LIVE, BK_DAEMON, 0, "false",
+	  "recover a PON stuck in O2..O4: restart omci_app, then reset the PON, backing off"),
+	I("pon.recovery.stall", AC_LIVE, BK_DAEMON, 0, 60, 3600, "300",
+	  "seconds in O2..O4 (with omci_app running) before the first recovery action"),
+	I("pon.recovery.max_backoff", AC_LIVE, BK_DAEMON, 0, 60, 86400, "3600",
+	  "cap on the doubling wait between recovery actions, seconds"),
 
 	B("snmp.enable", AC_LIVE, BK_DAEMON, 0, "false",
 	  "SNMPv2c agent and traps in odi daemon (read-only; needs snmp.community)"),
@@ -436,8 +563,7 @@ const struct key reg_keys[] = {
 	  "the log ring in RAM, KiB (4, 8, 16, 32 or 64); never written to flash"),
 	L("log.targets", AC_LIVE, BK_DAEMON, 0, 0, 4, 80, chk_host_port, "[]",
 	  "remote syslog over UDP: host[:port], port 514 if not given"),
-	E("log.format", AC_LIVE, BK_DAEMON, 0, en_log_format, "\"rfc5424\"",
-	  "remote syslog format"),
+	E("log.format", AC_LIVE, BK_DAEMON, 0, en_log_format, "\"rfc5424\"", "remote syslog format"),
 	E("log.level", AC_LIVE, BK_DAEMON, 0, en_log_level, "\"info\"",
 	  "the least severe level sent to log.targets (the ring keeps all)"),
 	S("log.hostname", AC_LIVE, BK_DAEMON, 0, 63, chk_hostname_or_empty, "\"\"",
@@ -449,6 +575,14 @@ const struct key reg_keys[] = {
 	  "minutes between syncs after the first"),
 	I("ntp.step_ms", AC_LIVE, BK_DAEMON, 0, 1, 3600000, "128",
 	  "a larger offset steps the clock, a smaller one is slewed with adjtime"),
+
+	B("metrics.enable", AC_LIVE, BK_DAEMON, 0, "false",
+	  "Prometheus /metrics over plain HTTP in odi daemon (read-only)"),
+	S("metrics.listen", AC_LIVE, BK_DAEMON, 0, 15, chk_ipv4_or_empty, "\"\"",
+	  "address /metrics listens on; empty = all"),
+	I("metrics.port", AC_LIVE, BK_DAEMON, 0, 1, 65535, "9100", "TCP port of /metrics"),
+	L("metrics.allowed_sources", AC_LIVE, BK_DAEMON, 0, 0, 8, 18, chk_source, "[]",
+	  "addresses or a.b.c.d/n allowed to scrape; empty = any"),
 
 	B("system.watchdog", AC_REBOOT, BK_BOOT, 0, "true", "hardware watchdog"),
 	I("system.trial_timeout", AC_REBOOT, BK_BOOT, 0, 60, 3600, "180",

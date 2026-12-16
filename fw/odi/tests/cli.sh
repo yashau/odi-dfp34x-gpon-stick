@@ -25,6 +25,20 @@ lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok;
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 
+# -- config keys --markdown (docs/odi-reference.md): every key and command
+run 0 config keys --markdown
+cp "$T/out" "$T/ref.md"
+"$ODI" config keys 2>&1 | awk '/^[^ ]/ { print $1 }' > "$T/keys"
+while read -r k; do has "^| \`$k\` | " "$T/ref.md"; done < "$T/keys"
+has '^odi version  ' "$T/ref.md"
+has '^odi system firmware install --manifest ' "$T/ref.md"
+# shellcheck disable=SC2016 # literal backticks: markdown code spans
+has '| `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear port |' "$T/ref.md"
+# shellcheck disable=SC2016 # literal backticks
+has '| `omci.sw_version` | list | 2 items of up to 14 bytes | ' "$T/ref.md"
+has '(secret) |$' "$T/ref.md"
+run 2 config keys --html
+
 # -- set / diff / apply with an omci_app restart
 run 0 set identity.gpon_sn ABCD12345678
 has 'pending; omci-restart' "$T/out"
@@ -61,6 +75,56 @@ has 'max frame 2000' "$T/out"
 has 'set 12729 len 64' "$T/log"
 has 'set 12127 len 656' "$T/log"
 lacks 'omci_restart' "$T/log"
+
+# -- MAC table: ageing is live; the learning limit needs --confirm
+: >"$T/log"
+run 0 set switch.aging 600
+run 0 set switch.flush_on_link_down off
+run 0 config apply
+has 'MAC ageing 600 s' "$T/out"
+has 'flush on link down off' "$T/out"
+has 'set 10829 len 516' "$T/log"
+has 'set 10820 len 516' "$T/log"
+run 0 set switch.learning_limit 64
+run 1 config apply
+has 'switch.learning_limit' "$T/out"
+run 0 config apply --confirm 5m
+has 'learning limit 64 on lan, then drop' "$T/out"
+run 0 config confirm
+run 0 unset switch.aging
+run 0 unset switch.flush_on_link_down
+run 0 unset switch.learning_limit
+run 1 config apply --confirm 5m
+has "the chip's own MAC table values were not read at boot" "$T/out"
+printf '3000 1\n' >"$T/run/l2-chip" # what `odi init` records
+: >"$T/log"
+run 0 config apply --confirm 5m
+has "MAC ageing back to the chip's own" "$T/out"
+has 'learning limit off on lan (chip maximum 2048)' "$T/out"
+has 'flush on link down chip' "$T/out"
+run 0 config confirm
+
+# -- host port force: live, needs --confirm; back to auto turns the force off
+run 0 show status
+has 'host port   not forced  \[unverified\]' "$T/out"
+run 0 set host.speed 100
+run 1 config apply
+has 'apply them with --confirm' "$T/out"
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'host port forced: 100 Mb/s full duplex' "$T/out"
+has 'set 11445 len 260' "$T/log"
+has 'set 11446 len 260' "$T/log"
+run 0 config confirm
+FAKE_FORCED=1 run 0 show status
+has 'host port   forced 1000 Mb/s full duplex, pause tx on rx on, link down  \[unverified\]' "$T/out"
+run 0 unset host.speed
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'host port not forced (auto)' "$T/out"
+has 'set 11446 len 260' "$T/log"
+lacks 'set 11445' "$T/log"
+run 0 config confirm
 
 # -- management needs --confirm; confirm keeps it
 run 0 set management.address 10.0.2.1/24
@@ -110,6 +174,23 @@ absent "$T/run/confirm"
 run 0 unset management.address
 run 0 config apply --confirm 1m
 run 0 config confirm
+
+# -- a step failing after others worked: the rollback undoes those too
+run 0 set management.address 10.0.4.1/24
+run 0 unset identity.gpon_sn
+: >"$T/log"
+run 1 config apply --yes --confirm 5m
+has 'omci_app: identity.gpon_sn is not set' "$T/out"
+has 'rolling back 2 keys' "$T/out"
+has 'mgmt 10.0.4.1/24' "$T/log"
+has 'mgmt 192.168.1.1/24' "$T/log"
+has 'omci_restart /bin/omci_app -s ABCD12345678 ' "$T/log"
+has 'gpon_sn = "ABCD12345678"' "$T/run/applied.toml"
+absent "$T/run/confirm"
+run 0 unset management.address
+run 0 set identity.gpon_sn ABCD12345678
+run 0 config apply
+has 'no changes' "$T/out"
 
 # -- MAC: both keys together, only under --confirm
 cp "$T/cfg/odi.toml" "$T/startup.before"
@@ -208,11 +289,18 @@ run 0 show pon
 run 0 show optics
 has 'rx power    -20.00 dBm' "$T/out"
 run 0 show identity
+run 0 show status
+has 'mac table   ageing 300.0 s, learning limit none, flush on link down on$' "$T/out"
+FAKE_L2_LIMIT=64 "$ODI" show status >"$T/out" 2>&1
+has 'learning limit 64 then drop' "$T/out"
 run 0 show counters lan
 run 0 probe
 has 'value state=5' "$T/out"
 has 'pvid=1' "$T/out"
-has 'shared meters=8' "$T/out"
+has 'shared meters=8 (@0xb4) learning max=2048 (@0x160)' "$T/out"
+has 'value aging=3000 (@0x38, 0.1 s)' "$T/out"
+has 'rtk_l2_portLimitLearningCnt_get(port 0)  get opt 10828 len 516: ok' "$T/out"
+has 'diag l2-table get link-down-flush state' "$T/out"
 has 'single layout (crc), crc little-endian' "$T/out"
 has 'rtk_rg_initParam_get()  get opt 13218 len 156: ok' "$T/out"
 has 'rtk_rg_intfInfo_find(index 0 @0x188)  get opt 13235 len 396: ok' "$T/out"

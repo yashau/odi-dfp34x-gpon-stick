@@ -28,8 +28,8 @@ struct rhdr {
 	uint32_t pad[4];
 };
 
-#define HDR(r) ((struct rhdr *)(void *)(r)->map)
-#define DATA(r) ((r)->map + sizeof(struct rhdr))
+#define HDR(r) ((struct rhdr *)(r)->map)
+#define DATA(r) ((unsigned char *)(r)->map + sizeof(struct rhdr))
 
 static int pow2_ok(uint32_t size)
 {
@@ -199,6 +199,8 @@ int ring_get(const struct ring *r, uint32_t *pos, struct lrec *rec, int *lost)
 		rd(r, *pos, b, 2);
 		len = (uint32_t)b[0] << 8 | b[1];
 		if (len < REC_HDR || len > LOG_REC_MAX || len > head - *pos) {
+			/* the writer (another process) moved the tail meanwhile */
+			/* cppcheck-suppress knownConditionTrueFalse */
 			if (h->tail != tail)
 				continue;
 			*pos = head; /* damaged: skip to the end */
@@ -240,6 +242,7 @@ static int map_fd(struct ring *r, int fd, int rw)
 	    HDR(r)->head - HDR(r)->tail > r->size) {
 		munmap(m, r->maplen);
 		r->map = NULL;
+		r->fd = -1; /* still the caller's to close */
 		errno = EINVAL;
 		return -1;
 	}
@@ -337,13 +340,13 @@ fail:
 
 /* ---- formats ---- */
 
-static const char *const fac_names[24] = {
-	"kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron",
-	"authpriv", "ftp", "ntp", "audit", "alert", "clock", "local0", "local1", "local2",
-	"local3", "local4", "local5", "local6", "local7"
-};
-static const char *const sev_names[8] = { "emerg", "alert", "crit", "err", "warning", "notice",
-					  "info", "debug" };
+static const char *const fac_names[24] = { "kern",     "user",   "mail",   "daemon", "auth",
+					   "syslog",   "lpr",    "news",   "uucp",   "cron",
+					   "authpriv", "ftp",    "ntp",    "audit",  "alert",
+					   "clock",    "local0", "local1", "local2", "local3",
+					   "local4",   "local5", "local6", "local7" };
+static const char *const sev_names[8] = { "emerg",   "alert",  "crit", "err",
+					  "warning", "notice", "info", "debug" };
 
 const char *log_facility_name(int f)
 {
@@ -395,8 +398,11 @@ static void put_field(struct ob *o, const char *s, size_t max)
 	char t[256];
 	size_t n;
 
-	for (n = 0; s[n] && n < max && n < sizeof(t); n++)
-		t[n] = (unsigned char)s[n] > 32 && (unsigned char)s[n] < 127 ? s[n] : '_';
+	for (n = 0; n < max && n < sizeof(t) && s[n]; n++) {
+		t[n] = s[n];
+		if ((unsigned char)s[n] <= 32 || (unsigned char)s[n] >= 127)
+			t[n] = '_';
+	}
 	if (!n)
 		t[n++] = '-';
 	put(o, t, n);
@@ -408,9 +414,13 @@ static void put_text(struct ob *o, const char *s)
 	char t[LOG_MSG_MAX + 1];
 	size_t n;
 
-	for (n = 0; s[n] && n < LOG_MSG_MAX; n++)
-		t[n] = (unsigned char)s[n] < 32 || s[n] == 127 ? ' ' : s[n];
-	put(o, t, n);
+	for (n = 0; n < LOG_MSG_MAX && s[n]; n++) {
+		t[n] = s[n];
+		if ((unsigned char)s[n] < 32 || s[n] == 127)
+			t[n] = ' ';
+	}
+	if (n)
+		put(o, t, n);
 }
 
 size_t log_fmt5424(const struct lrec *r, const char *host, char *out, size_t cap)
@@ -452,9 +462,13 @@ static void put_tag(struct ob *o, const struct lrec *r)
 	char t[33];
 	size_t n;
 
-	for (n = 0; r->app[n] && n < 32; n++)
-		t[n] = (unsigned char)r->app[n] > 32 && (unsigned char)r->app[n] < 127 &&
-		       r->app[n] != ':' && r->app[n] != '[' ? r->app[n] : '_';
+	for (n = 0; n < 32 && r->app[n]; n++) {
+		unsigned char c = (unsigned char)r->app[n];
+
+		t[n] = r->app[n];
+		if (c <= 32 || c >= 127 || c == ':' || c == '[')
+			t[n] = '_';
+	}
 	t[n] = 0;
 	puts_(o, n ? t : "odi");
 	if (r->procid[0]) {
@@ -560,8 +574,8 @@ void log_parse_kmsg(const char *s, struct lrec *r, long long *kts_ms)
 				if (fd < 3)
 					frac = frac * 10 + (*p - '0');
 		if (d && *p == ']') {
-			while (fd < 3)
-				frac *= 10, fd++;
+			for (; fd < 3; fd++)
+				frac *= 10;
 			*kts_ms = sec * 1000 + frac;
 			s = p + 1;
 			if (*s == ' ')
@@ -674,7 +688,8 @@ void log_parse_local(const char *buf, size_t n, struct lrec *r)
 
 		if (*q == '[') {
 			pid = q + 1;
-			for (pidend = pid; *pidend && *pidend != ']' && pidend - pid < LOG_PROCID_MAX;)
+			for (pidend = pid;
+			     *pidend && *pidend != ']' && pidend - pid < LOG_PROCID_MAX;)
 				pidend++;
 			q = *pidend == ']' ? pidend + 1 : pidend;
 		}
@@ -699,6 +714,7 @@ void log_sd(char *sd, size_t cap, const char *id, ...)
 
 	puts_(&o, "[");
 	puts_(&o, id);
+	puts_(&o, "@" LOG_SD_PEN);
 	va_start(ap, id);
 	while ((k = va_arg(ap, const char *)) && (v = va_arg(ap, const char *))) {
 		puts_(&o, " ");
@@ -731,11 +747,11 @@ void odi_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
 
 	memset(&r, 0, sizeof(r));
 	r.pri = LF_DAEMON << 3 | (sev & 7);
-	strcpy(r.app, "odi");
+	memcpy(r.app, "odi", 4);
 	snprintf(r.procid, sizeof(r.procid), "%d", (int)getpid());
 	cpy(r.msgid, LOG_MSGID_MAX, msgid ? msgid : "", msgid ? strlen(msgid) : 0);
 	if (sd && strlen(sd) <= LOG_SD_MAX && sd_end(sd) && !*sd_end(sd))
-		strcpy(r.sd, sd);
+		memcpy(r.sd, sd, strlen(sd) + 1);
 	va_start(ap, fmt);
 	vsnprintf(r.msg, sizeof(r.msg), fmt, ap);
 	va_end(ap);

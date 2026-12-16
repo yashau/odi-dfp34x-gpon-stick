@@ -45,6 +45,25 @@ Read [AGENTS.md](../AGENTS.md) first. What matters most here:
 - **Images and dumps are never published or committed** (the image contains
   the vendor's binaries).
 
+## Before you start: it's the ISP's OLT
+
+The stick is tested on the owner's real fibre, against their ISP's live OLT;
+there is no test OLT. So:
+
+- **Do trial boots at a quiet time**, agreed with the owner. Each one drops
+  the WAN for minutes, and the ISP's BNG may refuse a new PPPoE or DHCP session
+  until the stale one times out, which can stretch the outage well past the
+  boot itself.
+- **Don't re-provision in quick succession.** Repeated reboots, `omci_app`
+  restarts or fibre pulls make the ONU flap on the OLT, and some ISPs flag or
+  disable a flapping ONU. Space the reboots out: one trial, its checks, then a
+  decision, not a retry loop.
+- **Never change the PON side** during a first flash: the GPON identity
+  (serial, PLOAM password, LOID), the MAC and `MAC_KEY`, the OLT mode and
+  other OMCI options stay exactly as the stick already has them. The new
+  firmware imports them from the stock settings on its first boot; check the
+  import (stage 7), never edit it.
+
 ## Prerequisites
 
 - The stick in its host (router SFP cage), reachable at its management
@@ -206,23 +225,34 @@ A mismatch doesn't stop the run (the RTDRV values are only displayed by
 ```sh
 cd $REPO
 fw/build-image.sh ~/first-flash/backup/rN.bin ~/.ssh/id_ed25519.pub ~/first-flash/rootfs.bin \
-  2>&1 | tee ~/first-flash/build.log | tail -12
+  2>&1 | tee ~/first-flash/build.log | tail -11
 ```
 
-Expected (sizes for a stock `V1.1.4` dump; the MD5 is your own):
+The keys file must hold ssh-ed25519 keys only: dropbear is built without RSA
+and ECDSA, and the build stops at once on any other key type.
+
+Expected (for a stock `V1.1.4` dump; the sizes move a little with the
+commit, and the MD5 is your own):
 
 ```
-rootfs: 1417216 bytes, partition 2572288, 1155072 free
+rootfs: 1404928 bytes, partition 2572288, 1167360 free
 size of each part packed alone (LZMA, 128 KiB blocks):
   vendor keep set (lib, OMCI, etc)     835584
   busybox                              327680
-  dropbearmulti                        163840
-  odi                                   90112
+  dropbearmulti                        143360
+  odi                                   98304
   fw/image/root + keys                   4096
 expected padded md5: <32 hex digits>
-check-image: 325 entries, tree in /img/rootfs.bin.tree
-check-image: ok (3 audited binaries, 125 vendor ELFs from the keep list, all NEEDED present)
+manifest: /img/rootfs.bin.manifest
+check-image: 326 entries, tree in /img/rootfs.bin.tree
+check-image: ok (3 audited binaries, 125 vendor ELFs from the keep list, all NEEDED present, manifest verified)
 ```
+
+Next to `rootfs.bin` the build writes `rootfs.bin.manifest`: the device, the
+version and commit, the build time, the payload's sha256 (the same lines the
+image carries as `/etc/odi/manifest`), and the image's size, sha256 and
+padded MD5. Keep it with the image: installing a later image from the new
+firmware needs it.
 
 Any `assemble:` or `check-image:` error stops here: report it.
 
@@ -368,14 +398,17 @@ output to a file (names in brackets). Mask identities before sending.
 1. Boot and init [`init.txt`]:
 
    ```sh
-   new 'cat /proc/cmdline; odi --version; cat /var/run/odi/init-done; cat /var/log/odi-init.log'
+   new 'cat /proc/cmdline; odi version; cat /var/run/odi/init-done; cat /var/log/odi-init.log'
    ```
 
-   Expected: the trial bank's `root=31:<N>`, `odi <commit>`, `0`, and a log of
+   Expected: the trial bank's `root=31:<N>`; `odi version` showing `odi`
+   and `image` as the version you built, `commit` and `device dfp-34x-2iy3`
+   as in `rootfs.bin.manifest`; `0`; and a log of
    `odi init: <step>` lines ending in `odi init: done, 0 failures`. On the
    first boot the config step says `odi init:   imported N stock settings
    into /var/config/odi.toml`. Lines marked `(Todo)` or `not updated (ABI
-   unverified)` are known gaps, not failures.
+   unverified)` are known gaps, not failures. The `odi init: laser pins`
+   step has no `CRIT:` line under it (decision 17 in custom-firmware.md).
 
 2. Status [`status.txt`]:
 
@@ -396,6 +429,12 @@ output to a file (names in brackets). Mask identities before sending.
    Expected: O5 (operation) on a working fibre, receive power in the same
    range as in `show-old.txt`, and `omci_app`'s arguments (secrets masked).
    Also ask the owner whether their internet works again.
+
+   **The PON must reach O5.** It is the check that `odi init` clears the
+   laser's TX-disable and TX-power pins as stock does (decision 17). If
+   the stick stays below O5 where stock reached it, with transmit power
+   absent or far below `show-old.txt`, stop: send `init.txt` and
+   `pon.txt` and let the trial guard take the stick back to stock.
 
 4. Config [`config.txt`]:
 
@@ -447,7 +486,8 @@ new 'odi system firmware install --commit; odi system firmware status'
 
 Expected: `committed: bank N boots from now on` and then `trial       no
 (bank N is committed)`. From now on the old firmware stays in the other bank
-untouched, and later images go in with `odi system firmware install`
+untouched, and later images go in with `odi system firmware install
+--manifest <rootfs.bin.manifest>`
 ([custom-firmware.md, Firmware upgrade](custom-firmware.md#firmware-upgrade)),
 not with `tools/flash-inactive-bank.sh`.
 
@@ -501,23 +541,20 @@ T=300 old "sh -s $(python3 $REPO/tools/padded-md5.py rootfs-mod.bin)" < $REPO/to
 ```
 
 (stock firmware: push and run it as in stage 5), then reboot into the trial
-and commit with `nv setenv sw_commit <bank>` as above. From the new firmware
-the same is
-
-```sh
-T=300 new "odi system firmware install --md5 $(python3 $REPO/tools/padded-md5.py backup/r<inactive>.bin)" < backup/r<inactive>.bin
-```
-
-followed by a reboot into the trial; commit from the restored firmware with
-its own `nv`. If the backed-up kernels differ, report before writing
+and commit with `nv setenv sw_commit <bank>` as above. The new firmware
+can't do this: `odi system firmware install` only takes images built here,
+with their manifest, and a backup has none. From the new firmware, first go
+back to the old one ([after committing](#go-back-after-committing)) and
+restore from there. If the backed-up kernels differ, report before writing
 anything. The config partition is never restored by hand: ask the owner.
 
 ## What to send back
 
 One message (or archive) with, identities masked:
 
-- the commit you built (`git rev-parse HEAD`), the image's sha256, the padded
-  MD5, and the result of the two-build comparison;
+- the commit you built (`git rev-parse HEAD`), `rootfs.bin.manifest` (it
+  holds the image's sha256 and padded MD5; no identities), and the result of
+  the two-build comparison;
 - stage 1: firmware type, running bank, `sw_*` variables;
 - stage 2: `MD5SUMS` (checksums only, never the dumps) and which `rN.bin` you
   built from;

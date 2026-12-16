@@ -158,25 +158,31 @@ so no mode-specific key is proposed for them. The test procedure is in
 Sizes: S = under a day, M = a few days, L = a week or more (new daemon
 logic or stick verification first). Each batch is independent.
 
-1. **OMCI behaviour options** (S): `omci.wan_qos_queues`,
-   `omci.port_remapping`, `omci.fake_ok`, `identity.manufacturer` (flash shim
-   answers), `omci.feature_options` (renders `omci_custom_opt.conf`),
-   `omci.mib_cfg` (renders `omci_mib.cfg`). All omci-restart.
+1. **OMCI behaviour options**: done (`omci.wan_qos_queues`,
+   `omci.port_remapping`, `omci.fake_ok`, `identity.manufacturer`,
+   `omci.feature_options`, `omci.mib_cfg`).
 2. **SerDes** (M): rename `mode4` to `2500-force` on the 2IY3, add `mode2`,
    the 2C3's `mode0` and `auto` (the `boa` cycle in `odi daemon`, live), and
    the register write that comes with 1000BASE-X (needs a register access
    without `diag`: find the sockopt `diag register set` uses). Rename 5 and 6,
    and 4 on the 2C3, only once the stick test names them; the value table
    becomes per device.
-3. **Port settings** (S): `host.speed`, `host.duplex`, `host.flow_control`
-   through `rtk_port_macForceAbility_set`; live + confirm.
+3. **Port settings**: done (`host.speed`, `host.duplex`,
+   `host.flow_control`; the force calls are unverified on a stick).
 4. **QoS / rate limits** (M): `switch.rate_limit.{ingress,egress,include_ifg,ports}`
-   (default no limit, as stock), and `rg.rate_limit` once
-   `ls /proc/rg` names the entries (2IY3).
-5. **MAC table / learning** (S): `switch.aging`, `switch.learning_limit`,
-   `switch.learning_limit_action`, `switch.flush_on_link_down`. OMCI's MAC
-   bridge profiles also set ageing and limits: same enforce question as storm
-   control.
+   (default no limit, as stock).
+5. **MAC table / learning**: done (`switch.aging`, `switch.learning_limit`,
+   `switch.learning_limit_action`, `switch.flush_on_link_down`). On the 2C3,
+   `pf_rtk.ko` sets ageing and the LAN port's limit from the OLT's MAC bridge
+   profile (`pf_rtl96xx_SetMacAgeTime`, `SetMacLearnLimit`), replacing what
+   `odi` set. The 2IY3's `pf_rg.ko` sends the same OMCI attributes to the RG
+   software instead (`rtk_rg_softwareIdleTime_set`,
+   `rtk_rg_softwareSourceAddrLearningLimit_set`, -1 for no limit), so the
+   chip values stay as `odi` set them there, next to the RG's own limit.
+   `switch.enforce_mac_table` (default off; 2C3) has `odi daemon` re-assert
+   them, as `switch.enforce_storm_control` does for storm control: the
+   binaries already show the 2C3's OMCI writing them, so no stick test was
+   waited for (owner decision).
 6. **Multicast / IGMP** (M): 2IY3 `multicast.igmp_snooping`,
    `multicast.mld_snooping`, `multicast.igmp_priority` (`/proc/rg`), and
    `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
@@ -184,13 +190,13 @@ logic or stick verification first). Each batch is independent.
    `query_by_profile`, `drop_igmpv1`, `vid_type`, `tag_decision`.
 7. **Loop detection** (L): `loop_detect.{enable,interval,recovery,ether_type,vlans}`
    in `odi daemon` (send LBD frames, `/proc/loopback_detect`), optionally
-   `loop_detect.hw_rldp`. Owner decision on the default first.
+   `loop_detect.hw_rldp`. Off by default (see Decisions).
 8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
    `sfp.eeprom.*` (vendor fields the host sees).
-9. **System** (M): `management.extra_addresses`, `system.timezone`,
-   `system.reboot_schedule`. NTP and remote syslog are done: `odi daemon`
-   has its own SNTP client and syslog forwarding (`[ntp]`, `[log]`; no
-   BusyBox applets), see custom-firmware.md, "Logging and time".
+9. **System** (M): `management.extra_addresses`, `system.timezone`. NTP
+   and remote syslog are done: `odi daemon` has its own SNTP client and
+   syslog forwarding (`[ntp]`, `[log]`; no BusyBox applets), see
+   custom-firmware.md, "Logging and time".
 10. **VLAN** (S once verified): `vlan.mode` values `remote_access` and
     `special_case` (`-iot_vm 2`, `3`), after their effect is known.
 
@@ -205,33 +211,33 @@ logic or stick verification first). Each batch is independent.
 | `OMCI_FAKE_OK` semantics | OMCI log with 0 and 1 |
 | The `/proc/rg` names (rate limits, the rest) | `ls /proc/rg; cat` the rate-limit entries |
 | Stock IGMP/MLD snooping state on the 2IY3 | `cat /proc/rg/igmpSnooping /proc/rg/mcast_protocol` |
-| Chip defaults for ageing, learning limit, flush-on-link-down, IFG, bandwidth | `odi probe`-style reads, or `diag l2-table get aging-time`, `diag bandwidth get ...` |
+| Chip defaults for IFG, bandwidth (ageing and flush are recorded in `/var/run/odi/l2-chip` at boot) | `odi probe`-style reads, or `diag l2-table get aging-time`, `diag bandwidth get ...` |
 | Whether `/proc/lan_sds/eeprom` or `rtk_i2c_eepMirror_write` changes what the host reads | write a vendor-name byte, read it from the host |
 | `/proc/lan_sds/sfp_app`, `/proc/power_flag`, `/proc/fastbridge` | the effect of 0 and 1 on DDM, management traffic |
 | `pon.led_spec` range and what the LED pins drive on an SFP stick | `rtk_pon_led_SpecType_set` values against the SFP LOS pin |
 | The 2C3 `startup` GPIO | disassemble `startup` on the 2C3 (offline), then check the pin |
 | The rest of the U-Boot environment | `nv getenv` with no argument |
 
-## Owner decisions
+## Decisions
 
-1. **Loop detection default.** Stock ships it on (`LBD_ENABLE=1`); on a
-   one-port stick it can shut the only LAN port, which is a lockout.
-   Recommended: implement it, default off (deviates from stock); or on as
-   stock; or leave it out.
-2. **Scheduled reboot.** Recommended: skip it; or add it. (NTP and remote
-   syslog are in `odi daemon` now.)
-3. **Raw `omci_mib.cfg` lines as a key.** Recommended: yes, as a list
-   (power users already edit the file); or leave the image file fixed.
-4. **IPv6 management.** The design turns IPv6 off. Recommended: keep it off;
-   or add `management.address6`.
-5. **SNMP.** Decided: a minimal read-only v2c agent with traps in
-   `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events));
-   class c state is read by `odi show` and SNMP.
-6. **`/proc/rg` rate limits** (2IY3) overlap storm control. Recommended:
-   leave them out unless a user needs them; or expose `rg.rate_limit`.
-7. **SerDes `auto`.** Recommended: offer it but keep the default a fixed
-   mode (the stick's own value), since a cycling mode confuses hosts that
-   negotiate slowly; or make `auto` the default as stock `boa` does.
+The owner's choices where the stock behaviour and a bridging stick's needs
+part ways:
+
+| Topic | Decided | Why |
+|---|---|---|
+| Loop detection | implemented, **off** by default (stock ships `LBD_ENABLE=1`) | on a one-port stick it can shut the only LAN port, a lockout |
+| NTP, remote syslog, time zone | keys for all three; NTP and syslog live in `odi daemon` (`[ntp]`, `[log]`), no BusyBox applets | log timestamps and off-stick logs |
+| Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |
+| Raw `omci_mib.cfg` lines | `omci.mib_cfg`, a list appended to the image's file | power users edit this file on stock |
+| IPv6 management | off (class d) | the management plane is IPv4 only |
+| SNMP | a read-only SNMPv2c agent with traps in `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events)) | class c state for monitoring systems, as `odi show` reads it |
+| Prometheus | `/metrics` in `odi daemon`, plain HTTP, off by default (`[metrics]`, [custom-firmware.md](custom-firmware.md#prometheus-metrics)) | the same state for Prometheus, without an exporter on another machine |
+| PON stall recovery | in `odi daemon`, off by default until stick-tested (`pon.recovery.*`, [custom-firmware.md](custom-firmware.md#pon-stall-recovery)) | a stuck O2..O4 otherwise needs a power cycle |
+| `/proc/rg` rate limits (2IY3) | not offered (class d) | they overlap storm control |
+| SerDes `auto` | offered; the default stays the stick's own fixed mode | a cycling mode confuses hosts that negotiate slowly |
+| MAC table re-assert (2C3) | `switch.enforce_mac_table`, **off** by default, re-asserted by `odi daemon` | the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit to the chip; the binaries show it, so no stick test first |
+| Evidence | static evidence from each stick's own binaries settles a fact; `[unverified]` stays only where no binary of that stick shows it (real timings, what the live OLT sends, a call no stock binary of that stick issues) | the firmware is all here; stick tests are for what it can't show |
+| SerDes names | the 2IY3's `LAN_SDS_MODE` 4 is `2500-force` (its `boa` prints 2500 Mbps and "force"); unconfirmed values keep neutral names (`mode2`, `mode5`, …) | a name only where the stick's own firmware says what the mode is |
 
 ## Coverage
 

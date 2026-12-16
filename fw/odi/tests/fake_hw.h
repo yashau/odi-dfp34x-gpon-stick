@@ -14,10 +14,12 @@ struct fake {
 	int nsets, ngets;
 	char log[FAKE_MAXLOG][256];
 	int nlog;
+	int nwrites;    /* every logged call, past the log's end too */
 	int restarts, reboots;
 	int omci_down;
 	int set_rc;
 	uint32_t meters;
+	uint32_t learn_max; /* devinfo learning maximum; 0 = 2048 */
 	int nosync, storm_off;
 	int steps, slews;
 	long long clock_off;

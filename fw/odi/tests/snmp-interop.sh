@@ -91,6 +91,7 @@ has '^SNMPv2-MIB::sysDescr.0 = STRING: DFP-34X-2IY3 GPON ONU stick, odi ' "$T/wa
 has '^SNMPv2-MIB::sysObjectID.0 = OID: ODI-MIB::odiMIB$' "$T/walk"
 has '^SNMPv2-MIB::sysName.0 = STRING: stick$' "$T/walk"
 has '^ODI-MIB::odiGponState.0 = INTEGER: o5Operation(5)$' "$T/walk"
+has '^ODI-MIB::odiGponRecoveryState.0 = INTEGER: disabled(5)$' "$T/walk"
 has '^ODI-MIB::odiGponAlarmSd.0 = INTEGER: true(1)$' "$T/walk"
 has '^ODI-MIB::odiGponAlarmLos.0 = INTEGER: false(2)$' "$T/walk"
 has '^ODI-MIB::odiGponInOctets.0 = Counter64: ' "$T/walk"
@@ -109,7 +110,7 @@ lacks 'Wrong Type\|Error\|Timeout\|OID not increasing' "$T/bulk"
 # every object (the fake makes them all readable), the same in either walk
 sed -n '/No more variables/!s/ = .*//p' "$T/walk" >"$T/walk.names"
 sed -n '/No more variables/!s/ = .*//p' "$T/bulk" >"$T/bulk.names"
-if [ "$(grep -c . "$T/walk.names")" = 39 ]; then ok; else bad "want 39 objects in the walk"; cat "$T/walk" >&2; fi
+if [ "$(grep -c . "$T/walk.names")" = 42 ]; then ok; else bad "want 42 objects in the walk"; cat "$T/walk" >&2; fi
 if cmp -s "$T/walk.names" "$T/bulk.names"; then ok; else bad "walk and bulkwalk differ"; diff "$T/walk.names" "$T/bulk.names" >&2; fi
 
 # shellcheck disable=SC2086

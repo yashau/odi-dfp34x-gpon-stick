@@ -80,8 +80,11 @@ int dns_query(unsigned char *b, size_t cap, unsigned id, const char *name)
 		memcpy(b + o, p, l);
 		o += l;
 		p += l;
-		if (*p == '.' && !*++p)
-			break; /* a trailing dot */
+		if (*p == '.') {
+			p++;
+			if (!*p)
+				break; /* a trailing dot */
+		}
 	}
 	b[o++] = 0;
 	b[o++] = 0;
@@ -93,8 +96,7 @@ int dns_query(unsigned char *b, size_t cap, unsigned id, const char *name)
 
 /* The name at off, lower case, dotted, into out; *next: the offset just
  * past it where it starts. 0, or -1 if malformed. */
-static int name_at(const unsigned char *p, size_t n, size_t off, char *out, size_t cap,
-		   size_t *next)
+static int name_at(const unsigned char *p, size_t n, size_t off, char *out, size_t cap, size_t *next)
 {
 	size_t o = 0;
 	int jumps = 0, jumped = 0;
@@ -152,8 +154,8 @@ static unsigned get16(const unsigned char *p)
 	return (unsigned)p[0] << 8 | p[1];
 }
 
-int dns_answer(const unsigned char *p, size_t n, unsigned id, const char *name,
-	       unsigned long *addr, unsigned *ttl)
+int dns_answer(const unsigned char *p, size_t n, unsigned id, const char *name, unsigned long *addr,
+	       unsigned *ttl)
 {
 	char cur[DNS_NAME_MAX + 2], owner[DNS_NAME_MAX + 2];
 	size_t off, next;
@@ -196,7 +198,8 @@ int dns_answer(const unsigned char *p, size_t n, unsigned id, const char *name,
 					return DNS_BAD;
 				minttl = t < minttl ? (unsigned)t : minttl;
 			} else if (type == 1 && rdlen == 4) {
-				*addr = (unsigned long)p[off] << 24 | (unsigned long)p[off + 1] << 16 |
+				*addr = (unsigned long)p[off] << 24 |
+					(unsigned long)p[off + 1] << 16 |
 					(unsigned long)p[off + 2] << 8 | p[off + 3];
 				*ttl = t < minttl ? (unsigned)t : minttl;
 				return DNS_OK;
@@ -248,7 +251,7 @@ static void stop_query(struct dns_ent *e)
 	e->fd = -1;
 }
 
-static void send_query(struct dnsc *d, struct dns_ent *e, long long now)
+static void send_query(const struct dnsc *d, struct dns_ent *e, long long now)
 {
 	unsigned char b[300];
 	unsigned short id;
@@ -268,7 +271,7 @@ static void send_query(struct dnsc *d, struct dns_ent *e, long long now)
 
 /* A failed attempt: the next resolver (unless the name does not exist:
  * every resolver would say so), or give up for a while. */
-static void attempt_failed(struct dnsc *d, struct dns_ent *e, long long now, const char *why,
+static void attempt_failed(const struct dnsc *d, struct dns_ent *e, long long now, const char *why,
 			   int final)
 {
 	stop_query(e);
@@ -284,7 +287,7 @@ static void attempt_failed(struct dnsc *d, struct dns_ent *e, long long now, con
 	e->next_ms = now + 1000LL * (e->fails > 5 ? 300 : 10 << (e->fails - 1));
 }
 
-static void start(struct dnsc *d, struct dns_ent *e, long long now)
+static void start(const struct dnsc *d, struct dns_ent *e, long long now)
 {
 	if (!d->nsrv) {
 		snprintf(e->err, sizeof(e->err), "no DNS resolver (management.dns, gateway)");
@@ -297,8 +300,7 @@ static void start(struct dnsc *d, struct dns_ent *e, long long now)
 	send_query(d, e, now);
 }
 
-int dns_get(struct dnsc *d, const char *name, unsigned long *addr, long long now,
-	    const char **err)
+int dns_get(struct dnsc *d, const char *name, unsigned long *addr, long long now, const char **err)
 {
 	struct dns_ent *e = NULL, *spare = NULL;
 	char m[8];
@@ -316,11 +318,10 @@ int dns_get(struct dnsc *d, const char *name, unsigned long *addr, long long now
 
 		if (x->name[0] && same_name(x->name, name))
 			e = x;
-		else if (!x->name[0] && !spare)
-			spare = x;
-		else if (x->name[0] && !x->deadline_ms && now - x->used_ms > 600000 &&
-			 (!spare || (spare->name[0] && x->used_ms < spare->used_ms)))
-			spare = x; /* unused for 10 minutes */
+		else if ((!x->name[0] && !spare) ||
+			 (x->name[0] && !x->deadline_ms && now - x->used_ms > 600000 &&
+			  (!spare || (spare->name[0] && x->used_ms < spare->used_ms))))
+			spare = x; /* a free slot, or one unused for 10 minutes */
 	}
 	if (!e) {
 		if (!spare) {
@@ -381,6 +382,8 @@ void dns_input(struct dnsc *d, int fd, long long now)
 	ssize_t n;
 	int k, r;
 
+	if (fd < 0)
+		return;
 	for (k = 0; k < DNS_MAX_NAMES; k++) {
 		struct dns_ent *e = &d->e[k];
 
@@ -394,14 +397,17 @@ void dns_input(struct dnsc *d, int fd, long long now)
 				continue; /* not ours: keep waiting */
 			e->deadline_ms = 0;
 			if (r != DNS_OK) {
-				attempt_failed(d, e, now, r == DNS_NXDOMAIN ? "no such name" :
-							  r == DNS_NODATA ? "no IPv4 address" :
-							  "the resolver failed",
+				attempt_failed(d, e, now,
+					       r == DNS_NXDOMAIN ? "no such name"
+					       : r == DNS_NODATA ? "no IPv4 address"
+								 : "the resolver failed",
 					       r == DNS_NXDOMAIN || r == DNS_NODATA);
 				return;
 			}
 			stop_query(e);
-			ttl = ttl < DNS_TTL_MIN ? DNS_TTL_MIN : ttl > DNS_TTL_MAX ? DNS_TTL_MAX : ttl;
+			ttl = ttl < DNS_TTL_MIN   ? DNS_TTL_MIN
+			      : ttl > DNS_TTL_MAX ? DNS_TTL_MAX
+						  : ttl;
 			e->addr = a;
 			e->have = 1;
 			e->fails = e->tries = 0;
@@ -409,7 +415,7 @@ void dns_input(struct dnsc *d, int fd, long long now)
 			e->next_ms = now + 1000LL * ttl;
 			return;
 		}
-		if (errno != EAGAIN && errno != EWOULDBLOCK) { /* e.g. ICMP refused */
+		if (errno != EAGAIN) { /* EWOULDBLOCK is EAGAIN; e.g. ICMP refused */
 			e->deadline_ms = 0;
 			attempt_failed(d, e, now, strerror(errno), 0);
 		}

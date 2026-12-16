@@ -113,19 +113,29 @@ has 'bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01' "$T/log"
 has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p pl&m -l user1 .*-iot_vid 100 ' "$T/log"
 has 'omci_app started' "$T/out"
 has 'done, 0 failures' "$T/out"
+# stock startup's laser pin writes: TX power (0), then TX disable (13),
+# both cleared, after omci_app starts (boot.c)
+order=$(grep -n 'omci_restart\|gpio pin' "$T/log" | cut -d: -f2- | sed 's/^omci_restart .*/omci/' | tr '\n' ,)
+if [ "$order" = "omci,gpio pin 0 databit 0,gpio pin 13 databit 0," ]; then ok; else bad "laser pins: $order"; fi
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
-same "$R/etc/omci_custom_opt.conf" "$T/cfg/omci_custom_opt.conf"
+has '^0 00000080 3$' "$T/cfg/omci_custom_opt.conf"
+has '^3 00100000 c$' "$T/cfg/omci_custom_opt.conf"
 has 'write /proc/watchdog/watchdog_flag 1' "$T/log"
+# MAC table: the chip's own values recorded, none set at their defaults
+has '^3000 1$' "$T/run/l2-chip"
+lacks 'set 10829 len 516\|set 10827 len 516\|set 10820 len 516' "$T/log"
 # the next boot does not import again, and the host key is kept
 cp "$T/cfg/odi.toml" "$T/before"
 : >"$T/cfg/dropbear_ed25519_host_key"
 reboot
 run 0 set system.watchdog false
+run 0 set switch.aging 600
 run 0 config apply
 run 0 config save
 reboot
 run 0 init
 lacks 'imported' "$T/out"
+has 'MAC ageing 600 s' "$T/out"
 lacks 'dropbearkey' "$T/log"
 lacks 'watchdog_flag' "$T/log"
 
@@ -137,6 +147,26 @@ run 0 init
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
 has 'DEBUG_MODE=1' "$T/cfg/omci_custom_opt.conf"
 has 'DEBUG_MODE set: kept' "$T/out"
+# omci.feature_options and omci.mib_cfg: written at boot and on apply
+rm "$T/cfg/omci_custom_opt.conf"
+run 0 set omci.feature_options 'rdp:00000020=2'
+run 0 set omci.mib_cfg '! 277 65280 0x01' '277 65281 0x02'
+run 0 config apply --yes
+has 'omci_app restarted' "$T/out"
+has '^1 00000020 2$' "$T/cfg/omci_custom_opt.conf"
+lacks '00000080' "$T/cfg/omci_custom_opt.conf"
+has '^mib v2$' "$T/cfg/omci_mib.cfg"
+has '^! 277 65280 0x01$' "$T/cfg/omci_mib.cfg"
+has '^277 65281 0x02$' "$T/cfg/omci_mib.cfg"
+run 0 config save
+rm "$T/cfg/omci_mib.cfg" "$T/cfg/omci_custom_opt.conf"
+reboot
+run 0 init
+has '^277 65281 0x02$' "$T/cfg/omci_mib.cfg"
+has '^1 00000020 2$' "$T/cfg/omci_custom_opt.conf"
+run 0 show omci
+has 'features *rdp:00000020=2' "$T/out"
+has 'mib cfg *2 lines added' "$T/out"
 
 # -- the fake-hwclock: restored before anything starts, saved on reboots
 reboot
@@ -337,6 +367,23 @@ run 0 config apply
 FAKE_STORM_OFF=1 run 0 daemon --passes 10
 has '6 storm-control enables changed' "$T/out"
 has 'set 12729 len 64' "$T/log"
+# MAC table keys re-asserted when OMCI changed them (the fake reads 300 s)
+run 0 set switch.aging 600
+run 0 config apply
+: >"$T/log"
+run 0 daemon --passes 10
+lacks 'MAC table' "$T/out"
+run 0 set switch.enforce_mac_table true
+run 0 config apply
+: >"$T/log"
+run 0 daemon --passes 10
+has '1 MAC table setting changed (OMCI?); re-asserting' "$T/out"
+has 'set 10829 len 516' "$T/log"
+lacks 'set 10827 len 516\|set 10820 len 516' "$T/log"
+run 0 unset switch.enforce_mac_table
+run 0 unset switch.aging
+printf '3000 1\n' >"$T/run/l2-chip"
+run 0 config apply
 # a --confirm deadline is the daemon's job: it rolls back
 run 0 set management.address 10.0.3.1/24
 run 0 config apply --confirm 1m
@@ -364,8 +411,8 @@ reboot
 run 0 init
 : >"$T/log"
 run 0 daemon --passes 3
-has 'odi daemon started \[coldStart\]' "$T/out"
-has 'GPON alarm SD raised \[alarmRaised alarm="SD"\]' "$T/out"
+has 'odi daemon started \[coldStart@1187710599\]' "$T/out"
+has 'GPON alarm SD raised \[alarmRaised@1187710599 alarm="SD"\]' "$T/out"
 if [ "$(grep -c 'alarmRaised' "$T/out")" = 1 ]; then ok; else bad "alarm reported more than once"; fi
 lacks 'SNMP agent' "$T/out"
 # the agent: needs a community; opens its socket when enabled
@@ -385,6 +432,24 @@ FAKE_PON=1 run 0 daemon --passes 5
 lacks 'set 11439' "$T/log"
 lacks 'host link' "$T/out"
 lacks 'gponDown' "$T/out"
+# PON stall recovery: no action before pon.recovery.stall (60 s at
+# least), the state for `odi show pon`, gone when the daemon stops
+run 0 show pon
+has '^recovery    (odi daemon not running)' "$T/out"
+run 0 set pon.recovery.enable true
+run 0 config apply
+: >"$T/log"
+FAKE_PON=3 run 0 daemon --passes 10
+lacks 'set 1252[09]\|omci_restart\|omci_send' "$T/log"
+lacks 'PON stuck' "$T/out"
+absent "$T/run/pon-recovery"
+# /metrics: off by default; opens its port when enabled
+lacks '/metrics' "$T/out"
+run 0 set metrics.enable true
+run 0 set metrics.port 39191
+run 0 config apply
+run 0 daemon --passes 2
+has '/metrics on tcp port 39191' "$T/out"
 
 # one daemon at a time
 reboot
@@ -403,26 +468,70 @@ has '^running     bank 0 (mtd4 kernel, mtd5 rootfs)$' "$T/out"
 has '^sw_commit   0$' "$T/out"
 head -c 40000 /dev/urandom >"$T/img"
 md5=$( (cat "$T/img"; head -c 25536 /dev/zero | tr '\0' '\377') | md5sum | cut -d' ' -f1)
-run 1 system firmware install
-has 'padded MD5' "$T/out"
-run 1 system firmware install --md5 xyz "$T/img"
-has 'padded MD5' "$T/out"
+# the build's sidecar manifest (fw/scripts/assemble-rootfs.sh writes it)
+manifest() { # <file> [<sed script>]
+	sed "${2:-}" >"$1" <<EOF
+# odi image manifest
+device = "dfp-34x-2iy3"
+version = "v1.2-3-gabcdef0"
+commit = "0123456789abcdef0123456789abcdef01234567"
+build_time = 1765000000
+payload_sha256 = "$(printf '%064d' 0)"
+image_size = 40000
+image_sha256 = "$(sha256sum <"$T/img" | cut -d' ' -f1)"
+partition_size = 65536
+padded_md5 = "$md5"
+EOF
+}
+manifest "$T/img.manifest"
+run 1 system firmware install "$T/img"
+has 'manifest' "$T/out"
+run 1 system firmware install --manifest "$T/none.manifest" "$T/img"
+has 'invalid manifest: .*none.manifest: No such file' "$T/out"
+# malformed, incomplete, another device, another partition size: nothing written
+cp "$R/dev/mtd7" "$T/mtd7.before"
+manifest "$T/m1" 's/^commit = .*/commit = "xyz"/'
+run 1 system firmware install --manifest "$T/m1" "$T/img"
+has 'invalid manifest: .*malformed' "$T/out"
+manifest "$T/m2" '/^padded_md5/d'
+run 1 system firmware install --manifest "$T/m2" "$T/img"
+has 'invalid manifest: .*no padded_md5' "$T/out"
+manifest "$T/m3" 's/^device = .*/device = "dfp-34x-2c3"/'
+run 1 system firmware install --manifest "$T/m3" "$T/img"
+has 'the image is for a dfp-34x-2c3, this is a dfp-34x-2iy3; nothing written' "$T/out"
+manifest "$T/m4" 's/^partition_size = .*/partition_size = 2572288/'
+run 1 system firmware install --manifest "$T/m4" "$T/img"
+has 'built for a 2572288-byte partition; mtd7 has 65536 bytes; nothing written' "$T/out"
+same "$T/mtd7.before" "$R/dev/mtd7"
+lacks 'nv.real' "$T/log"
+# keys a newer build adds are ignored
+manifest "$T/m5" 's/^# odi image manifest$/signature = "later"/'
+FAKE_TRYACTIVE=1 run 1 system firmware install --manifest "$T/m5" "$T/img"
+has 'already armed' "$T/out"
 # a wrong md5: bank 1 written but not armed
-run 1 system firmware install --md5 00000000000000000000000000000000 "$T/img"
+manifest "$T/m6" 's/^padded_md5 = .*/padded_md5 = "00000000000000000000000000000000"/'
+run 1 system firmware install --manifest "$T/m6" "$T/img"
 has 'rootfs verify failed' "$T/out"
 has 'boot settings untouched' "$T/out"
 lacks 'nv.real' "$T/log"
+# not the image the manifest describes
+head -c 30000 "$T/img" >"$T/short"
+run 1 system firmware install --manifest "$T/img.manifest" "$T/short"
+has 'read 30000 bytes, the manifest says 40000' "$T/out"
+has 'boot settings untouched' "$T/out"
 # too large
 head -c 70000 /dev/zero >"$T/big"
-run 1 system firmware install --md5 "$md5" "$T/big"
+manifest "$T/m7" 's/^image_size = .*/image_size = 60000/'
+run 1 system firmware install --manifest "$T/m7" "$T/big"
 has 'larger than the partition' "$T/out"
 # a trial already armed (by us, or by the OLT before odi): refused
-FAKE_TRYACTIVE=1 run 1 system firmware install --md5 "$md5" "$T/img"
+FAKE_TRYACTIVE=1 run 1 system firmware install --manifest "$T/img.manifest" "$T/img"
 has 'already armed' "$T/out"
-# stdin, as in `ssh root@stick odi system firmware install --md5 X < img`
+# stdin, as in `ssh root@stick odi system firmware install --manifest M < img`
 : >"$T/log"
-if "$ODI" system firmware install --md5 "$md5" <"$T/img" >"$T/out" 2>&1; then ok
+if "$ODI" system firmware install --manifest "$T/img.manifest" <"$T/img" >"$T/out" 2>&1; then ok
 else bad "firmware install failed"; cat "$T/out" >&2; fi
+has '^image v1.2-3-gabcdef0 (commit 0123456789ab), built 2025-12-06 05:46:40 UTC, for dfp-34x-2iy3$' "$T/out"
 has 'writing bank 1 (mtd6 kernel, mtd7 rootfs)' "$T/out"
 has "md5 $md5 (want $md5)" "$T/out"
 has 'armed: the next boot tries bank 1' "$T/out"
@@ -430,6 +539,15 @@ has '^run /bin/nv.real setenv sw_tryactive 1$' "$T/log"
 same "$R/dev/mtd4" "$R/dev/mtd6"
 if head -c 40000 "$R/dev/mtd7" | cmp -s - "$T/img"; then ok; else bad "rootfs not written"; fi
 if [ "$(tail -c 25536 "$R/dev/mtd7" | tr -d '\377' | wc -c)" = 0 ]; then ok; else bad "tail not erased"; fi
+# odi version: the image's own manifest
+sed -n '1,6p' "$T/img.manifest" >"$T/etc-manifest"
+ODI_MANIFEST="$T/etc-manifest" run 0 version
+has '^image       v1.2-3-gabcdef0$' "$T/out"
+has '^commit      0123456789abcdef0123456789abcdef01234567$' "$T/out"
+has '^built       2025-12-06 05:46:40 UTC$' "$T/out"
+has '^device      dfp-34x-2iy3$' "$T/out"
+ODI_MANIFEST="$T/none" run 1 version
+has '^image       no valid manifest' "$T/out"
 # commit: nothing to do on the committed bank; after the trial boot, commit it
 run 0 system firmware install --commit
 has 'already committed' "$T/out"
@@ -486,7 +604,7 @@ absent "$T/run/pending.toml"
 mkdir -p "$R/proc/net"
 printf '  sl  local_address rem_address   st\n   0: 00000000:0016 00000000:0000 0A 0\n' >"$R/proc/net/tcp"
 ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
-has 'SAFE MODE: 3 boots in a row were not healthy.*\[safeMode boots="4"\]' "$T/out"
+has 'SAFE MODE: 3 boots in a row were not healthy.*\[safeMode@1187710599 boots="4"\]' "$T/out"
 has '^4$' "$T/cfg/odi.boots"
 # off: the next boot is a normal one
 run 0 system safe-mode off
@@ -523,7 +641,8 @@ has '^boots       5 in a row not healthy yet (safe mode off: system.safe_mode.bo
 # a file that does not parse: the default 3, not 0
 printf '[system.safe_mode]\nboots = 0\n[[[\n' >"$T/cfg/odi.toml"
 reboot
-KEEP_BOOTS=1 run 1 init
+KEEP_BOOTS=1 run 0 init
+has 'arrays of tables are not supported' "$T/out"
 has 'SAFE MODE: 5 boots in a row' "$T/out"
 run 0 show system
 has '(safe mode after 3)$' "$T/out"
@@ -580,6 +699,13 @@ run 0 system restore --force --confirm 5m "$T/bk3"
 has 'odi config confirm' "$T/out"
 has '10.1.1.1' "$T/run/applied.toml"
 run 0 config rollback
+
+# -- a laser pin write that fails is critical: console, kernel log, exit 1
+reboot
+FAKE_GPIO_FAIL=1 run 1 init
+has 'CRIT: rtk_gpio_databit_set pin 0' "$T/out"
+has 'CRIT: rtk_gpio_databit_set pin 13' "$T/out"
+has 'write /dev/kmsg <2>odi: rtk_gpio_databit_set pin 13' "$T/log"
 
 echo "boot: $n checks, $fails failed"
 [ "$fails" = 0 ]

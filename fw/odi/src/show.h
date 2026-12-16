@@ -19,12 +19,12 @@ struct envpair {
 int env_load(const struct hw_ro *h, struct envpair *ep);
 
 int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out);
-int show_identity(const struct hw_ro *h, const struct cfg *applied, FILE *out);
+int show_identity(const struct hw_ro *h, const struct cfg *c, FILE *out);
 int show_pon(const struct hw_ro *h, FILE *out);
 int show_optics(const struct hw_ro *h, FILE *out);
 /* ports: bit 0 lan, bit 1 pon. */
 int show_counters(const struct hw_ro *h, unsigned ports, int all, FILE *out);
-int show_omci(const struct hw_ro *h, const struct cfg *applied, FILE *out);
+int show_omci(const struct hw_ro *h, const struct cfg *c, FILE *out);
 
 /* Every RTDRV get the design uses, raw bytes next to decoded values.
  * Never calls setsockopt: it only has a struct hw_ro. */

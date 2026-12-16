@@ -9,7 +9,8 @@
 # (fw/build.sh), then assembles and checks the image in the builder
 # container. Prints a size breakdown and the padded MD5 for
 # tools/flash-inactive-bank.sh, and writes the image's tree to
-# <rootfs.bin>.tree.
+# <rootfs.bin>.tree and its manifest (what /etc/odi/manifest says, plus the
+# image's size, sha256 and padded MD5) to <rootfs.bin>.manifest.
 set -eu
 
 [ $# -eq 3 ] || { echo "usage: $0 <stock-rootfs-dump.bin> <authorized_keys> <rootfs.bin>" >&2; exit 2; }
@@ -21,12 +22,16 @@ KEY_DIR=$(absdir "$(dirname "$2")"); KEY_FILE=$(basename "$2")
 OUT_DIR=$(absdir "$(dirname "$3")"); OUT_FILE=$(basename "$3")
 export MSYS_NO_PATHCONV=1
 
+# Before the build: dropbear takes ed25519 keys only.
+sh "$FW/scripts/check-keys.sh" "$2"
 sh "$FW/build.sh"
 IMAGE=$(sh "$FW/build.sh" tag)
 # Reproducible: the same dump, keys and commit give the same image and padded
-# MD5; every timestamp in it is the commit's time.
-SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$FW" log -1 --format=%ct 2>/dev/null || echo 0)}
-docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+# MD5; every timestamp in it is the commit's time. The manifest records the
+# version and commit.
+eval "$(sh "$FW/build.sh" vars)"
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp \
+	-e ODI_VERSION="$ODI_VERSION" -e ODI_COMMIT="$ODI_COMMIT" -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
 	-v "$FW:/repo/fw:ro" -v "$FW/out:/fwout:ro" \
 	-v "$IN_DIR:/in:ro" -v "$KEY_DIR:/key:ro" -v "$OUT_DIR:/img" \
 	-e IN_FILE="$IN_FILE" -e KEY_FILE="$KEY_FILE" -e OUT_FILE="$OUT_FILE" \

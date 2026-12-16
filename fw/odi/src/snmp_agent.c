@@ -18,6 +18,7 @@
 #include "events.h"
 #include "fw.h"
 #include "log.h"
+#include "metrics.h"
 #include "safe.h"
 #include "show.h"
 #include "snmp_mib.h"
@@ -37,13 +38,17 @@ static struct ld ld;
 static long long restored_at = -1;
 static int last_cfg_state = -1;
 static const struct hw *hw;
-static char fw_version[40], descr[96];
+#define DESCR_FMT "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s"
+static char fw_version[40];
+/* room for the format with both strings at their longest */
+static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(fw_version)];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
+static struct metrics_in min;
 
 /* Registry indices, looked up once. */
 static int k_enable, k_comm, k_listen, k_port, k_src, k_name, k_loc, k_contact, k_recv, k_repeat,
-	k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
+    k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
 
 static long long now_ms(void)
 {
@@ -121,7 +126,8 @@ int parse_receiver(const char *s, uint32_t *addr, unsigned *port)
 	const char *c = strchr(s, ':');
 
 	*port = 162;
-	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) || (c && (num(c + 1, 65535, port) || !*port)))
+	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) ||
+	    (c && (num(c + 1, 65535, port) || !*port)))
 		return -1;
 	return *addr ? 0 : -1;
 }
@@ -160,7 +166,8 @@ int chk_receiver(const char *s, char *m, size_t cap)
 	uint32_t a;
 	unsigned p;
 
-	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port") : 0;
+	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port")
+					 : 0;
 }
 
 int chk_dbm(const char *s, char *m, size_t cap)
@@ -169,7 +176,8 @@ int chk_dbm(const char *s, char *m, size_t cap)
 
 	if (!*s || !parse_dbm(s, &v))
 		return 0;
-	return msg(m, cap, "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
+	return msg(m, cap,
+		   "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
 }
 
 /* ---- the MIB context ---- */
@@ -262,9 +270,13 @@ static void serve(void)
 		struct sockaddr_in from;
 		socklen_t fl = sizeof(from);
 		struct mib_ctx c;
-		ssize_t n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
+		ssize_t n;
 		size_t r;
 
+		/* zeroed: what is checked below never depends on recvfrom
+		 * having filled it */
+		memset(&from, 0, sizeof(from));
+		n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
 		if (n < 0)
 			return;
 		if (fl != sizeof(from) || from.sin_family != AF_INET ||
@@ -289,9 +301,8 @@ void agent_input(void)
 
 /* ---- events ---- */
 
-static const char *const alarm_ids[8] = {
-	"", "LOS", "LOF", "LOM", "SF", "SD", "TxTooLong", "TxMismatch"
-};
+static const char *const alarm_ids[8] = { "",   "LOS", "LOF",       "LOM",
+					  "SF", "SD",  "TxTooLong", "TxMismatch" };
 
 static void send_trap(const struct ev *ev)
 {
@@ -333,7 +344,7 @@ static void report(const struct ev *ev, unsigned grace)
 		snprintf(rep, sizeof(rep), " (still active, report %u)", (unsigned)ev->repeat + 1);
 	switch (ev->trap) {
 	case TRAP_COLDSTART:
-		log_sd(sd, sizeof(sd), "coldStart", NULL);
+		log_sd(sd, sizeof(sd), "coldStart", LOG_SD_END);
 		odi_log(LS_INFO, "coldStart", sd, "odi daemon started");
 		break;
 	case TRAP_GPON_DOWN:
@@ -341,33 +352,33 @@ static void report(const struct ev *ev, unsigned grace)
 		snprintf(v1, sizeof(v1), "%u", (unsigned)s->pon);
 		snprintf(v2, sizeof(v2), "%lld", s->t - s->pon_since);
 		if (ev->trap == TRAP_GPON_DOWN) {
-			log_sd(sd, sizeof(sd), "gponDown", "state", v1, "since", v2, NULL);
+			log_sd(sd, sizeof(sd), "gponDown", "state", v1, "since", v2, LOG_SD_END);
 			odi_log(LS_CRIT, "gponDown", sd, "GPON down: the ONU is in O%u, not O5%s",
 				(unsigned)s->pon, rep);
 		} else {
-			log_sd(sd, sizeof(sd), "gponUp", "state", v1, "since", v2, NULL);
+			log_sd(sd, sizeof(sd), "gponUp", "state", v1, "since", v2, LOG_SD_END);
 			odi_log(LS_NOTICE, "gponUp", sd, "GPON up: the ONU is back in O5");
 		}
 		break;
 	case TRAP_ALARM_RAISED:
-		log_sd(sd, sizeof(sd), "alarmRaised", "alarm", alarm_ids[t], NULL);
+		log_sd(sd, sizeof(sd), "alarmRaised", "alarm", alarm_ids[t], LOG_SD_END);
 		odi_log(LS_ERR, "alarmRaised", sd, "GPON alarm %s raised%s", alarm_ids[t], rep);
 		break;
 	case TRAP_ALARM_CLEARED:
-		log_sd(sd, sizeof(sd), "alarmCleared", "alarm", alarm_ids[t], NULL);
+		log_sd(sd, sizeof(sd), "alarmCleared", "alarm", alarm_ids[t], LOG_SD_END);
 		odi_log(LS_NOTICE, "alarmCleared", sd, "GPON alarm %s cleared", alarm_ids[t]);
 		break;
 	case TRAP_OMCI_DOWN:
-		log_sd(sd, sizeof(sd), "omciAppDown", NULL);
+		log_sd(sd, sizeof(sd), "omciAppDown", LOG_SD_END);
 		odi_log(LS_CRIT, "omciAppDown", sd, "omci_app is not running%s", rep);
 		break;
 	case TRAP_OMCI_UP:
 		snprintf(v1, sizeof(v1), "%u", s->omci_restarts);
-		log_sd(sd, sizeof(sd), "omciAppUp", "restarts", v1, NULL);
+		log_sd(sd, sizeof(sd), "omciAppUp", "restarts", v1, LOG_SD_END);
 		odi_log(LS_NOTICE, "omciAppUp", sd, "omci_app is running again");
 		break;
 	case TRAP_CONFIG_ROLLBACK:
-		log_sd(sd, sizeof(sd), "configRollback", NULL);
+		log_sd(sd, sizeof(sd), "configRollback", LOG_SD_END);
 		odi_log(LS_WARNING, "configRollback", sd, "the last config apply was rolled back");
 		break;
 	case TRAP_RX_LOW:
@@ -375,22 +386,23 @@ static void report(const struct ev *ev, unsigned grace)
 		const char *id = ev->trap == TRAP_RX_LOW ? "rxPowerLow" : "rxPowerNormal";
 
 		snprintf(v1, sizeof(v1), "%d", s->rx_cdbm);
-		log_sd(sd, sizeof(sd), id, "rx_cdbm", v1, NULL);
+		log_sd(sd, sizeof(sd), id, "rx_cdbm", v1, LOG_SD_END);
 		odi_log(ev->trap == TRAP_RX_LOW ? LS_ERR : LS_NOTICE, id, sd,
 			"optical RX power %s%u.%02u dBm %s%s", s->rx_cdbm < 0 ? "-" : "", rx / 100,
-			rx % 100, ev->trap == TRAP_RX_LOW ? "is below snmp.rx_power_low" :
-			"is normal again", rep);
+			rx % 100,
+			ev->trap == TRAP_RX_LOW ? "is below snmp.rx_power_low" : "is normal again",
+			rep);
 		break;
 	}
 	case TRAP_LINK_DROPPED:
 		snprintf(v1, sizeof(v1), "%u", (unsigned)s->pon);
 		snprintf(v2, sizeof(v2), "%u", grace);
-		log_sd(sd, sizeof(sd), "hostLinkDropped", "state", v1, "grace", v2, NULL);
+		log_sd(sd, sizeof(sd), "hostLinkDropped", "state", v1, "grace", v2, LOG_SD_END);
 		odi_log(LS_CRIT, "hostLinkDropped", sd,
 			"host link taken down: no GPON for %u s (pon.link_drop)", grace);
 		break;
 	case TRAP_LINK_RESTORED:
-		log_sd(sd, sizeof(sd), "hostLinkRestored", NULL);
+		log_sd(sd, sizeof(sd), "hostLinkRestored", LOG_SD_END);
 		odi_log(LS_NOTICE, "hostLinkRestored", sd, "host link restored");
 		break;
 	case TRAP_SAFE_MODE: {
@@ -398,11 +410,27 @@ static void report(const struct ev *ev, unsigned grace)
 
 		safe_active(why, sizeof(why));
 		snprintf(v1, sizeof(v1), "%d", s->safe_boots);
-		log_sd(sd, sizeof(sd), "safeMode", "boots", v1, NULL);
+		log_sd(sd, sizeof(sd), "safeMode", "boots", v1, LOG_SD_END);
 		odi_log(LS_ALERT, "safeMode", sd,
 			"SAFE MODE: %s; odi.toml is not used (odi show system)%s", why, rep);
 		break;
 	}
+	case TRAP_PON_RECOVERY: {
+		char v3[24], v4[24];
+
+		snprintf(v1, sizeof(v1), "%u", (unsigned)ev->repeat);
+		snprintf(v2, sizeof(v2), "%u", (unsigned)s->pon);
+		snprintf(v3, sizeof(v3), "%lld", s->rec_next - s->t);
+		snprintf(v4, sizeof(v4), "%s", ev->arg == PR_PON ? "ponReset" : "omciRestart");
+		log_sd(sd, sizeof(sd), "ponRecovery", "action", v4, "attempt", v1, "state", v2,
+		       "next", v3, LOG_SD_END);
+		odi_log(LS_ERR, "ponRecovery", sd,
+			"PON stuck in O%u: %s (attempt %u, next in %s s)", (unsigned)s->pon,
+			ev->arg == PR_PON ? "PON re-activated" : "omci_app restarted",
+			(unsigned)ev->repeat, v3);
+		break;
+	}
+	default: /* TRAP_N or out of range: not a notification */ break;
 	}
 }
 
@@ -435,6 +463,8 @@ static void banks(void)
 
 	ev_stat.bank_running = fw_banks(&ro, &b, err, sizeof(err)) ? -1 : b.running;
 	ev_stat.bank_committed = -1;
+	/* fd -1: what MAP_ANONYMOUS asks for (cppcheck's posix model wants >= 0) */
+	/* cppcheck-suppress invalidFunctionArg */
 	ep = mmap(NULL, sizeof(*ep), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (ep == MAP_FAILED)
 		return;
@@ -479,9 +509,13 @@ void agent_start(const struct hw *h, FILE *o)
 	n = h->read_file(h->ctx, "/etc/version", fw_version, sizeof(fw_version) - 1);
 	fw_version[n > 0 ? n : 0] = 0;
 	fw_version[strcspn(fw_version, "\r\n")] = 0;
-	snprintf(descr, sizeof(descr), "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s",
-		 ODI_VERSION, *fw_version ? fw_version : "unknown");
+	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, *fw_version ? fw_version : "unknown");
 	banks();
+	memset(&min, 0, sizeof(min));
+	min.st = &ev_stat;
+	min.odi_version = ODI_VERSION;
+	min.fw_version = fw_version;
+	min.octets = octets;
 	/* A daemon that died with the host link down must not leave it so. */
 	if (ev_port_admin_get(&ro, &en) == 0 && !en) {
 		fprintf(o, "odi daemon: the host link was left down; bringing it up\n");
@@ -497,6 +531,8 @@ void agent_pass(const struct hw *h, int pass, const struct cstate *s, int reload
 	int act;
 
 	sock_sync(o);
+	min.uptime = (now_ms() - start_ms) / 1000;
+	metrics_sync(o, &min);
 	ev_collect(&ro, &ev_stat, pass, now, ticks());
 	if (pass % 300 == 0)
 		banks();
@@ -540,4 +576,5 @@ void agent_stop(const struct hw *h, FILE *o)
 		ev_port_admin(h, 1);
 	}
 	sock_close();
+	metrics_stop();
 }

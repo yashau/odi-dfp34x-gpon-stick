@@ -98,7 +98,8 @@ void safe_config(struct cfg *c, const struct cfg *startup, FILE *o)
 		n += cfg_is_set(startup, k);
 	}
 	if (k < reg_nkeys || cfg_validate(c, e, sizeof(e))) {
-		fprintf(o, "odi init:   [log] and [snmp] from odi.toml not usable (%s): defaults\n", e);
+		fprintf(o, "odi init:   [log] and [snmp] from odi.toml not usable (%s): defaults\n",
+			e);
 		cfg_init(c);
 	} else if (n) {
 		fprintf(o, "odi init:   [log] and [snmp] taken from odi.toml (%d setting%s)\n", n,

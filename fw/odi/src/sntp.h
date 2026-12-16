@@ -32,8 +32,16 @@ void us_to_ntp(long long us, uint32_t *sec, uint32_t *frac);
 void sntp_request(unsigned char p[NTP_PACKET], uint32_t xsec, uint32_t xfrac);
 
 enum {
-	SNTP_OK, SNTP_SHORT, SNTP_MODE, SNTP_VERSION, SNTP_KOD, SNTP_UNSYNC, SNTP_STRATUM,
-	SNTP_ORIGIN, SNTP_ZERO, SNTP_DIST
+	SNTP_OK,
+	SNTP_SHORT,
+	SNTP_MODE,
+	SNTP_VERSION,
+	SNTP_KOD,
+	SNTP_UNSYNC,
+	SNTP_STRATUM,
+	SNTP_ORIGIN,
+	SNTP_ZERO,
+	SNTP_DIST
 };
 
 struct sntp_reply {
@@ -44,8 +52,7 @@ struct sntp_reply {
 
 /* Check a reply against the transmit timestamp we sent (orig, 8 bytes
  * as sent). SNTP_ORIGIN: not the answer to our request, ignore it. */
-int sntp_parse(const unsigned char *p, size_t n, const unsigned char orig[8],
-	       struct sntp_reply *r);
+int sntp_parse(const unsigned char *p, size_t n, const unsigned char orig[8], struct sntp_reply *r);
 const char *sntp_strerr(int e);
 
 /* offset = ((t2 - t1) + (t3 - t4)) / 2, delay = (t4 - t1) - (t3 - t2) */
@@ -79,9 +86,9 @@ struct sntpc {
 void sntp_init(struct sntpc *c);
 void sntp_config(struct sntpc *c, const struct cfg *cfg);
 /* Each pass: send a query that is due, time out one that is late. */
-void sntp_tick(struct sntpc *c, const struct hw *h, struct dnsc *d, long long now_ms);
+void sntp_tick(struct sntpc *c, const struct hw *h, struct dnsc *d, long long now);
 /* The socket is readable. 1 if the clock was synced (stepped or slewed). */
-int sntp_input(struct sntpc *c, const struct hw *h, long long now_ms);
+int sntp_input(struct sntpc *c, const struct hw *h, long long now);
 void sntp_close(struct sntpc *c);
 
 #endif

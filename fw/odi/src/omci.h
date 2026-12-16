@@ -4,6 +4,7 @@
 #define ODI_OMCI_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cfg.h"
 
@@ -42,7 +43,39 @@ struct omci_vers {
 	int omcc;
 };
 
-void omci_versions(const struct cfg *c, const char *const env_ver[2],
-		   const char *etc_version, struct omci_vers *v);
+void omci_versions(const struct cfg *c, const char *const env_ver[2], const char *etc_version,
+		   struct omci_vers *v);
+
+/* The two files omci_app reads from /var/config at start.
+ *
+ * omci_custom_opt.conf (libomci_fal loads the feature plugins it names
+ * and hands them the option): rendered from omci.feature_options in the
+ * stock format, "<module 0-3> <feature, 8 hex> <option, hex>" per line.
+ * omci_mib.cfg: the image's file, already in buf (blen bytes), with the
+ * omci.mib_cfg lines appended in place.
+ * Both return the length, or (size_t)-1 if it does not fit in cap. */
+size_t omci_render_opt(const struct cfg *c, char *buf, size_t cap);
+size_t omci_render_mib(const struct cfg *c, char *buf, size_t blen, size_t cap);
+
+/* A command for the running omci_app, as `omcicli` sends it: libomci_api
+ * OMCI_SendMsg(OMCI_MSGQ_KEY, type 4, priority 2, data, 240) builds this
+ * header (omci_CreateMsg) and msgsnd()s it, IPC_NOWAIT, to the SysV queue
+ * omci_app made with that key; on EAGAIN it tries 3 more times, 100 ms
+ * apart (OMCI_SendToMsgQ). */
+#define OMCI_MSGQ_KEY 0x800
+
+struct omci_msg {
+	long mtype;           /* the priority: 2 */
+	uint32_t rsv;
+	uint32_t type;        /* 4: an omcicli command */
+	uint32_t src;
+	uint32_t len;         /* header (20 bytes on the stick) + data */
+	uint32_t data[60];    /* data[0]: the command */
+};
+
+/* `omcicli mib reset`: command 32. omci_app runs OMCI_MibReset_Cmd
+ * (omci_wrapper_resetMib, then OMCI_ResetMib), as for an OLT MIB reset
+ * but with no reply. omci_app's start does neither. */
+void omci_mib_reset_msg(struct omci_msg *m);
 
 #endif

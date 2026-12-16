@@ -34,8 +34,8 @@ static int addn(struct omci_argv *a, long long v)
 	return add(a, num);
 }
 
-void omci_versions(const struct cfg *c, const char *const env_ver[2],
-		   const char *etc_version, struct omci_vers *v)
+void omci_versions(const struct cfg *c, const char *const env_ver[2], const char *etc_version,
+		   struct omci_vers *v)
 {
 	static const char *const sw_def[] = { NULL, "V1R007C00S001", "V1.7.1", "V1.7.1" };
 	static const int omcc_def[] = { 0x80, 0x86, 0xa0, 0x80 };
@@ -58,7 +58,60 @@ void omci_versions(const struct cfg *c, const char *const env_ver[2],
 		snprintf(v->sw[i], sizeof(v->sw[i]), "%s", s);
 	}
 	v->omcc = cfg_int(c, K("omci.omcc_version")) ? (int)cfg_int(c, K("omci.omcc_version"))
-						      : omcc_def[mode];
+						     : omcc_def[mode];
+}
+
+static size_t cat(char *buf, size_t cap, size_t o, const char *s, size_t n)
+{
+	if (o == (size_t)-1 || o + n >= cap)
+		return (size_t)-1;
+	memcpy(buf + o, s, n);
+	buf[o + n] = 0;
+	return o + n;
+}
+
+size_t omci_render_opt(const struct cfg *c, char *buf, size_t cap)
+{
+	static const char hdr[] =
+	    "# written by odi from omci.feature_options in odi.toml\n"
+	    "# CUSTOM_MODULE CUSTOM_NUMBER OPTION(HEX); 0 BDP, 1 RDP, 2 MC, 3 ME\n";
+	int k = K("omci.feature_options");
+	size_t o = cat(buf, cap, 0, hdr, sizeof(hdr) - 1);
+	unsigned i;
+
+	for (i = 0; i < cfg_list_n(c, k); i++) {
+		const char *s = cfg_list_item(c, k, i), *colon = strchr(s, ':');
+		char mod[4], line[40];
+		int n;
+
+		/* validated: <mod>:<8 hex>=<hex> */
+		snprintf(mod, sizeof(mod), "%.*s", (int)(colon - s), s);
+		n = snprintf(line, sizeof(line), "%d %.8s %s\n", enum_index(en_feature_module, mod),
+			     colon + 1, colon + 10);
+		o = cat(buf, cap, o, line, (size_t)n);
+	}
+	return o;
+}
+
+size_t omci_render_mib(const struct cfg *c, char *buf, size_t blen, size_t cap)
+{
+	static const char hdr[] = "# odi: omci.mib_cfg from odi.toml\n";
+	int k = K("omci.mib_cfg");
+	size_t o = blen < cap ? blen : (size_t)-1;
+	unsigned i;
+
+	if (!cfg_list_n(c, k))
+		return o;
+	if (o != (size_t)-1 && o && buf[o - 1] != '\n')
+		o = cat(buf, cap, o, "\n", 1);
+	o = cat(buf, cap, o, hdr, sizeof(hdr) - 1);
+	for (i = 0; i < cfg_list_n(c, k); i++) {
+		const char *s = cfg_list_item(c, k, i);
+
+		o = cat(buf, cap, o, s, strlen(s));
+		o = cat(buf, cap, o, "\n", 1);
+	}
+	return o;
 }
 
 int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t cap)
@@ -138,4 +191,13 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 		return -1;
 	}
 	return 0;
+}
+
+void omci_mib_reset_msg(struct omci_msg *m)
+{
+	memset(m, 0, sizeof(*m));
+	m->mtype = 2;
+	m->type = 4;
+	m->len = 20 + sizeof(m->data);
+	m->data[0] = 32;
 }
