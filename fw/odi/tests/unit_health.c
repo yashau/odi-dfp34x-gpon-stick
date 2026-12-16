@@ -222,6 +222,24 @@ static void test_rt_gpon(void)
 	CHECK(!memcmp(b, "\0\0\0\1", 4));
 }
 
+/* The PON reset, in stock boa's order: deActivate, `omcicli mib reset`'s
+ * message, activate O1. */
+static void test_pon_reset(void)
+{
+	FILE *null = fopen("/dev/null", "w");
+
+	if (!null) {
+		perror("/dev/null");
+		abort();
+	}
+	fake_reset();
+	rec_pon_reset(fake_hw(), null);
+	fclose(null);
+	CHECK(fake.nlog == 3 && !strcmp(fake.log[0], "set 12520 len 4") &&
+	      !strcmp(fake.log[1], "omci_send mtype 2 type 4 len 260 cmd 32") &&
+	      !strcmp(fake.log[2], "set 12519 len 4"));
+}
+
 /* ---- /metrics: the request parser ---- */
 
 static int hp(const char *s)
@@ -590,6 +608,7 @@ static void test_health(void)
 	test_recovery_blocked();
 	test_recovery_events();
 	test_rt_gpon();
+	test_pon_reset();
 	test_http_parse();
 	test_metrics_render();
 	test_metrics_socket();

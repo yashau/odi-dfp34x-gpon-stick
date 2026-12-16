@@ -38,6 +38,7 @@
 #include "ctl.h"
 #include "events.h"
 #include "guard.h"
+#include "omci.h"
 #include "snmp_agent.h"
 #include "util.h"
 
@@ -147,9 +148,27 @@ int rec_blocked(const char *gpon_sn, const struct cstate *s, const struct gstate
 	return !gpon_sn || !*gpon_sn || (s->st == CS_TRIAL && s->mac) || (g && g->st == G_ARMED);
 }
 
-static void pass_recovery(const struct hw *h, struct dstate *d, const struct cstate *s, FILE *o)
+/* Stock boa's PON restart (2IY3 0x41a33c): rtk_gpon_deActivate, then
+ * system("omcicli mib reset"), then rtk_gpon_activate from O1. */
+void rec_pon_reset(const struct hw *h, FILE *o)
 {
 	uint8_t b[RT_BUF_MAX];
+	struct omci_msg m;
+	int rc;
+
+	rt_enc(b, RT_GPON_DEACT);
+	if (rt_do_set(&h->rt, RT_GPON_DEACT, b))
+		fprintf(o, "odi daemon: rtk_gpon_deActivate failed\n");
+	omci_mib_reset_msg(&m);
+	if ((rc = h->omci_send(h->ctx, &m)))
+		fprintf(o, "odi daemon: OMCI MIB reset not sent: %s\n", strerror(-rc));
+	rt_enc_gpon_activate(b, RT_GPON_INIT_O1);
+	if (rt_do_set(&h->rt, RT_GPON_ACT, b))
+		fprintf(o, "odi daemon: rtk_gpon_activate failed\n");
+}
+
+static void pass_recovery(const struct hw *h, struct dstate *d, const struct cstate *s, FILE *o)
+{
 	unsigned before = d->rec.attempt;
 	struct gstate g;
 	int blocked = rec_blocked(cfg_str(&ca, K("identity.gpon_sn")), s,
@@ -167,12 +186,7 @@ static void pass_recovery(const struct hw *h, struct dstate *d, const struct cst
 	} else if (act == PR_PON) {
 		fprintf(o, "odi daemon: PON stuck in O%u: re-activating the PON (attempt %u)\n",
 			(unsigned)ev_stat.pon, d->rec.attempt);
-		rt_enc(b, RT_GPON_DEACT);
-		if (rt_do_set(&h->rt, RT_GPON_DEACT, b))
-			fprintf(o, "odi daemon: rtk_gpon_deActivate failed\n");
-		rt_enc_gpon_activate(b, RT_GPON_INIT_O1);
-		if (rt_do_set(&h->rt, RT_GPON_ACT, b))
-			fprintf(o, "odi daemon: rtk_gpon_activate failed\n");
+		rec_pon_reset(h, o);
 	} else if (act == PR_RECOVERED) {
 		fprintf(o, "odi daemon: PON back in O5 after %u recovery action%s\n", before,
 			before == 1 ? "" : "s");
