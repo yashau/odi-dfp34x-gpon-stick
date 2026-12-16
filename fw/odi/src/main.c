@@ -757,11 +757,18 @@ static int file_differs(const char *a, const char *b)
 		d = 1;
 		goto out;
 	}
-	do {
+	for (;;) {
 		n = fread(x, 1, sizeof(x), f);
 		m = fread(y, 1, sizeof(y), g);
-		d = n != m || memcmp(x, y, n);
-	} while (!d && n);
+		if (n != m || memcmp(x, y, n)) {
+			d = 1;
+			break;
+		}
+		if (n < sizeof(x)) { /* the end of both, or an error */
+			d = ferror(f) || ferror(g);
+			break;
+		}
+	}
 out:
 	if (f)
 		fclose(f);
@@ -810,10 +817,10 @@ static int restore(int argc, char **argv, const char *stage)
 		return err1("the config partition is not mounted; nothing can be restored to it");
 	if (!file && isatty(0))
 		return err1("stream the backup on stdin, or name the file");
-	if (file && !(in = fopen(file, "rb")))
-		return err1("%s: %s", file, strerror(errno));
 	if (lock_run())
 		return 1;
+	if (file && !(in = fopen(file, "rb")))
+		return err1("%s: %s", file, strerror(errno));
 	/* 1. check everything, write nothing */
 	rc = bk_read(in, stage, &info, e, sizeof(e));
 	if (file)

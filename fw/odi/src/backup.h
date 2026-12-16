@@ -24,7 +24,7 @@
 #include <stdio.h>
 
 #define BK_VERSION 1
-#define BK_FILE_MAX (128 * 1024)
+#define BK_FILE_MAX ((size_t)128 * 1024)
 
 /* The files, in archive order: index into bk_files. */
 enum { BKF_TOML, BKF_HOSTKEY, BKF_XML_HS, BKF_XML_CS, BKF_N };

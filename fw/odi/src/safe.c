@@ -38,7 +38,7 @@ int safe_boots(void)
 	if (!f)
 		return 0;
 	if (fgets(b, sizeof(b), f))
-		n = atoi(b);
+		n = (int)str_num(b, 0, 999);
 	fclose(f);
 	return n < 0 ? 0 : n > 999 ? 999 : n;
 }
