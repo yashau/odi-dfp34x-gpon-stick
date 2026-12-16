@@ -824,7 +824,7 @@ vid = 0                    # -iot_vid (pvid mode)
 priority = 0               # -iot_pri
 
 [host]
-sds_mode = "sgmii-mac"     # what stock ships (LAN_SDS_MODE 3); reboot + confirm; 1000base-x|sgmii-mac|sgmii-force|2500-force|mode2|mode5|mode6|auto (1, 3, 7, 4, 2, 5, 6; auto: odi daemon steps 1, 3, 4, 7)
+sds_mode = "auto"          # odi daemon steps 1, 3, 4, 7 as stock boa does (boots in 3); reboot + confirm; auto|1000base-x|sgmii-mac|sgmii-force|mode2|mode5|mode6 (1, 3, 7, 2, 5, 6)
 speed = "auto"             # live + confirm; auto|1000|100|10; auto = the MAC is not forced (stock)
 duplex = "auto"            # auto|full|half; when another host key forces, auto = full
 flow_control = "auto"      # auto|on|off; when another host key forces, auto = as the MAC has it
@@ -1047,7 +1047,7 @@ covers the lockout traps in [AGENTS.md](../AGENTS.md#lockout-traps):
 | Trap | Guard |
 |---|---|
 | VLAN filtering enabled while port 0's PVID is 0 | `odi` never enables VLAN filtering on its own; `vlan.mode=pvid` without a `vid` fails validation |
-| A `LAN_SDS_MODE` the host can't link with | `host.sds_mode` is reboot + confirm: the old mode comes back on the following boot if nobody confirms (replaces `sds_confirm` in `rc.local`) |
+| A `LAN_SDS_MODE` the host can't link with | the default is `auto`, which keeps searching; any change to `host.sds_mode` needs `--confirm <time>` and is reboot-class: the old mode comes back on the following boot if nobody confirms (replaces `sds_confirm` in `rc.local`). Forced 2.5G (4) is not offered on its own |
 | `ELAN_MAC_ADDR` without a matching `MAC_KEY` | `identity.mac` and `mac_key` are editable but must change together (both `auto` or both set), only with `--confirm`; in the trial boot, if `omci_app` is gone at three checks in a row (it exits on `mac_check fail`), `odi` restores the old startup config and reboots |
 | Management address or VLAN, SSH keys | live + confirm |
 | SSH port | reboot + confirm |
@@ -1599,11 +1599,9 @@ own table and confidence in
 per stick. Ask the owner first: a mode the host can't link with cuts off
 management until the revert.
 
-**`2500-force` is untested on hardware: no 2.5G host available.** The 2IY3's
-own firmware reports 4 as 2.5G with auto-negotiation off, so it stays an
-option (never the default); whether it is 2500BASE-X or HSGMII on the wire is
-an open todo. The test is shelved until someone has an SFP+ cage that runs
-2.5G; with one, try it like the values below at the host's 2.5G setting.
+Forced 2.5G (`LAN_SDS_MODE` 4 on the 2IY3) is **not offered** as a value:
+shelved, no 2.5G host, and a forced mode the host doesn't take leaves no
+link and no management. `auto` still passes through 4, as stock does.
 
 **You need** a 1G host SFP cage, the stick running the custom firmware, and
 SSH working on the current mode (note it: `odi config show | grep sds_mode`,
@@ -1613,11 +1611,11 @@ SSH working on the current mode (note it: `odi config show | grep sds_mode`,
 
 - `mode2`, `mode5` and `mode6` (no evidence on either stick) at the host's 1G
   settings, auto-negotiation on and off, to name them.
-- Then `auto` once: unplug the host for 30 s, plug it back, and report which
-  mode `odi daemon` logs the link in and how long it took (stock's real
-  timing is what the binaries can't show). `2500-force` (4) is one of the
-  steps `auto` tries, so on a 1G host expect one 20 s step through it with no
-  link before it moves on to 7 and 1.
+- Then `auto` (the default) once: unplug the host for 30 s, plug it back,
+  and report which mode `odi daemon` logs the link in and how long it took
+  (stock's real timing is what the binaries can't show). Forced 2.5G (4) is
+  one of the steps `auto` tries, as in stock, so on a 1G host expect one 20 s
+  step through it with no link before it moves on to 7 and 1.
 
 **Each try:**
 
@@ -1990,11 +1988,12 @@ Settled by the owner:
 
 Settled by the coordinator (technical):
 
-12. **`host.sds_mode` defaults to `sgmii-mac`** (3), what the stock 2IY3 XML
-    ships and what the owner's stick links with in a MikroTik cage.
-    `odi import` takes the stick's own `LAN_SDS_MODE` over any default.
-13. **SerDes modes 4–6 stay as `mode4`..`mode6`** until a stick shows what
-    they do.
+12. **`host.sds_mode` defaults to `auto`** (owner: it has worked on every
+    host they tried; replaces the earlier fixed `sgmii-mac` default). Any
+    change needs `--confirm <time>`. `odi import` still takes the stick's own
+    `LAN_SDS_MODE` over the default.
+13. **SerDes modes 2, 5 and 6 stay `mode2`, `mode5`, `mode6`** until a stick
+    shows what they do; forced 2.5G (4) is not offered (lockout risk).
 14. **Management is on `br0` only** for now. The RG LAN interface update
     comes once its layout is verified on a stick (Todo above; `odi probe`
     captures it).

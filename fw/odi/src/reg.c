@@ -12,14 +12,15 @@ const char *const en_olt_mode[] = { "generic", "huawei", "zte", "custom", NULL }
 const char *const en_omci_log[] = { "off", "raw", "parsed", "both", "time", "console", NULL };
 const char *const en_omci_debug[] = { "off", "err", "warn", "info", "dbg", NULL };
 const char *const en_vlan_mode[] = { "auto", "transparent", "pvid", NULL };
-/* LAN_SDS_MODE. Stock boa writes 1, 3, 4 and 7; 4 is 2.5G on the 2IY3
- * (its boa shows "2500Mbps" for it). No 2IY3 binary says what 2, 5 or 6
- * are, so they keep neutral names. auto boots in 3, as stock does, and
- * the daemon then steps through sds_auto_cycle while the host link is
- * down. */
-const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force", "2500-force", "mode2",
+/* LAN_SDS_MODE. Stock boa writes 1, 3, 4 and 7. 4 (2.5G forced on the
+ * 2IY3) is not offered on its own: a host that doesn't take it has no
+ * link, so no management (owner); auto still passes through it, as stock
+ * does. No 2IY3 binary says what 2, 5 or 6 are, so they keep neutral
+ * names. auto, the default, boots in 3, as stock does, and the daemon
+ * then steps through sds_auto_cycle while the host link is down. */
+const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force", "mode2",
 				    "mode5",      "mode6",     "auto",        NULL };
-static const int sds_values[] = { 1, 3, 7, 4, 2, 5, 6, 3 };
+static const int sds_values[] = { 1, 3, 7, 2, 5, 6, 3 };
 /* stock boa's order (2IY3 40c184..40c324, 2C3 40da74..40ddc8) */
 const int sds_auto_cycle[SDS_AUTO_N] = { 1, 3, 4, 7 };
 const char *const en_storm_unit[] = { "pps", "kbps", NULL };
@@ -481,7 +482,7 @@ const struct key reg_keys[] = {
 	I("vlan.vid", AC_OMCI, BK_OMCI, 0, 0, 4094, "0", "PVID for vlan.mode = pvid"),
 	I("vlan.priority", AC_OMCI, BK_OMCI, 0, 0, 7, "0", "802.1p priority for vlan.mode = pvid"),
 
-	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode, "\"sgmii-mac\"",
+	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode, "\"auto\"",
 	  "LAN_SDS_MODE: the SFP edge interface; auto: the next mode after 20 s without host link"),
 	E("host.speed", AC_LIVE, BK_PORT, KF_CONFIRM, en_host_speed, "\"auto\"",
 	  "host port MAC speed; auto = not forced (stock), else forced"),

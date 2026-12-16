@@ -381,15 +381,17 @@ run 0 unset switch.enforce_mac_table
 run 0 unset switch.aging
 printf '3000 1\n' >"$T/run/l2-chip"
 run 0 config apply
-# host.sds_mode = auto: after 20 s without host link, the next LAN_SDS_MODE
-# in stock boa's order (boots in 3, so 4, 7, 1); nothing for a fixed mode
-# or while the link is up
+# host.sds_mode = auto (the default): after 20 s without host link, the
+# next LAN_SDS_MODE in stock boa's order (boots in 3, so 4, 7, 1); nothing
+# for a fixed mode or while the link is up
+mkdir -p "$T/auto"
+printf '[host]\nsds_mode = "sgmii-mac"\n' >"$T/auto/odi.toml"
+export ODI_CONFIG_DIR="$T/auto" ODI_RUN_DIR="$T/auto/run"
 : >"$T/log"
 FAKE_HOST_DOWN=1 run 0 daemon --passes 70
 lacks 'lan_sds_cfg' "$T/log"
-mkdir -p "$T/auto"
-printf '[host]\nsds_mode = "auto"\n' >"$T/auto/odi.toml"
-export ODI_CONFIG_DIR="$T/auto" ODI_RUN_DIR="$T/auto/run"
+: >"$T/auto/odi.toml"
+rm -rf "${T:?}/auto/run"
 run 0 daemon --passes 70
 lacks 'lan_sds_cfg' "$T/log"
 FAKE_HOST_DOWN=1 run 0 daemon --passes 70

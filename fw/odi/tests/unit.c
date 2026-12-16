@@ -255,8 +255,8 @@ static void test_validators(void)
 	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3Nz!aC1lZDI1NTE5AAAA", m, sizeof(m)) != 0);
 	CHECK(sds_mode_value("1000base-x") == 1 && sds_mode_value("sgmii-mac") == 3 &&
 	      sds_mode_value("sgmii-force") == 7 && sds_mode_value("hsgmii") == -1);
-	/* 4 is the 2IY3's 2.5G; auto boots in 3; 2, 5, 6 neutral */
-	CHECK(sds_mode_value("2500-force") == 4 && sds_mode_value("auto") == 3 &&
+	/* 4 (forced 2.5G) only inside auto; auto boots in 3; 2, 5, 6 neutral */
+	CHECK(sds_mode_value("2500-force") == -1 && sds_mode_value("auto") == 3 &&
 	      sds_mode_value("mode4") == -1 && sds_mode_value("mode2") == 2 &&
 	      sds_mode_value("mode5") == 5);
 	CHECK(sds_auto_cycle[0] == 1 && sds_auto_cycle[1] == 3 && sds_auto_cycle[2] == 4 &&
@@ -1436,7 +1436,7 @@ static void test_import(void)
 	CHECK(strstr(w, "unknown OMCI_LOGFILE 5") != NULL);
 	CHECK(strstr(w, "ELAN_MAC_ADDR is not 12 hex digits") != NULL);
 	CHECK(strstr(w, "a1b2c3") == NULL);
-	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "sgmii-mac");
+	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "auto"); /* the default */
 	CHECK_STR(cfg_str(&c1, K("vlan.mode")), cfg_str(cfg_defaults(), K("vlan.mode")));
 	CHECK_STR(cfg_str(&c1, K("identity.mac")), "auto");
 	CHECK_STR(cfg_str(&c1, K("identity.mac_key")), "auto");
