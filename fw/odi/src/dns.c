@@ -251,7 +251,7 @@ static void stop_query(struct dns_ent *e)
 	e->fd = -1;
 }
 
-static void send_query(struct dnsc *d, struct dns_ent *e, long long now)
+static void send_query(const struct dnsc *d, struct dns_ent *e, long long now)
 {
 	unsigned char b[300];
 	unsigned short id;

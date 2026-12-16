@@ -107,6 +107,9 @@ void log_parse_local(const char *buf, size_t n, struct lrec *r);
  * odi's enterprise number, ODI_PEN (snmp_mib.h; a unit test checks they
  * agree). */
 #define LOG_SD_PEN "1187710599"
+/* log_sd()'s last argument: a typed null pointer, which a variadic
+ * function can read as const char *, unlike a bare NULL. */
+#define LOG_SD_END ((const char *)0)
 
 /* Append [id@LOG_SD_PEN name="value" ...] to sd (cap bytes), the values
  * escaped as RFC 5424 wants; the arguments are name, value pairs ending in

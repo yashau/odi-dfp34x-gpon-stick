@@ -47,7 +47,7 @@ void us_to_ntp(long long us, uint32_t *sec, uint32_t *frac)
 void sntp_request(unsigned char p[NTP_PACKET], uint32_t xsec, uint32_t xfrac)
 {
 	memset(p, 0, NTP_PACKET);
-	p[0] = 0 << 6 | 4 << 3 | 3; /* LI 0, VN 4, mode 3 (client) */
+	p[0] = 4 << 3 | 3; /* LI 0, VN 4, mode 3 (client) */
 	put32(p + 40, xsec);
 	put32(p + 44, xfrac);
 }
@@ -194,7 +194,7 @@ static void fail(struct sntpc *c, long long now, const char *why)
 		c->round_fails = 0;
 		c->fails++;
 		c->next_ms = now + sntp_retry_ms(c->fails, c->interval_ms, c->synced);
-		log_sd(sd, sizeof(sd), "ntp", "error", why, NULL);
+		log_sd(sd, sizeof(sd), "ntp", "error", why, LOG_SD_END);
 		odi_log(LS_WARNING, "ntp", sd,
 			"no NTP server answered (last: %s); next try in %lld s", why,
 			(c->next_ms - now) / 1000);
@@ -318,7 +318,7 @@ int sntp_input(struct sntpc *c, const struct hw *h, long long now)
 	snprintf(st, sizeof(st), "%d", r.stratum);
 	snprintf(a, sizeof(a), "%s", t.addr);
 	log_sd(sd, sizeof(sd), "ntp", "server", c->server, "addr", a, "offset", o, "delay", dl,
-	       "stratum", st, "action", act == SA_STEP ? "step" : "slew", NULL);
+	       "stratum", st, "action", act == SA_STEP ? "step" : "slew", LOG_SD_END);
 	odi_log(!c->synced || act == SA_STEP ? LS_NOTICE : LS_INFO, "ntp", sd, "%s %s by %s s (%s)",
 		c->synced ? "clock" : "first sync: clock", act == SA_STEP ? "stepped" : "slewed", o,
 		c->server);

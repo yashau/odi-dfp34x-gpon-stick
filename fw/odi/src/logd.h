@@ -64,7 +64,7 @@ int logd_pollfds(const struct logd *l, struct pollfd *pf, int max);
 /* fd is readable. 1 if it was one of logd's. */
 int logd_input(struct logd *l, int fd);
 /* Send what each target has not had yet. */
-void logd_forward(struct logd *l, struct dnsc *d, long long now_ms);
+void logd_forward(struct logd *l, struct dnsc *d, long long now);
 void logd_stop(struct logd *l);
 
 /* A stdio stream whose lines become odi_log() events (info), echoed to

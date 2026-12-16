@@ -341,7 +341,7 @@ static void report(const struct ev *ev, unsigned grace)
 		snprintf(rep, sizeof(rep), " (still active, report %u)", (unsigned)ev->repeat + 1);
 	switch (ev->trap) {
 	case TRAP_COLDSTART:
-		log_sd(sd, sizeof(sd), "coldStart", NULL);
+		log_sd(sd, sizeof(sd), "coldStart", LOG_SD_END);
 		odi_log(LS_INFO, "coldStart", sd, "odi daemon started");
 		break;
 	case TRAP_GPON_DOWN:
@@ -349,33 +349,33 @@ static void report(const struct ev *ev, unsigned grace)
 		snprintf(v1, sizeof(v1), "%u", (unsigned)s->pon);
 		snprintf(v2, sizeof(v2), "%lld", s->t - s->pon_since);
 		if (ev->trap == TRAP_GPON_DOWN) {
-			log_sd(sd, sizeof(sd), "gponDown", "state", v1, "since", v2, NULL);
+			log_sd(sd, sizeof(sd), "gponDown", "state", v1, "since", v2, LOG_SD_END);
 			odi_log(LS_CRIT, "gponDown", sd, "GPON down: the ONU is in O%u, not O5%s",
 				(unsigned)s->pon, rep);
 		} else {
-			log_sd(sd, sizeof(sd), "gponUp", "state", v1, "since", v2, NULL);
+			log_sd(sd, sizeof(sd), "gponUp", "state", v1, "since", v2, LOG_SD_END);
 			odi_log(LS_NOTICE, "gponUp", sd, "GPON up: the ONU is back in O5");
 		}
 		break;
 	case TRAP_ALARM_RAISED:
-		log_sd(sd, sizeof(sd), "alarmRaised", "alarm", alarm_ids[t], NULL);
+		log_sd(sd, sizeof(sd), "alarmRaised", "alarm", alarm_ids[t], LOG_SD_END);
 		odi_log(LS_ERR, "alarmRaised", sd, "GPON alarm %s raised%s", alarm_ids[t], rep);
 		break;
 	case TRAP_ALARM_CLEARED:
-		log_sd(sd, sizeof(sd), "alarmCleared", "alarm", alarm_ids[t], NULL);
+		log_sd(sd, sizeof(sd), "alarmCleared", "alarm", alarm_ids[t], LOG_SD_END);
 		odi_log(LS_NOTICE, "alarmCleared", sd, "GPON alarm %s cleared", alarm_ids[t]);
 		break;
 	case TRAP_OMCI_DOWN:
-		log_sd(sd, sizeof(sd), "omciAppDown", NULL);
+		log_sd(sd, sizeof(sd), "omciAppDown", LOG_SD_END);
 		odi_log(LS_CRIT, "omciAppDown", sd, "omci_app is not running%s", rep);
 		break;
 	case TRAP_OMCI_UP:
 		snprintf(v1, sizeof(v1), "%u", s->omci_restarts);
-		log_sd(sd, sizeof(sd), "omciAppUp", "restarts", v1, NULL);
+		log_sd(sd, sizeof(sd), "omciAppUp", "restarts", v1, LOG_SD_END);
 		odi_log(LS_NOTICE, "omciAppUp", sd, "omci_app is running again");
 		break;
 	case TRAP_CONFIG_ROLLBACK:
-		log_sd(sd, sizeof(sd), "configRollback", NULL);
+		log_sd(sd, sizeof(sd), "configRollback", LOG_SD_END);
 		odi_log(LS_WARNING, "configRollback", sd, "the last config apply was rolled back");
 		break;
 	case TRAP_RX_LOW:
@@ -383,7 +383,7 @@ static void report(const struct ev *ev, unsigned grace)
 		const char *id = ev->trap == TRAP_RX_LOW ? "rxPowerLow" : "rxPowerNormal";
 
 		snprintf(v1, sizeof(v1), "%d", s->rx_cdbm);
-		log_sd(sd, sizeof(sd), id, "rx_cdbm", v1, NULL);
+		log_sd(sd, sizeof(sd), id, "rx_cdbm", v1, LOG_SD_END);
 		odi_log(ev->trap == TRAP_RX_LOW ? LS_ERR : LS_NOTICE, id, sd,
 			"optical RX power %s%u.%02u dBm %s%s", s->rx_cdbm < 0 ? "-" : "", rx / 100,
 			rx % 100,
@@ -394,12 +394,12 @@ static void report(const struct ev *ev, unsigned grace)
 	case TRAP_LINK_DROPPED:
 		snprintf(v1, sizeof(v1), "%u", (unsigned)s->pon);
 		snprintf(v2, sizeof(v2), "%u", grace);
-		log_sd(sd, sizeof(sd), "hostLinkDropped", "state", v1, "grace", v2, NULL);
+		log_sd(sd, sizeof(sd), "hostLinkDropped", "state", v1, "grace", v2, LOG_SD_END);
 		odi_log(LS_CRIT, "hostLinkDropped", sd,
 			"host link taken down: no GPON for %u s (pon.link_drop)", grace);
 		break;
 	case TRAP_LINK_RESTORED:
-		log_sd(sd, sizeof(sd), "hostLinkRestored", NULL);
+		log_sd(sd, sizeof(sd), "hostLinkRestored", LOG_SD_END);
 		odi_log(LS_NOTICE, "hostLinkRestored", sd, "host link restored");
 		break;
 	default: /* TRAP_N or out of range: not a notification */ break;

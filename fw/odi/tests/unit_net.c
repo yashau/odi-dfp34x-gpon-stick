@@ -417,9 +417,9 @@ static void test_parse(void)
 
 	/* SD-IDs are name@1187710599; SD values are escaped */
 	sd[0] = 0;
-	log_sd(sd, sizeof(sd), "x", "k", "a\"b\\c]d", "n", "1", NULL);
+	log_sd(sd, sizeof(sd), "x", "k", "a\"b\\c]d", "n", "1", LOG_SD_END);
 	CHECK_STR(sd, "[x@1187710599 k=\"a\\\"b\\\\c\\]d\" n=\"1\"]");
-	log_sd(sd, sizeof(sd), "y", "long", "0123456789012345678901234567890123456789", NULL);
+	log_sd(sd, sizeof(sd), "y", "long", "0123456789012345678901234567890123456789", LOG_SD_END);
 	CHECK_STR(sd, "[x@1187710599 k=\"a\\\"b\\\\c\\]d\" n=\"1\"]"); /* did not fit: unchanged */
 }
 
@@ -443,7 +443,7 @@ static void test_odi_log(void)
 
 	/* in the daemon: the sink */
 	odi_log_sink = test_sink;
-	log_sd(sd, sizeof(sd), "gpon", "state", "O5", NULL);
+	log_sd(sd, sizeof(sd), "gpon", "state", "O5", LOG_SD_END);
 	odi_log(LS_NOTICE, "gpon", sd, "state %d", 5);
 	CHECK(nsunk == 1);
 	CHECK(sunk.pri == (LF_DAEMON << 3 | LS_NOTICE));
