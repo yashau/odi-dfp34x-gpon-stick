@@ -89,7 +89,7 @@ HOST_SRC = $(ODI_SRC) tests/fake_hw.c
 UNIT_SRC = $(LIB) tests/unit.c tests/fake_hw.c
 # unit.c #includes unit_snmp.c and unit_health.c.
 TEST_HDR = $(HDR) tests/fake_hw.h tests/unit_snmp.c tests/unit_health.c
-FUZZERS = toml xml env rtdrv cli snmp manifest
+FUZZERS = toml xml env rtdrv cli snmp manifest metrics
 # Every C file the analysers look at.
 ALL_C = $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/fuzz.h \
 	fuzz/replay.c $(HDR) tests/fake_hw.h
