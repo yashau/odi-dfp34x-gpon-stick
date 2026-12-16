@@ -1,0 +1,6 @@
+ÿGET /metrics HTTP/1.1
+Host: 192.0.2.1:9100
+User-Agent: Prometheus/3.5.0
+Accept: text/plain
+X-Prometheus-Scrape-Timeout-Seconds: 10
+
