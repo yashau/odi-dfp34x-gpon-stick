@@ -179,9 +179,9 @@ logic or stick verification first). Each batch is independent.
    software instead (`rtk_rg_softwareIdleTime_set`,
    `rtk_rg_softwareSourceAddrLearningLimit_set`, -1 for no limit), so the
    chip values stay as `odi` set them there, next to the RG's own limit.
-   Whether `odi daemon` re-asserts them on the 2C3, as
-   `switch.enforce_storm_control` does for storm control, is an owner
-   decision.
+   Owner decision: no re-assert for now; add `switch.enforce_mac_table`
+   (default off, like `switch.enforce_storm_control`) if a 2C3 test shows
+   OMCI overwriting them.
 6. **Multicast / IGMP** (M): 2IY3 `multicast.igmp_snooping`,
    `multicast.mld_snooping`, `multicast.igmp_priority` (`/proc/rg`), and
    `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
