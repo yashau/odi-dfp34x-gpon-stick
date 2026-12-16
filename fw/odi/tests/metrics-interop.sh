@@ -51,7 +51,7 @@ has "/metrics on tcp port $PORT" "$T/daemon"
 curl -s "http://127.0.0.1:$PORT/metrics" >"$T/scrape"
 has '^odi_gpon_state 5$' "$T/scrape"
 has '^odi_optics_rx_power_dbm -20.00$' "$T/scrape"
-has '^odi_gpon_recovery_state{state="idle"} 1$' "$T/scrape"
+has '^odi_gpon_recovery_state{state="disabled"} 1$' "$T/scrape"
 has '^odi_info{version="dev",firmware="V2.0.0-odi"} 1$' "$T/scrape"
 # pull first: on a cold cache docker's "Unable to find image" and pull
 # progress go to stderr, which the capture below would read as warnings

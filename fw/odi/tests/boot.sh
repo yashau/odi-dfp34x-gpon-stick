@@ -389,9 +389,11 @@ lacks 'gponDown' "$T/out"
 # least), the state for `odi show pon`, gone when the daemon stops
 run 0 show pon
 has '^recovery    (odi daemon not running)' "$T/out"
+run 0 set pon.recovery.enable true
+run 0 config apply
 : >"$T/log"
 FAKE_PON=3 run 0 daemon --passes 10
-lacks 'set 1252[09]\|omci_restart' "$T/log"
+lacks 'set 1252[09]\|omci_restart\|omci_send' "$T/log"
 lacks 'PON stuck' "$T/out"
 absent "$T/run/pon-recovery"
 # /metrics: off by default; opens its port when enabled
