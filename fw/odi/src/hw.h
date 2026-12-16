@@ -5,6 +5,8 @@
 
 #include "rtdrv.h"
 
+struct omci_msg;
+
 struct mgmt {
 	const char *ifname;     /* "br0" */
 	int vlan;               /* 0 = on ifname itself, else ifname.<vlan> */
@@ -24,6 +26,8 @@ struct hw {
 	int (*mgmt_set)(void *ctx, const struct mgmt *m, char *err, unsigned cap);
 	/* Stop the running omci_app and start argv; 0 or -errno. */
 	int (*omci_restart)(void *ctx, char *const argv[], char *err, unsigned cap);
+	/* Queue a struct omci_msg for omci_app (omci.h); 0 or -errno. */
+	int (*omci_send)(void *ctx, const struct omci_msg *m);
 	/* PID of a running process by name, or 0. */
 	int (*find_pid)(void *ctx, const char *comm);
 	int (*reboot)(void *ctx);

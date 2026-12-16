@@ -1846,8 +1846,10 @@ static void test_storm_drift(void)
 	CHECK(storm_drift(&c1, &h->rt.ro) == 8);
 }
 
-/* The SNMP tests share CHECK and the counters: one translation unit. */
+/* The SNMP and health tests share CHECK and the counters: one
+ * translation unit. */
 #include "unit_snmp.c" /* NOLINT(bugprone-suspicious-include) */
+#include "unit_health.c" /* NOLINT(bugprone-suspicious-include) */
 
 int main(void)
 {
@@ -1876,6 +1878,7 @@ int main(void)
 	test_lock_cloexec();
 	test_guard_state();
 	test_snmp();
+	test_health();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }

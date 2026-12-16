@@ -21,6 +21,7 @@
 #include "ctl.h"
 #include "events.h"
 #include "fw.h"
+#include "metrics.h"
 #include "show.h"
 #include "snmp_mib.h"
 #include "util.h"
@@ -47,6 +48,7 @@ static char fw_version[40];
 static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(fw_version)];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
+static struct metrics_in min;
 
 /* Registry indices, looked up once. */
 static int k_enable, k_comm, k_listen, k_port, k_src, k_name, k_loc, k_contact, k_recv, k_repeat,
@@ -340,20 +342,22 @@ void agent_wait(long ms)
 
 	for (;;) {
 		long long left = end - now_ms();
-		struct pollfd pf;
+		struct pollfd pf[2];
 
 		if (left <= 0)
 			return;
 		/* poll, not select: no FD_SETSIZE bound, and musl's FD_SET macros
-		 * mix the int fd with size_t. A negative fd (no agent) is ignored,
-		 * so poll() then only sleeps. */
-		pf.fd = sock;
-		pf.events = POLLIN;
-		pf.revents = 0;
-		if (poll(&pf, 1, left > INT_MAX ? INT_MAX : (int)left) < 0)
+		 * mix the int fd with size_t. A negative fd (no agent, no metrics
+		 * listener) is ignored, so poll() then only sleeps. */
+		pf[0].fd = sock;
+		pf[0].events = POLLIN;
+		pf[0].revents = 0;
+		metrics_pollfd(&pf[1]);
+		if (poll(pf, 2, left > INT_MAX ? INT_MAX : (int)left) < 0)
 			return; /* a signal: let the loop look at it */
-		if (sock >= 0 && (pf.revents & POLLIN))
+		if (sock >= 0 && (pf[0].revents & POLLIN))
 			serve();
+		metrics_io(&pf[1]);
 	}
 }
 
@@ -446,6 +450,15 @@ static void report(const struct ev *ev, unsigned grace)
 	case TRAP_LINK_RESTORED:
 		event_log(5, "hostLinkRestored", NULL, "host link restored");
 		break;
+	case TRAP_PON_RECOVERY:
+		snprintf(sd, sizeof(sd), "action=\"%s\" attempt=\"%u\" state=\"%u\" next=\"%lld\"",
+			 ev->arg == PR_PON ? "ponReset" : "omciRestart", (unsigned)ev->repeat,
+			 (unsigned)s->pon, s->rec_next - s->t);
+		event_log(3, "ponRecovery", sd, "PON stuck in O%u: %s (attempt %u, next in %lld s)",
+			  (unsigned)s->pon,
+			  ev->arg == PR_PON ? "PON re-activated" : "omci_app restarted",
+			  (unsigned)ev->repeat, s->rec_next - s->t);
+		break;
 	default: /* TRAP_N or out of range: not a notification */ break;
 	}
 }
@@ -526,6 +539,11 @@ void agent_start(const struct hw *h, FILE *o)
 	fw_version[strcspn(fw_version, "\r\n")] = 0;
 	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, *fw_version ? fw_version : "unknown");
 	banks();
+	memset(&min, 0, sizeof(min));
+	min.st = &ev_stat;
+	min.odi_version = ODI_VERSION;
+	min.fw_version = fw_version;
+	min.octets = octets;
 	/* A daemon that died with the host link down must not leave it so. */
 	if (ev_port_admin_get(&ro, &en) == 0 && !en) {
 		fprintf(o, "odi daemon: the host link was left down; bringing it up\n");
@@ -541,6 +559,8 @@ void agent_pass(const struct hw *h, int pass, const struct cstate *s, int reload
 	int act;
 
 	sock_sync(o);
+	min.uptime = (now_ms() - start_ms) / 1000;
+	metrics_sync(o, &min);
 	ev_collect(&ro, &ev_stat, pass, now, ticks());
 	if (pass % 300 == 0)
 		banks();
@@ -584,6 +604,7 @@ void agent_stop(const struct hw *h, FILE *o)
 		ev_port_admin(h, 1);
 	}
 	sock_close();
+	metrics_stop();
 	if (logfd >= 0)
 		close(logfd);
 	logfd = -1;

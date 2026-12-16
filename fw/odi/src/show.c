@@ -2,6 +2,7 @@
  * RTDRV call not yet verified on a stick are tagged [unverified]. */
 #include "show.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -341,9 +342,81 @@ int show_identity(const struct hw_ro *h, const struct cfg *c, FILE *out)
 	return 0;
 }
 
+/* odi daemon's PON stall recovery (daemon.c writes the file). */
+/* The value after " key=" (or "key=" at the start) in a rec_publish()
+ * line; NULL if missing. */
+static const char *rec_field(const char *line, const char *key)
+{
+	size_t n = strlen(key);
+	const char *p = line;
+
+	while ((p = strstr(p, key))) {
+		if ((p == line || p[-1] == ' ') && p[n] == '=')
+			return p + n + 1;
+		p += n;
+	}
+	return NULL;
+}
+
+/* A word value into buf (at most cap - 1 bytes); 0 if missing or empty. */
+static int rec_word(const char *line, const char *key, char *buf, size_t cap)
+{
+	const char *v = rec_field(line, key);
+	size_t n = 0;
+
+	if (!v)
+		return 0;
+	while (v[n] && v[n] != ' ' && v[n] != '\n' && n + 1 < cap) {
+		buf[n] = v[n];
+		n++;
+	}
+	buf[n] = 0;
+	return n > 0;
+}
+
+/* A decimal value; 0 if missing or not a number. */
+static int rec_num(const char *line, const char *key, long long *out)
+{
+	const char *v = rec_field(line, key);
+	char *end;
+
+	if (!v)
+		return 0;
+	errno = 0;
+	*out = strtoll(v, &end, 10);
+	return end != v && !errno && (*end == ' ' || *end == '\n' || !*end);
+}
+
+static void recovery_line(FILE *out)
+{
+	char st[16], last[16], line[160] = "";
+	long long attempt, actions, since, next, now = mono_now();
+	FILE *f = fopen(odi_path(P_RECOVERY), "r");
+
+	if (f) {
+		if (!fgets(line, sizeof(line), f))
+			line[0] = 0;
+		fclose(f);
+	}
+	if (!rec_word(line, "state", st, sizeof(st)) || !rec_num(line, "attempt", &attempt) ||
+	    !rec_num(line, "actions", &actions) || !rec_word(line, "last", last, sizeof(last)) ||
+	    !rec_num(line, "since", &since) || !rec_num(line, "next", &next)) {
+		fprintf(out, "%-12s(odi daemon not running)\n", "recovery");
+		return;
+	}
+	fprintf(out, "%-12s%s", "recovery", st);
+	if (since >= 0)
+		fprintf(out, ", in O2..O4 for %lld s", now - since);
+	if (attempt)
+		fprintf(out, ", attempt %lld (%s), next in %lld s", attempt, last,
+			next > now ? next - now : 0);
+	fprintf(out, "; %lld action%s since odi daemon started\n", actions, actions == 1 ? "" : "s");
+}
+
 int show_pon(const struct hw_ro *h, FILE *out)
 {
 	pon_lines(h, out);
+	recovery_line(out);
 	return 0;
 }
 

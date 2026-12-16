@@ -230,6 +230,8 @@ part ways:
 | Raw `omci_mib.cfg` lines | `omci.mib_cfg`, a list appended to the image's file | power users edit this file on stock |
 | IPv6 management | off (class d) | the management plane is IPv4 only |
 | SNMP | a read-only SNMPv2c agent with traps in `odi daemon` (`[snmp]`, [custom-firmware.md](custom-firmware.md#snmp-and-events)) | class c state for monitoring systems, as `odi show` reads it |
+| Prometheus | `/metrics` in `odi daemon`, plain HTTP, off by default (`[metrics]`, [custom-firmware.md](custom-firmware.md#prometheus-metrics)) | the same state for Prometheus, without an exporter on another machine |
+| PON stall recovery | in `odi daemon`, off by default until stick-tested (`pon.recovery.*`, [custom-firmware.md](custom-firmware.md#pon-stall-recovery)) | a stuck O2..O4 otherwise needs a power cycle |
 | `/proc/rg` rate limits (2IY3) | not offered (class d) | they overlap storm control |
 | SerDes `auto` | offered; the default stays the stick's own fixed mode | a cycling mode confuses hosts that negotiate slowly |
 | MAC table re-assert (2C3) | `switch.enforce_mac_table`, **off** by default, re-asserted by `odi daemon` | the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit to the chip; the binaries show it, so no stick test first |

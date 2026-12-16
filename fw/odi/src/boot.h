@@ -12,6 +12,9 @@
 
 #include "hw.h"
 
+struct cstate;
+struct gstate;
+
 #ifndef ODI_MODDIR
 #define ODI_MODDIR "/lib/modules"
 #endif
@@ -30,6 +33,13 @@ int odi_init(const struct hw *h, FILE *o);
 /* The resident loop. passes > 0 runs that many 1-second passes without
  * sleeping (tests); 0 runs until SIGTERM. */
 int odi_daemon(const struct hw *h, int passes, FILE *o);
+
+/* PON stall recovery must keep its hands off: no GPON serial, a MAC
+ * trial (config apply --confirm), or a trial guard window (g: the guard
+ * state, NULL if none). */
+int rec_blocked(const char *gpon_sn, const struct cstate *s, const struct gstate *g);
+/* The recovery's PON reset: deActivate, OMCI MIB reset, activate O1. */
+void rec_pon_reset(const struct hw *h, FILE *o);
 
 /* exec dropbear with the configured port and host key; returns only on
  * failure. */
