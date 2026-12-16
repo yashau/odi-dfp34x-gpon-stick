@@ -1,7 +1,7 @@
 /* The SNMP agent and event reporting inside `odi daemon`: no extra
  * process, no threads. The daemon calls agent_pass() once per 1-second
- * pass and sleeps in agent_wait(), which answers requests on the UDP
- * socket (select with a timeout) until the next pass is due.
+ * pass, polls agent_fd() with its other sockets and calls agent_input()
+ * when it is readable. Events go to the log through odi_log().
  *
  * Settings ([snmp], [pon.link_drop] in odi.toml) apply live: each pass
  * reads them from the applied config, and the socket is reopened when
@@ -16,26 +16,16 @@
 #include "confirm.h"
 #include "hw.h"
 
-#ifndef ODI_DEVLOG
-#define ODI_DEVLOG "/dev/log"
-#endif
-
-/* o: the daemon's log; events are written there as well as to syslog
- * until odi daemon owns the log (nothing reads /dev/log meanwhile). */
+/* o: the daemon's output (start-up and link-drop messages). */
 void agent_start(const struct hw *h, FILE *o);
 /* s: the confirm state read this pass, or NULL when the lock was busy;
  * reloaded: applied.toml changed this pass. */
 void agent_pass(const struct hw *h, int pass, const struct cstate *s, int reloaded, FILE *o);
-/* Sleep ms, answering SNMP requests meanwhile; returns early on a signal. */
-void agent_wait(long ms);
+/* The UDP socket to poll, or -1 (SNMP off, or not bound). */
+int agent_fd(void);
+/* The socket is readable: answer what is queued (bounded). */
+void agent_input(void);
 void agent_stop(const struct hw *h, FILE *o);
-
-/* One event to syslog (facility daemon): sev is the syslog severity,
- * msgid a short tag ("gponDown"), sd RFC 5424 SD-PARAMs ("state=\"1\"")
- * or NULL. One datagram to /dev/log; the single place that writes
- * events to syslog. */
-void event_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
-    __attribute__((format(printf, 4, 5)));
 
 /* Value checks for the registry. */
 int chk_community(const char *s, char *m, size_t cap);

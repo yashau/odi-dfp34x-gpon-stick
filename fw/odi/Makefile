@@ -76,25 +76,26 @@ MSAN = -O1 -g -fno-omit-frame-pointer -fsanitize=memory -fsanitize-memory-track-
 	-fno-sanitize-recover=all
 COV = -O0 -g -fprofile-instr-generate -fcoverage-mapping
 # The fake hardware backend (tests, fuzzers, analysis of that build). Test
-# builds never write to the host's syslog (ODI_DEVLOG in the environment
-# points them at a test socket).
-FAKE = -DODI_FAKE_HW -DODI_DEVLOG='"/nonexistent/odi-devlog"'
+# builds never touch the host's /dev/log, /proc/kmsg or /dev/kmsg:
+# sys_path() defaults to files in the run directory there (ODI_DEVLOG and
+# friends point elsewhere).
+FAKE = -DODI_FAKE_HW
 
 LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/ctl.c \
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
-      src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c \
-      src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c src/events.c src/metrics.c \
-      src/reference.c
+      src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c src/clock.c src/log.c \
+      src/logd.c src/dns.c src/sntp.c src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c \
+      src/events.c src/metrics.c src/reference.c
 HDR = $(wildcard src/*.h)
 ODI_SRC = $(LIB) src/main.c src/hw_linux.c
 HOST_SRC = $(ODI_SRC) tests/fake_hw.c
-UNIT_SRC = $(LIB) tests/unit.c tests/fake_hw.c
+UNIT_SRC = $(LIB) tests/unit.c tests/unit_net.c tests/fake_hw.c
 # unit.c #includes unit_snmp.c and unit_health.c.
-TEST_HDR = $(HDR) tests/fake_hw.h tests/unit_snmp.c tests/unit_health.c
-FUZZERS = toml xml env rtdrv cli snmp manifest apply metrics
+TEST_HDR = $(HDR) tests/fake_hw.h tests/check.h tests/unit_snmp.c tests/unit_health.c
+FUZZERS = toml xml env rtdrv cli snmp manifest apply metrics syslog dns sntp
 # Every C file the analysers look at.
-ALL_C = $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/fuzz.h \
-	fuzz/replay.c $(HDR) tests/fake_hw.h
+ALL_C = $(ODI_SRC) tests/unit.c tests/unit_net.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/fuzz.h \
+	fuzz/replay.c $(HDR) tests/fake_hw.h tests/check.h
 B = build
 
 all: odi
@@ -126,7 +127,7 @@ fuzz-replay: $(FUZZERS:%=$(B)/replay/fuzz_%)
 		echo "fuzz-replay: $$f: $$(ls fuzz/corpus/$$f | wc -l) inputs ok"; done
 
 # The shell suites, each run as `sh <suite> <odi-host>` by every variant.
-SUITES = tests/cli.sh tests/boot.sh tests/guard.sh
+SUITES = tests/cli.sh tests/boot.sh tests/guard.sh tests/lognet.sh
 run_suites = set -e; for t in $(SUITES); do $(1) sh $$t $(2); done
 
 test: unit odi-host odi fuzz-replay
@@ -201,11 +202,11 @@ analyze:
 	@set -e; for f in $(ODI_SRC); do echo "gcc -fanalyzer $$f"; \
 		$(HOSTCC) $(ANALYZE_FLAGS) -c -o $(B)/analyzer/x.o $$f; \
 		$(HOSTCC) $(ANALYZE_FLAGS) $(FAKE) -c -o $(B)/analyzer/x.o $$f; done
-	@set -e; for f in tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c; do \
+	@set -e; for f in tests/unit.c tests/unit_net.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c; do \
 		echo "gcc -fanalyzer $$f"; \
 		$(HOSTCC) $(ANALYZE_FLAGS) $(FAKE) -c -o $(B)/analyzer/x.o $$f; done
 
-TIDY_C = $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c
+TIDY_C = $(ODI_SRC) tests/unit.c tests/unit_net.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c
 tidy:
 	$(CLANG_TIDY) --quiet --warnings-as-errors='*' $(TIDY_C) -- $(call warn,$(CLANG)) $(FAKE)
 	$(CLANG_TIDY) --quiet --warnings-as-errors='*' src/hw_linux.c src/main.c -- $(call warn,$(CLANG))
@@ -221,7 +222,7 @@ scan-objs:
 	@mkdir -p $(B)/scan-obj
 	@set -e; for f in $(ODI_SRC); do echo "scan-build $$f"; \
 		$(CC) $(call warn,$(CC)) -c -o $(B)/scan-obj/x.o $$f; done
-	@set -e; for f in $(ODI_SRC) tests/unit.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) \
+	@set -e; for f in $(ODI_SRC) tests/unit.c tests/unit_net.c tests/fake_hw.c $(FUZZERS:%=fuzz/fuzz_%.c) \
 		fuzz/replay.c; do echo "scan-build -DODI_FAKE_HW $$f"; \
 		$(CC) $(call warn,$(CC)) $(FAKE) -c -o $(B)/scan-obj/x.o $$f; done
 
@@ -240,7 +241,7 @@ cppcheck:
 	@# parameters cannot be made const alone.
 	$(CPPCHECK) $(CPPCHECK_FLAGS) --cppcheck-build-dir=$(B)/cppcheck/fake \
 		--suppress=unusedFunction:src/hw_linux.c \
-		--suppress=constParameterCallback:tests/fake_hw.c $(FAKE) $(ODI_SRC) tests/unit.c tests/fake_hw.c \
+		--suppress=constParameterCallback:tests/fake_hw.c $(FAKE) $(ODI_SRC) tests/unit.c tests/unit_net.c tests/fake_hw.c \
 		$(FUZZERS:%=fuzz/fuzz_%.c) fuzz/replay.c
 
 FORMAT_FILES = $(sort $(wildcard src/*.c src/*.h tests/*.c tests/*.h fuzz/*.c fuzz/*.h))

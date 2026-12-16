@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../src/omci.h"
@@ -40,6 +41,8 @@ static void logf_(const char *fmt, ...)
 	}
 }
 
+static long root_file(const char *path, char *buf, unsigned long cap);
+
 static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 {
 	uint8_t *b = vbuf;
@@ -53,11 +56,18 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	if (k == RT_NCALLS || rt_calls[k].len != len)
 		return -EINVAL;
 	switch (k) {
-	case RT_PON_STATUS:
+	case RT_PON_STATUS: { /* fake.pon, ODI_FAKE_ROOT/fake/pon_state, $FAKE_PON, or O5 */
+		char st[8];
+		long n = fake.pon ? 0 : root_file("/fake/pon_state", st, sizeof(st) - 1);
+
+		st[n > 0 ? n : 0] = 0;
+		st[strcspn(st, "\n")] = 0;
 		rt_put32(b, fake.pon             ? (uint32_t)fake.pon
+			    : n > 0              ? (uint32_t)str_num(st, 0, 255)
 			    : getenv("FAKE_PON") ? (uint32_t)str_num(getenv("FAKE_PON"), 0, 255)
 						 : 5);
 		break;
+	}
 	case RT_ALARM: rt_put32(b + 4, rt_be32(b) == 5 ? 1 : 0); break; /* SD raised */
 	case RT_SERIAL: memcpy(b, "ABCD\x12\x34\x56\x78", 8); break;
 	case RT_PON_MODE: rt_put32(b + 0x40, 1); break;
@@ -406,6 +416,67 @@ static int fk_mtd_erase(void *ctx, int fd, unsigned long off, unsigned long len)
 	return 0;
 }
 
+/* The fake wall clock: the host's plus an offset, kept in
+ * ODI_FAKE_ROOT/fake/clock (so that it carries across processes; a test
+ * writes it to start a "boot" in 1970) or, without a root, in fake. */
+static long long clock_off(void)
+{
+	char b[32];
+	long n = root_file("/fake/clock", b, sizeof(b) - 1);
+
+	if (n <= 0)
+		return fake.clock_off;
+	b[n] = 0;
+	return strtoll(b, NULL, 10);
+}
+
+static long long fk_clock_now(void *ctx)
+{
+	struct timespec ts;
+
+	(void)ctx;
+	clock_gettime(CLOCK_REALTIME, &ts);
+	return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000 + clock_off();
+}
+
+static int fk_clock_step(void *ctx, long long delta_us)
+{
+	const char *root = getenv("ODI_FAKE_ROOT");
+	char p[512], a[32];
+	FILE *f;
+
+	(void)ctx;
+	snprintf(a, sizeof(a), "%lld", delta_us);
+	logf_("clock step %s%s", a, "");
+	fake.steps++;
+	if (getenv("FAKE_CLOCK_FAIL"))
+		return -EPERM;
+	if (!root) {
+		fake.clock_off += delta_us;
+		return 0;
+	}
+	snprintf(a, sizeof(a), "%lld\n", clock_off() + delta_us);
+	snprintf(p, sizeof(p), "%s/fake", root);
+	mkdir(p, 0700);
+	snprintf(p, sizeof(p), "%s/fake/clock", root);
+	if (!(f = fopen(p, "w")))
+		return -errno;
+	fputs(a, f);
+	fclose(f);
+	return 0;
+}
+
+static int fk_clock_slew(void *ctx, long long delta_us)
+{
+	char a[32];
+
+	(void)ctx;
+	snprintf(a, sizeof(a), "%lld", delta_us);
+	logf_("clock slew %s%s", a, "");
+	fake.slews++;
+	return 0;
+}
+
 struct hw *fake_hw(void)
 {
 	static struct hw h;
@@ -426,6 +497,9 @@ struct hw *fake_hw(void)
 	h.mtd_open = fk_mtd_open;
 	h.mtd_info = fk_mtd_info;
 	h.mtd_erase = fk_mtd_erase;
+	h.clock_now = fk_clock_now;
+	h.clock_step = fk_clock_step;
+	h.clock_slew = fk_clock_slew;
 	return &h;
 }
 

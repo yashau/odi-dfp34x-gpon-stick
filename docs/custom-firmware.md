@@ -215,7 +215,7 @@ each first touch decompresses a whole block. On a stick with about 1 MB free,
 in, and everything stalls while it's read back. A burst of `diag` calls is
 enough to delay OMCI past the OLT's timeouts.
 
-`odi` makes the same calls directly: a static MIPS-I binary of 249,560 bytes
+`odi` makes the same calls directly: a static MIPS-I binary of 295,600 bytes
 (stripped), no shared libraries, one syscall per value.
 
 ## What is kept
@@ -310,7 +310,7 @@ before heap and stack:
 | `systemd` | 173 KB | — |
 | `sfpapp`, `pondetect` | 164 KB each | — |
 | `inetd` | 21 KB | — |
-| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 130 KB anonymous with the SNMP agent, 250 KB binary shared with page cache |
+| `odi daemon` (static musl, measured on the host build: see [odi daemon](#odi-daemon)) | | about 130 KB anonymous with the SNMP agent, plus the 16 KB log ring; 296 KB binary shared with page cache |
 | `dropbear` (static musl) | | tens of KB |
 
 Every process linked to `librtk.so` carries its 115 KB writable segment,
@@ -420,6 +420,9 @@ In order:
 1. **Base system** (rcS). Mount `proc`, `sysfs`, `ramfs` on `/var`, `tmpfs`
    on `/dev`, `mdev -s`, create the `/var` directories, `lo` up, `nas0` up.
    Sysctls for a bridge: `ip_forward=0`, IPv6 disabled on all interfaces.
+   No `syslogd` or `klogd`: `odi daemon` reads `/dev/log` and `/proc/kmsg`
+   itself ([Logging and time](#logging-and-time)). From here on `odi init`
+   writes each line to the kernel log too, so the daemon finds the boot.
 2. **Trial guard** (`odi init` from here). If the running bank is not
    `sw_commit` (a `sw_tryactive` trial of a new bank), fork the trial guard
    before anything else can hang or fail ([the trial
@@ -430,7 +433,13 @@ In order:
    boot on the built-in defaults with SSH up, say so on the console, and
    leave `/var/run/odi/config-unmounted`, which makes `config save` refuse
    (decided).
-4. **Config.** If the kernel command line has `rst2dfl=1`, move `odi.toml` to
+4. **Clock.** There is no RTC: the clock starts at 1970. If
+   `/var/config/odi.clock` holds a plausible time ahead of the clock, step
+   to it and mark the clock "restored, not synced"; before the config is
+   loaded and `omci_app` starts, so every later line carries it ([No RTC:
+   what the clock says](#no-rtc-what-the-clock-says)). A failed step counts
+   as a failure.
+5. **Config.** If the kernel command line has `rst2dfl=1`, move `odi.toml` to
    `odi.toml.rst2dfl` (stock `reset_default.sh` deletes `lastgood.xml`; `odi`
    loses nothing for good). With no `odi.toml` and stock XML present, import
    it into `odi.toml` (once). `odi config boot` settles a reboot-class
@@ -441,26 +450,26 @@ In order:
    config and `flash set` values; write the applied config. The `flash` shim
    needs nothing rendered: it reads the applied config when called. The
    passwd file is the image's own (`root` with no password, for the console).
-5. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
+6. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
    Don't start `sfpapp` (see [Verify](#verify-on-a-stick) for `sfp_app`).
-6. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
+7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers `/etc/version` for a `0` instead (generic OLT mode).
-7. **RG and OMCI driver.** `/proc/rg/layer2LookupMissFlood2CPU=1`,
+8. **RG and OMCI driver.** `/proc/rg/layer2LookupMissFlood2CPU=1`,
    `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`; `insmod
    omcidrv.ko`; `insmod pf_rg.ko`. **Todo**: `rtk_rg_initParam_set` with the
    struct captured from a stock boot (`odi probe`); skipped, and said so on
    the console, until then.
-8. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
+9. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
    stock XML's `ELAN_MAC_ADDR`, else the kernel's), forward delay 0;
    `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; `management.address`
    on `br0`, or on `br0.<vid>` if `management.vlan` is set; `0` into
    `/proc/power_flag`. **Todo**: the RG LAN interface
    (`rtk_rg_lanInterface_add`) once its layout is verified on a stick
    (decided: `br0` only for now).
-9. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
+10. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
    multicast lookup-miss flooding on ports 0 and 2, PON LED spec.
-10. **OMCI.** Write `/var/config/omci_custom_opt.conf` from
+11. **OMCI.** Write `/var/config/omci_custom_opt.conf` from
    `omci.feature_options` and `/var/config/omci_mib.cfg` as the image's file
    plus the `omci.mib_cfg` lines, only if they differ (the stock copy
    rewrites JFFS2 on every boot), and keep a copy whose `DEBUG_MODE` is
@@ -468,22 +477,22 @@ In order:
    them the same way before it restarts `omci_app`); then
    start `omci_app` with arguments rendered from the config (`-t bridge`
    always; `-m disable` unless TR-069 over OMCI is wanted).
-11. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
+12. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
     followed by `ssh.authorized_keys` go to `/var/run/odi/authorized_keys`,
     which the image links as root's `authorized_keys`. The ed25519 host key
     in `/var/config` is generated on first boot (`dropbearkey`).
-12. **Watchdog.** `echo 1 > /proc/watchdog/watchdog_flag` when
+13. **Watchdog.** `echo 1 > /proc/watchdog/watchdog_flag` when
     `system.watchdog` is on (the default), as stock. It is the last step,
     after the trial guard is armed: whatever hangs before it is left to the
     hardware watchdog U-Boot arms for a trial boot (whether the kernel kicks
     it while the flag is 0 is not known yet: [Testing on a
     stick](#trial-guard-and-watchdog)).
-13. **Daemons** (`inittab`). `odi daemon` and `odi sshd` are respawned by
-    init: the PON link watch with the CDR reset, storm-control re-assertion
-    after OMCI provisioning (the Calix case, [calix-axos.md](calix-axos.md)),
-    the `apply --confirm` deadline, restarting `omci_app` if it dies;
-    dropbear in the foreground, key-only.
-14. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
+14. **Daemons** (`inittab`). `odi daemon` and `odi sshd` are respawned by
+    init: the log ring and remote syslog, NTP, the PON link watch with the
+    CDR reset, storm-control re-assertion after OMCI provisioning (the Calix
+    case, [calix-axos.md](calix-axos.md)), the `apply --confirm` deadline,
+    restarting `omci_app` if it dies; dropbear in the foreground, key-only.
+15. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
     (decided: physical access to the serial pins is already full control).
 
 ### odi init and odi daemon
@@ -496,6 +505,7 @@ The interface the image follows (`fw/image` builds it):
 ::respawn:/bin/odi daemon
 ::respawn:/bin/odi sshd
 ttyS0::respawn:-/bin/sh
+::shutdown:/bin/odi clock save
 
 # /etc/init.d/rcS: base system (step 1), then
 /bin/odi init
@@ -513,12 +523,14 @@ ttyS0::respawn:-/bin/sh
 | `/etc/version` | the image version (`flash` shim, generic OLT mode) |
 | `/etc/odi/authorized_keys` | baked-in keys |
 | `/.ssh/authorized_keys` | link to `/var/run/odi/authorized_keys` (root's home is `/`) |
+| `/etc/resolv.conf` | link to `/var/run/odi/resolv.conf`, which `odi daemon` writes ([DNS](#dns)) |
 | `/etc/passwd` | `root:*:0:0::/:/bin/sh`: no password login anywhere; the console shell is spawned without `login`, dropbear is key-only |
 | `/var/run` | must exist (rcS); `odi init` creates `/var/config` (the mount point) and `/var/run/odi` |
 
 - **`odi init`** prints one `odi init: <step>` line per step and each failure
   under it, and ends with `odi init: done, N failures`; rcS keeps the output
-  in `/var/log/odi-init.log` and then copies it to the console. Exit status 0 when
+  in `/var/log/odi-init.log` and then copies it to the console (each line also
+  goes to the kernel log, so `odi log` has it too). Exit status 0 when
   nothing failed, 1 otherwise; rcS carries on either way (SSH must come up).
   It writes that status to `/var/run/odi/init-done` as it exits; on a trial
   boot the guard reboots within one check (5 s) when the status is not 0, or
@@ -526,9 +538,10 @@ ttyS0::respawn:-/bin/sh
   A reboot-class trial still unconfirmed at boot is undone before anything
   is applied (the old `odi.toml` comes back); the trial deadline itself is
   `odi daemon`'s.
-- **`odi daemon`** runs until `SIGTERM`; it logs to the kernel log (`odi
-  daemon --foreground` logs to stderr, `--passes N` runs N passes without
-  sleeping, for tests). It refuses to start if another one runs
+- **`odi daemon`** runs until `SIGTERM`; its lines go to the log ring
+  ([Logging and time](#logging-and-time); `odi daemon --foreground` also
+  prints them on stderr, `--passes N` runs N passes without sleeping, for
+  tests). It refuses to start if another one runs
   (`/var/run/odi/daemon.pid`). Everything runs under the same lock as the
   CLI, so a pass is skipped while a command holds it.
 - **`odi sshd`** execs `dropbear -F -E -s -p <ssh.port> -r
@@ -544,29 +557,208 @@ where the image owns it.
 
 #### odi daemon
 
-One process, one thread, a loop with a 1-second pass:
+One process, one thread, a `poll()` loop with a 1-second pass:
 
 | Every | Does |
 |---|---|
-| 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode |
+| always | log lines in from `/dev/log`, `/proc/kmsg` and `omci_app`'s FIFO, out to `log.targets`; DNS and NTP replies |
+| 1 s | an NTP query that is due, DNS timeouts |
+| 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode; a PON state change is logged with `[gpon@1187710599 state=... prev=...]` |
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
 | 10 s | storm-control port enables differ from the config → re-asserted (`switch.enforce_storm_control`) |
 | 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
-| 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to syslog and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
-| between passes | the SNMP agent and [`/metrics`](#prometheus-metrics): the 1-second sleep is a `poll` on their sockets, answering requests from the snapshot |
+| 60 s | the fake-hwclock: the clock saved if a day has passed ([No RTC](#no-rtc-what-the-clock-says)) |
+| 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to the log and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
+| always | the SNMP agent and [`/metrics`](#prometheus-metrics): their sockets are in the same `poll`, requests are answered from the snapshot |
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
-250 KB (text 233 KB, data 7 KB, `.bss` 437 KB of which the daemon touches
-only the config and file buffers; the 64 KB firmware buffers and the 32 KB
-U-Boot environment copies stay untouched). A host build of the same code,
-run as `odi daemon --foreground` with every pass active, has 112 KB
-anonymous memory (80 KB `.bss`, 8 KB data, 8 KB heap, 16 KB stack) next to
-its text; expect about 100 KB of private memory on the stick plus the text
-pages in use, which are shared with the page cache. `VmRSS` on a stick is
-the real figure ([Verify](#verify-on-a-stick)).
+296 KB (text 285 KB, data 8 KB, `.bss` 465 KB of which the daemon touches
+only the config, log, DNS, SNMP and file buffers; the 64 KB firmware
+buffers and the 32 KB U-Boot environment copies stay untouched). Logging,
+NTP and DNS added 46 KB to the binary. A host build of the same code
+(`-Os`, glibc), run as `odi daemon --foreground`, has 196 KB anonymous
+memory, 24 KB more than before logging, NTP and DNS, next to its text; the log ring adds its
+`log.ring_kb` (16 KB) of RAM-file pages, counted once for the daemon and any
+`odi log`. Expect about 130 KB of private memory on the stick plus the ring
+and the text pages in use, which are shared with the page cache. `VmRSS` on
+a stick is the real figure ([Verify](#verify-on-a-stick)).
+
+## Logging and time
+
+The stock `syslogd -C64` and `klogd` are gone. `odi daemon` reads `/dev/log`
+and `/proc/kmsg` itself, keeps every line in one ring in RAM, sends lines to
+remote syslog servers, keeps the clock with SNTP and resolves the host names
+those need. All of it is in the one daemon process: no extra programs, no
+threads, nothing blocks its loop.
+
+### The log ring
+
+| Source | Facility | Severity | APP-NAME | PROCID |
+|---|---|---|---|---|
+| `/proc/kmsg`: the kernel | `kern` | the printk level (0 emerg .. 7 debug; a line without one: 4, the kernel's default) | `kernel` | `-` |
+| `/proc/kmsg`: lines odi wrote to `/dev/kmsg` (`odi init`, the trial guard, the `nv` shim; they start with `odi`) | `daemon` | the level odi gave (`odi init`: info, failures err) | `odi` | `-` |
+| `omci_app`'s stdout and stderr | `daemon` | info (it prints no levels) | `omci_app` | its pid |
+| `/dev/log`: `syslog(3)` (dropbear, busybox tools) and odi's commands | as sent | as sent | the tag | the pid |
+| `odi daemon`'s own lines and events | `daemon` | per event | `odi` | the daemon's pid |
+
+`/proc/kmsg` hands out each line once, to the daemon; `dmesg` still shows
+the kernel's buffer. Lines from before the daemon started (the kernel's boot
+and `odi init`, which runs first) are in that buffer and arrive with their
+printk timestamp turned into uptime. `omci_app` writes into a FIFO,
+`/var/run/odi/omci-out`, opened non-blocking: while the daemon is gone the
+pipe (64 KiB) fills and `omci_app`'s writes fail instead of stalling it.
+
+The ring is `/var/run/odi/log`, `log.ring_kb` KiB (default 16; 4, 8, 16, 32
+or 64), on the RAM file system: nothing is ever written to flash. The daemon
+maps the file shared and writes records into it; `odi log` maps the same file
+read-only. A file instead of a socket the daemon serves:
+
+- no server code in a single-threaded daemon, and a slow or stuck `odi log
+  -f` can't stall it or make it buffer;
+- the ring outlives a daemon restart (init respawns it; the lines before the
+  crash are still there, which is when they matter);
+- the pages are counted once: the file is the ring.
+
+The cost is that `odi log -f` polls (every 250 ms). The writer drops whole
+records from the oldest end before it overwrites them and publishes the new
+end last; a reader that copied a record checks the oldest end has not passed
+it, so it never shows a torn line (the stick has one CPU). A new `log.ring_kb`
+re-makes the file, keeping the newest lines that fit.
+
+`odi log` prints the ring, oldest first; `-n N` the last N lines; `-f` keeps
+following. The time column says how far to trust the clock:
+
+```
+[    1.500] kern.err kernel: eth0: link down
+~2026-12-15 09:58:02 [   21.034] daemon.info odi[412]: odi daemon: started
+2026-12-16 10:00:00 daemon.notice odi[412]: [ntp@1187710599 server="ntp.example:123" addr="192.0.2.1" offset="+0.003125" delay="0.001020" stratum="2" action="step"] first sync: clock stepped by +0.003125 s (ntp.example:123)
+```
+
+Uptime only (`[seconds]`): the clock is still 1970. `~` and uptime: the clock
+was restored from the fake-hwclock file, an estimate. A plain date: NTP
+synced, UTC.
+
+### Remote syslog
+
+`log.targets` lists up to four servers as `host[:port]` (UDP; port 514 if
+not given; a host name goes through [DNS](#dns)). `log.format` is `rfc5424`
+(the default; RFC 5424 over UDP as RFC 5426 has it) or `rfc3164`. `log.level`
+is the least severe level sent (default `info`; the ring keeps everything).
+`log.hostname` is the HOSTNAME field (default: `identity.gpon_sn`, else
+`odi`). All are live.
+
+```
+<29>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gpon [gpon@1187710599 state="O2" prev="O5"] PON state O5 operation -> O2 standby
+<3>1 - ODI01234567 kernel - - [timeQuality tzKnown="1" isSynced="0"][meta sysUpTime="150"] eth0: link down
+<29>Dec 16 10:00:00 ODI01234567 odi[412]: PON state O5 operation -> O2 standby [gpon@1187710599 state="O2" prev="O5"]
+```
+
+- **Before the first sync** an RFC 5424 line has the nil TIMESTAMP `-` and
+  carries `[timeQuality tzKnown="1" isSynced="0"][meta sysUpTime="<1/100
+  s>"]` (RFC 5424 7.1 and 7.3.2), also when the clock was restored: a
+  restored time is a guess. RFC 3164 has no nil timestamp, so the clock's
+  value goes out and the message starts with `[<uptime>]`.
+- **odi's events** carry structured data, each SD-ID `<name>@1187710599`
+  ([Decisions](#decisions)): `[gpon@1187710599 state prev]` for each PON
+  state change (notice when O5 is entered or left, else info),
+  `[ntp@1187710599 server addr offset delay stratum action]` for each sync,
+  `[ntp@1187710599 error]` for a round in which no server answered
+  (warning). Other daemon lines are plain.
+  `odi_log(severity, msgid, sd, fmt, ...)` is the call; outside the daemon it
+  sends the line to `/dev/log`.
+- **Each target has its own place in the ring** and is sent what follows it,
+  at most 64 lines per target per round. A target that resolves late still
+  gets the boot; one that can't be reached loses only what the ring
+  overwrites; a restarted daemon starts at the end, so nothing goes twice.
+- A datagram is at most 1023 bytes (the message 480).
+- **UDP only.** TCP (RFC 6587) needs a send queue per target in RAM,
+  connection and reconnect handling and framing; the ring already covers a
+  receiver that is away for a while. Not done.
+
+### NTP
+
+An SNTP client (RFC 4330) in the daemon. `ntp.servers`: up to four
+`host[:port]` (port 123), tried in turn; empty (the default) means no NTP.
+`ntp.interval`: minutes between syncs (default 30). `ntp.step_ms`: the offset
+above which the clock is stepped (default 128, ntpd's step threshold).
+
+- The first sync of a boot always steps (the clock is 1970, or the restored
+  guess). After that an offset above `ntp.step_ms` steps and a smaller one is
+  slewed with `adjtime()` (at most 0.5 ms per second on Linux).
+- One query in flight, 2 s to answer. A failed server moves on to the next at
+  the next pass; a round in which none answered waits 16 s, 32 s, ... up to
+  the interval (5 minutes at most until the first sync).
+- A reply must come from the server's address and port to our random source
+  port (a connected socket), echo the transmit timestamp we sent (whose low
+  bits are random), be a server reply of version 1-4 from a synchronised
+  server with stratum 1-15, non-zero timestamps, and root delay / 2 + root
+  dispersion under 16 s. A kiss-o'-death moves on to the next server.
+  Anything else is ignored or counts as that server failing.
+- NTP timestamps are read with the era by their top bit: right from 1968 to
+  2104, through the 2036 rollover.
+- The state is in `/var/run/odi/time`; `odi show time` prints it:
+
+```
+clock       2026-12-16 10:04:11 UTC
+state       synced
+server      ntp.example:123 (192.0.2.1)
+offset      +0.003125 s, stepped
+last sync   2026-12-16 10:00:00 UTC, 4 min ago
+next        in 25 min
+```
+
+With the clock only restored: `state       restored, not synced (saved time
+...)`; with neither: `not synced: no RTC and no saved time, it started at
+1970`; a failure adds `error       no reply (2 failed rounds)`.
+
+### No RTC: what the clock says
+
+The stick has no battery-backed clock: at power-on it is 1970. `odi init`
+restores the fake-hwclock right after mounting the config partition (boot
+step 4), before it loads the config and starts `omci_app`, and marks the
+clock restored but not synced. RFC 5424 lines keep the nil timestamp until
+the first real sync, and `odi log` marks them `~`.
+
+`/var/config/odi.clock` holds the time in decimal seconds. It is written:
+
+- at every orderly reboot: the reboots odi makes (the trial guard, a confirm
+  rollback) save before they reboot, and busybox `reboot` and `poweroff` run
+  `odi clock save` from inittab's `::shutdown` (after `odi system firmware
+  install` the owner reboots that way);
+- while running, at most once a day: when the clock is synced or restored,
+  and the file's time is a day or more behind it (or ahead of a synced
+  clock, which is corrected once);
+- never from a 1970 clock, and never with the same value (the write is
+  skipped). Each write is atomic (temporary file, `fsync`, `rename`).
+
+That is one small JFFS2 write a day plus one per reboot. A time outside
+2020-2100 in the file is ignored, and the restore never steps the clock back.
+
+### DNS
+
+NTP servers and syslog targets may be host names (SNMP trap receivers are
+IPv4 addresses for now), and `getaddrinfo()` would block the daemon's loop, so the
+daemon has its own A-record client (IPv4 only).
+
+- Resolvers: `management.dns` (up to three `IPv4[:port]`), else
+  `management.gateway`.
+- Each query goes out on its own UDP socket, bound to a random source port
+  and connected to the resolver (the kernel drops datagrams from anyone
+  else), with a random 16-bit ID. An answer must echo the ID and the
+  question, be a reply to a standard query, and stay within the packet
+  (compression pointers bounded, at most 16 jumps); anything else is
+  ignored and the query keeps waiting.
+- 2 s per attempt, each resolver up to twice; NXDOMAIN or no address ends it
+  at once. Answers are cached for their TTL, clamped to 60 s .. 1 hour; when
+  a refresh fails the last good address is kept; failures back off from 10 s
+  to 5 minutes.
+- `/etc/resolv.conf` links to `/var/run/odi/resolv.conf`, which the daemon
+  writes with the resolvers on port 53, for busybox `nslookup` and `ping`.
+- `odi show dns` lists the resolvers; `odi show dns <name>` resolves once
+  (3 s at most), for a command or a check.
 
 ## Config model
 
@@ -639,7 +831,8 @@ flow_control = "auto"      # auto|on|off; when another host key forces, auto = a
 [management]               # live + confirm
 address = "192.168.1.1/24"
 vlan = 0                   # 0 = untagged on br0
-gateway = ""               # optional, for NTP/syslog
+gateway = ""               # optional; the DNS resolver if dns is empty
+dns = []                   # live; resolvers for odi's host names, IPv4[:port]
 
 [ssh]
 port = 22                  # reboot + confirm
@@ -672,6 +865,18 @@ sys_contact = ""
 trap_receivers = []        # "a.b.c.d" or "a.b.c.d:port" (162), up to 4
 trap_repeat = 300          # s between repeats of a still-active trap; 0 = never
 rx_power_low = ""          # dBm, e.g. "-28"; empty = no rxPowerLow
+
+[log]                      # live; odi daemon
+ring_kb = 16               # the log ring in RAM: 4, 8, 16, 32 or 64 KiB
+targets = []               # remote syslog over UDP: host[:port], 514 if not given
+format = "rfc5424"         # rfc5424|rfc3164
+level = "info"             # the least severe level sent
+hostname = ""              # HOSTNAME; empty = identity.gpon_sn, else "odi"
+
+[ntp]                      # live; odi daemon
+servers = []               # host[:port]; empty = no NTP
+interval = 30              # minutes between syncs
+step_ms = 128              # step above this offset, slew below
 
 [metrics]                  # live; odi daemon
 enable = false             # Prometheus /metrics, plain HTTP
@@ -745,6 +950,9 @@ calls above. v1 = exposed in the first release.
 | `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
 | `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` (RG LAN interface: Todo) | live + confirm | yes |
 | `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
+| `management.dns` | — | odi's DNS client, `/etc/resolv.conf` | live | yes |
+| `log.ring_kb`, `targets`, `format`, `level`, `hostname` | (`syslogd -C64`) | `odi daemon` | live | yes |
+| `ntp.servers`, `interval`, `step_ms` | `NTP_*` (stock never ran it on this image) | `odi daemon` | live | yes |
 | `switch.storm_control` | (`Init_rg_api` defaults) | shared meter, `stormControlEnable`, per-port calls | live | yes |
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
 | `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` | live | yes |
@@ -769,8 +977,9 @@ calls above. v1 = exposed in the first release.
 | `PON_MODE`, `PON_DETECT_ENABLE`, `FIBER_MODE` | | always GPON, detection off | — | fixed |
 | `DEVICE_TYPE` | | always bridge | — | fixed |
 
-Not exposed at all: everything WAN, DHCP, DNS, PPP, NAT, firewall, Wi-Fi, VoIP,
-TR-069 ACS, web users, EPON.
+Not exposed at all: everything WAN, DHCP, a DNS service (odi only resolves
+its own host names), PPP, NAT, firewall, Wi-Fi, VoIP, TR-069 ACS, web users,
+EPON.
 
 ## CLI
 
@@ -778,8 +987,10 @@ Every command and key, generated from `odi` itself:
 [odi-reference.md](odi-reference.md).
 
 ```
-odi show [status|identity|pon|optics|omci]
+odi show [status|identity|pon|optics|omci|time]
 odi show counters [lan|pon] [--all] [--clear]
+odi show dns [<name>]               # the resolvers; resolve a name once
+odi log [-f] [-n <lines>]           # the log ring
 odi set <key> <value>...            # edit pending; several values for a list
 odi unset <key>                     # back to the default, in pending
 odi config diff [applied|startup]   # what pending (or applied) changes
@@ -798,6 +1009,7 @@ odi system firmware install --manifest <rootfs.bin.manifest> [<image>]   # stdin
 odi system firmware install --commit
 odi system firmware status
 odi init | daemon | sshd            # run by the image's init
+odi clock save                      # inittab at shutdown: the fake-hwclock
 flash get|set|all|default ...       # as /bin/flash: the shim
 ```
 
@@ -850,7 +1062,7 @@ The stick fails loudly. The host it sits in can read the optics over the SFP
 I²C bus ([DOM to the host](#dom-to-the-host)), but nothing outside the stick
 sees the GPON side: the ONU state, the PON alarms, whether the OMCI stack
 runs. `odi daemon` watches them every second, turns every failure and
-recovery into an event that goes to syslog and, with `[snmp]` set up, to
+recovery into an event that goes to the log and, with `[snmp]` set up, to
 SNMPv2c trap receivers, and answers SNMPv2c read requests for the same
 state. It all runs inside the daemon: no extra process, no thread, no exec.
 
@@ -874,14 +1086,13 @@ condition as it was: a failed read is never a recovery. Dying gasp, rogue
 ONU and PLOAM disable have no RTDRV status call among the ones decoded;
 TX too long is the rogue symptom the alarm call has.
 
-Every event is one syslog message (facility daemon, severity crit for a
-failure, err for an alarm, notice for a recovery), with its data as
-RFC 5424 SD parameters, e.g.
-`odi[123]: GPON down: the ONU is in O1, not O5 [gponDown state="1" since="0"]`.
-All of them go through one function (`event_log`, one datagram to
-`/dev/log`) that the daemon's own log will replace once it owns `/dev/log`;
-until then nothing reads `/dev/log` on the image, and each event is also
-written to the daemon's log, the kernel log.
+Every event is one log line ([Logging and time](#logging-and-time);
+facility daemon, severity crit for a failure, err for an alarm, notice for
+a recovery) through `odi_log`: in the log ring and sent to `log.targets`,
+with the event's name as MSGID, `<name>@1187710599` as SD-ID and its data
+as SD parameters,
+e.g. `<26>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gponDown
+[gponDown@1187710599 state="1" since="0"] GPON down: the ONU is in O1, not O5`.
 
 **Todo**: a trial boot the [trial guard](#the-trial-guard) rolls back reboots
 into the committed bank before anything can be sent, and its state is in
@@ -985,8 +1196,8 @@ action an hour, not a storm. Only O5 ends an episode: it logs the recovery
 O7 are the fibre's or the OLT's problem (and the
 [link drop's](#host-link-drop)): no action is taken there, the stall timer
 starts again on the next O2..O4, and the backoff of an episode with
-actions carries on. Each action is an `odiPonRecovery` trap and an event in syslog
-(`ponRecovery`, severity err).
+actions carries on. Each action is an `odiPonRecovery` trap and an event in the log
+(`ponRecovery`, severity err, `[ponRecovery@1187710599 action attempt state next]`).
 
 Nothing is done while a recovery could hurt: not while `identity.gpon_sn`
 is empty, not during a MAC trial (`config apply --confirm`), not while the
@@ -1513,6 +1724,123 @@ Report the time from power-on to that reboot.
 it happens, the stick reboots within 5 s of `odi init`'s last line and the
 console shows `odi: trial guard: odi init exited with status 1`.
 
+### Logging, NTP and DNS
+
+Needs the new firmware booted and a host on the management network that can
+receive syslog (Grafana Alloy, rsyslog, or `nc -ul 5514` for a quick look).
+None of it reboots the stick except check 6. Wrap calls in `timeout` as
+above. In the commands, `192.0.2.10` stands for that host and `ntp.example`
+for an NTP server the stick can reach: put in your own.
+
+Settled from the binaries (the 2IY3 V1.1.4 and 2C3 V1.0 rootfs dumps, and
+the busybox source the image builds), so not tested here:
+
+- **`omci_app` writes with stdio**: `fprintf`, `fputs` and `putchar` on
+  stdout and stderr, in both builds. Neither it nor the libraries it loads
+  (`libomci_*`, `libpr`, `librtk`) imports `syslog`, `setvbuf` or `fcntl`.
+  So its fds 1 and 2 keep the `O_NONBLOCK` odi opens the FIFO with: when
+  `odi daemon` is down, a full pipe makes its writes fail with `EAGAIN`
+  instead of stalling it. uClibc 0.9.30.3, the stick's libc, line-buffers
+  stdout only on a tty. On the FIFO, stdout lines therefore arrive in
+  bursts, whenever `omci_app` flushes (it imports `fflush`) or its buffer
+  fills; stderr lines arrive at once.
+- **`omci_app` can log to a file instead**: its `dup2` sits with the
+  log-to-file code in `libomci_mib` (`logFileName`, "Open logfile %s
+  fail"), which `omcicli` turns on and which is off by default. With it on,
+  the output goes to that file and not to the ring.
+- **`reboot` and `poweroff` save the clock first.** BusyBox 1.38.0's applets
+  signal init. Init then runs the `::shutdown:` lines in order, waiting for
+  each, before it sends SIGTERM to anything
+  (`run_shutdown_and_kill_processes`, init/init.c). So `odi clock save`
+  runs while the config partition is mounted and `odi daemon` is still up,
+  then `sync`, then `umount -a -r`.
+
+Only a stick can show these, and why:
+
+- **The `/proc/kmsg` line format** (check 1). The kernel images (k0/k1) are
+  not in the dumps, so whether `CONFIG_PRINTK_TIME` adds `[   12.345678]`
+  to each line is unknown. `log_parse_kmsg` takes lines with and without
+  it (unit-tested), so check 1 only reports which.
+- **How often `omci_app` flushes stdout** (check 2). That depends on where
+  its code calls `fflush`, which takes a disassembly to find; on a stick
+  the timing shows it at once.
+- **Kernel time keeping and the network**: `adjtime` slewing on this
+  kernel, real NTP servers and syslog collectors (checks 3 to 5), and a
+  JFFS2 write finishing during shutdown (check 6).
+
+**1. The ring.** `odi log -n 30` replaces stock `logread`. Expected: the
+kernel's boot lines (`kern.*`, uptime in brackets), `odi init`'s lines
+(`daemon.info odi: odi init: ...`), `odi daemon: started`, dropbear's lines
+for your login. `dmesg | tail` still shows the kernel's lines. Then
+
+```
+timeout 20 odi log -f &
+logger -t probe hello
+```
+
+shows `user.notice probe: hello` within a second (busybox `logger` sends to
+`/dev/log`). `ls -l /var/run/odi/log`:
+16384 + 32 bytes. Report anything in `odi log` that looks garbled or cut.
+
+**2. `omci_app` output.** `odi log | grep omci_app` shows what it printed
+(registration, MIB, OLT messages) with its pid. Then `ls -l
+/proc/$(pidof omci_app)/fd/1`: `pipe:[...]` (the FIFO). Report whether its
+lines come one by one or in bursts (buffered stdout, see above) and whether
+the PON still reaches O5 as before.
+
+**3. Remote syslog.**
+
+```
+odi set log.targets 192.0.2.10:5514
+odi config apply
+logger -t probe to-the-collector
+```
+
+On the host the line arrives as `<13>1 2026-... <hostname> probe <pid> - -
+to-the-collector`, or with `-` as the time and `[timeQuality ...]` before
+NTP synced. A collector that parses RFC 5424 shows hostname, app and pid in
+their own fields. `odi set log.format rfc3164` and apply: `<13>Dec 16
+10:00:00 <hostname> probe[<pid>]: ...`. Report the collector's view of one
+line of each. Pull the stick's fibre and plug it back: two `gpon` lines with
+`[gpon@1187710599 state="O1" prev="O5"]` and back.
+
+**4. NTP.**
+
+```
+odi set ntp.servers ntp.example
+odi config apply
+sleep 10; odi show time
+```
+
+Expected: `state synced`, the server with its address, `offset ... s,
+stepped`, `last sync` a few seconds ago, and `date -u` right to the second.
+`odi log | grep ntp` has `first sync: clock stepped by ...`. Leave it for an
+hour and run `odi show time` again: the offset now small and `slewed`, the
+next sync in under 30 min. Report both outputs. Then set
+`ntp.servers 192.0.2.99` (no NTP server there) and apply: within a few
+minutes `error no reply (N failed rounds)` and the retry interval growing;
+the clock keeps its time.
+
+**5. DNS.** `odi show dns` lists `management.dns`, or the gateway. `odi show
+dns ntp.example`: an address within 3 s (`nx.invalid`: `NXDOMAIN`).
+`cat /etc/resolv.conf` lists the same resolvers, and `nslookup ntp.example`
+works. With a host name in `log.targets` the line in check 3 still arrives.
+
+**6. Fake-hwclock.** After check 4 the clock is synced. Run `reboot` (busybox
+reboot runs `odi clock save` at shutdown) and after the boot:
+
+```
+cat /var/config/odi.clock; date -u; odi show time; odi log | head -20
+```
+
+Expected: `odi.clock` holds the time of the reboot in seconds,
+`date -u` is that time plus the boot (not 1970), `odi show time` says
+`restored, not synced` until NTP answers, `odi init: clock restored to ...`
+is among the first lines, and lines from before the sync are marked `~` in
+`odi log` and carry `-` as the time at the collector. Then power-cycle the
+stick (no orderly shutdown): the clock comes back to the last save (the
+reboot, or the daily save), which is older; NTP corrects it.
+
 ### SNMP, traps and the host link drop
 
 This needs the new firmware running, a machine on the management network
@@ -1568,7 +1896,7 @@ los(1)` (perhaps `lof` too) and `odiRxPowerLow`; after putting it back and
 ranging: `odiAlarmCleared`, `odiRxPowerNormal`, `odiGponUp`. On the stick,
 `cat /proc/kmsg` in the background (see
 [diagnostics](diagnostics.md)) shows the same events as lines like
-`GPON down: the ONU is in O1, not O5 [gponDown state="1" since="0"]`.
+`GPON down: the ONU is in O1, not O5 [gponDown@1187710599 state="1" since="0"]`.
 Report what arrived and how many seconds after the pull.
 
 **5. The host link drop.** Only with someone at the router, and the user's
@@ -1612,7 +1940,7 @@ It is off by default; turn it on with `odi set pon.recovery.enable true;
 odi config apply`. `odi show pon` must then show `recovery   idle; 0
 actions since odi daemon started` in O5. If a stick is ever seen stuck in O2..O4 for minutes,
 don't power-cycle it: wait for `pon.recovery.stall` (300 s), then report
-`odi show pon` and the `ponRecovery` lines of `/proc/kmsg`; whether the
+`odi show pon` and the `ponRecovery` lines of `odi log`; whether the
 ONU reached O5 after the `omci_app` restart, after the PON reset, or not
 at all is the evidence for the unverified PON reset.
 
@@ -1701,6 +2029,25 @@ Settled by the owner (PON health):
 19. **`/metrics` listens on port 9100** (`metrics.port`), Prometheus'
     usual node port ([Prometheus /metrics](#prometheus-metrics)).
 
+Settled for the trial guard, logging and time:
+
+20. **A trial whose `odi init` fails, for any reason, is not kept**: the
+    guard reboots to the committed bank ([The trial guard](#the-trial-guard)).
+21. **Keeping a bank stays a deliberate `odi system firmware install
+    --commit`**: a healthy trial is never committed on its own.
+22. **odi's SD-IDs are `<name>@1187710599`** (`[gponDown@1187710599 ...]`,
+    `[ntp@1187710599 ...]`): RFC 5424 6.3.2 reserves an SD-ID without an
+    `@` for names IANA registers (`timeQuality`, `meta`), so a private one
+    takes the form `name@<private enterprise number>`, and 1187710599 is
+    odi's enterprise number (decision 10, the ODI-MIB's root): the trap and
+    the log line name an event in the same space.
+23. **NTP is off until a server is set**: `ntp.servers` is empty by
+    default. No public pool is baked in; the clock is the fake-hwclock until
+    the owner names a server ([Logging and time](#logging-and-time)).
+24. **Syslog goes over UDP only**, no TCP (RFC 6587): the log ring already
+    covers a receiver that is away for a while, and TCP would need a send
+    queue per target and connection handling in RAM.
+
 ## Building
 
 [fw/README.md](../fw/README.md) describes the build: `fw/build.sh` builds
@@ -1713,4 +2060,6 @@ built them: they are never published or committed ([Decisions](#decisions)).
 `make -C fw/odi test` builds `odi` against a fake backend and runs the unit
 and CLI tests under ASan and UBSan on the host; `tests/boot.sh` runs `odi
 init`, `odi daemon`, the `flash` shim, `odi import` and `odi system firmware`
-on a fake root with fake MTD files.
+on a fake root with fake MTD files; `tests/lognet.sh` runs the daemon against
+fake NTP, DNS and syslog servers (`tests/fakenet.py`) and checks the lines
+that reach the collector.

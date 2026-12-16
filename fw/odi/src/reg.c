@@ -18,6 +18,10 @@ const char *const en_sds_mode[] = { "1000base-x", "sgmii-mac", "sgmii-force", "m
 				    "mode5",      "mode6",     NULL };
 static const int sds_values[] = { 1, 3, 7, 4, 5, 6 };
 const char *const en_storm_unit[] = { "pps", "kbps", NULL };
+const char *const en_log_format[] = { "rfc5424", "rfc3164", NULL };
+/* syslog severities, 0..7 */
+const char *const en_log_level[] = { "emerg",  "alert", "crit",  "err", "warning",
+				     "notice", "info",  "debug", NULL };
 /* in RT_LIMACT_* order */
 const char *const en_limit_action[] = { "forward", "drop", "trap", NULL };
 /* "chip": odi leaves the chip's own value (read at boot) */
@@ -203,6 +207,79 @@ int chk_ssh_key(const char *s, char *m, size_t cap)
 			return msg(m, cap, "the key body is not base64");
 	if (n < 16)
 		return msg(m, cap, "the key body is missing or too short");
+	return 0;
+}
+
+/* A DNS name (letters, digits, hyphens; dot-separated labels of 1..63)
+ * or an IPv4 address. */
+int chk_hostname(const char *s, char *m, size_t cap)
+{
+	size_t n = strlen(s), lab = 0;
+
+	if (!n || n > 253)
+		return msg(m, cap, "must be a host name or an IPv4 address");
+	for (; *s; s++) {
+		if (*s == '.') {
+			if (!lab)
+				return msg(m, cap, "empty label in the host name");
+			lab = 0;
+		} else if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') ||
+			   (*s >= '0' && *s <= '9') || *s == '-') {
+			if (++lab > 63)
+				return msg(m, cap, "a host name label is longer than 63");
+		} else {
+			return msg(m, cap, "a host name has only letters, digits, hyphens and dots");
+		}
+	}
+	return lab ? 0 : msg(m, cap, "empty label in the host name");
+}
+
+int chk_hostname_or_empty(const char *s, char *m, size_t cap)
+{
+	return *s ? chk_hostname(s, m, cap) : 0;
+}
+
+int parse_host_port(const char *s, char *host, size_t hcap, unsigned *port)
+{
+	const char *c = strchr(s, ':');
+	size_t n = c ? (size_t)(c - s) : strlen(s);
+	char e[8];
+
+	if (n >= hcap)
+		return -1;
+	memcpy(host, s, n);
+	host[n] = 0;
+	if (chk_hostname(host, e, sizeof(e)))
+		return -1;
+	if (c) {
+		char *end;
+		long p = strtol(c + 1, &end, 10);
+
+		if (c[1] < '1' || c[1] > '9' || *end || p > 65535)
+			return -1;
+		*port = (unsigned)p;
+	}
+	return 0;
+}
+
+int chk_host_port(const char *s, char *m, size_t cap)
+{
+	char h[256];
+	unsigned p = 0;
+
+	if (parse_host_port(s, h, sizeof(h), &p))
+		return msg(m, cap, "must be host[:port], e.g. ntp.example.org or 192.0.2.1:123");
+	return 0;
+}
+
+int chk_ipv4_port(const char *s, char *m, size_t cap)
+{
+	char h[256];
+	unsigned long a;
+	unsigned p = 0;
+
+	if (parse_host_port(s, h, sizeof(h), &p) || parse_ipv4(h, &a))
+		return msg(m, cap, "must be an IPv4 address, optionally with :port");
 	return 0;
 }
 
@@ -414,6 +491,8 @@ const struct key reg_keys[] = {
 	  "management VLAN; 0 = untagged on br0"),
 	S("management.gateway", AC_LIVE, BK_MGMT, 0, 15, chk_ipv4_or_empty, "\"\"",
 	  "default gateway (optional)"),
+	L("management.dns", AC_LIVE, BK_DAEMON, 0, 0, 3, 21, chk_ipv4_port, "[]",
+	  "DNS resolvers for odi's host names (IPv4[:port]); empty = management.gateway"),
 
 	I("ssh.port", AC_REBOOT, BK_BOOT, KF_CONFIRM, 1, 65535, "22", "dropbear port"),
 	L("ssh.authorized_keys", AC_LIVE, BK_SSHKEYS, KF_CONFIRM, 0, 16, 1024, chk_ssh_key, "[]",
@@ -479,6 +558,23 @@ const struct key reg_keys[] = {
 	  "seconds between repeats of a trap whose condition is still active; 0 = never"),
 	S("snmp.rx_power_low", AC_LIVE, BK_DAEMON, 0, 5, chk_dbm, "\"\"",
 	  "optical RX power (dBm) below which rxPowerLow is raised; empty = off"),
+
+	I("log.ring_kb", AC_LIVE, BK_DAEMON, 0, 4, 64, "16",
+	  "the log ring in RAM, KiB (4, 8, 16, 32 or 64); never written to flash"),
+	L("log.targets", AC_LIVE, BK_DAEMON, 0, 0, 4, 80, chk_host_port, "[]",
+	  "remote syslog over UDP: host[:port], port 514 if not given"),
+	E("log.format", AC_LIVE, BK_DAEMON, 0, en_log_format, "\"rfc5424\"", "remote syslog format"),
+	E("log.level", AC_LIVE, BK_DAEMON, 0, en_log_level, "\"info\"",
+	  "the least severe level sent to log.targets (the ring keeps all)"),
+	S("log.hostname", AC_LIVE, BK_DAEMON, 0, 63, chk_hostname_or_empty, "\"\"",
+	  "HOSTNAME in remote syslog; empty = identity.gpon_sn, else \"odi\""),
+
+	L("ntp.servers", AC_LIVE, BK_DAEMON, 0, 0, 4, 80, chk_host_port, "[]",
+	  "SNTP servers, host[:port], tried in turn; empty = no NTP"),
+	I("ntp.interval", AC_LIVE, BK_DAEMON, 0, 1, 1440, "30",
+	  "minutes between syncs after the first"),
+	I("ntp.step_ms", AC_LIVE, BK_DAEMON, 0, 1, 3600000, "128",
+	  "a larger offset steps the clock, a smaller one is slewed with adjtime"),
 
 	B("metrics.enable", AC_LIVE, BK_DAEMON, 0, "false",
 	  "Prometheus /metrics over plain HTTP in odi daemon (read-only)"),

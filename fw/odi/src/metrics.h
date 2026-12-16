@@ -4,7 +4,7 @@
  *
  * http_parse() and metrics_render() are pure functions over buffers
  * (host tests, fuzzing); the rest is the socket, driven by
- * agent_wait()'s poll. */
+ * odi daemon's poll. */
 #ifndef ODI_METRICS_H
 #define ODI_METRICS_H
 

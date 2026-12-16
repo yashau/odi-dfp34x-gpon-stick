@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,9 +11,18 @@
 #include <time.h>
 #include <unistd.h>
 
+static char paths[P_NPATHS][128];
+
+#ifdef ODI_FAKE_HW
+void odi_path_reset(void)
+{
+	memset(paths, 0, sizeof(paths));
+}
+#endif
+
 const char *odi_path(int which)
 {
-	static char p[P_NPATHS][128];
+	char (*p)[128] = paths;
 	static const char *const name[P_NPATHS] = {
 		[P_STARTUP] = "odi.toml",
 		[P_STARTUP_PREV] = "odi.toml.prev",
@@ -35,10 +45,16 @@ const char *odi_path(int which)
 		[P_CFGFAIL] = "config-unmounted",
 		[P_GUARD] = "trial-guard",
 		[P_INITDONE] = "init-done",
+		[P_LOGRING] = "log",
+		[P_TIME] = "time",
+		[P_CLOCK] = "odi.clock",
+		[P_OMCIOUT] = "omci-out",
+		[P_RESOLV] = "resolv.conf",
 		[P_RECOVERY] = "pon-recovery",
 		[P_L2CHIP] = "l2-chip",
 	};
 	const char *dir;
+	int n;
 
 	if (p[which][0])
 		return p[which];
@@ -49,7 +65,7 @@ const char *odi_path(int which)
 	}
 	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV ||
 	    which == P_MARKER || which == P_XML_HS || which == P_XML_CS || which == P_STARTUP_RST ||
-	    which == P_HOSTKEY || which == P_OMCI_MIB || which == P_OMCI_OPT) {
+	    which == P_HOSTKEY || which == P_OMCI_MIB || which == P_OMCI_OPT || which == P_CLOCK) {
 		dir = getenv("ODI_CONFIG_DIR");
 		if (!dir)
 			dir = "/var/config";
@@ -59,9 +75,15 @@ const char *odi_path(int which)
 			dir = "/var/run/odi";
 	}
 	if (which == P_CFGDIR || which == P_RUNDIR)
-		snprintf(p[which], sizeof(p[which]), "%s", dir);
+		n = snprintf(p[which], sizeof(p[which]), "%s", dir);
 	else
-		snprintf(p[which], sizeof(p[which]), "%s/%s", dir, name[which]);
+		n = snprintf(p[which], sizeof(p[which]), "%s/%s", dir, name[which]);
+	if (n < 0 || (size_t)n >= sizeof(p[which])) {
+		/* a cut path names another file: never use it */
+		fprintf(stderr, "odi: path too long (%zu bytes at most): %s\n",
+			sizeof(p[which]) - 1, dir);
+		exit(2);
+	}
 	return p[which];
 }
 
@@ -185,4 +207,119 @@ long long mono_now(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (long long)ts.tv_sec;
+}
+
+void fmt_time(long long sec, int style, char *buf, size_t cap)
+{
+	static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+	time_t s = (time_t)sec;
+	struct tm tm;
+
+	if (!gmtime_r(&s, &tm))
+		memset(&tm, 0, sizeof(tm));
+	if (style == TF_BSD)
+		snprintf(buf, cap, "%.3s %2d %02d:%02d:%02d", mon + (ptrdiff_t)3 * (tm.tm_mon % 12),
+			 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+	else
+		snprintf(buf, cap, "%04d-%02d-%02d%c%02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1,
+			 tm.tm_mday, style == TF_ISO ? 'T' : ' ', tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
+void fmt_secs(long long us, int sign, char *buf, size_t cap)
+{
+	unsigned long long a = us < 0 ? 0ULL - (unsigned long long)us : (unsigned long long)us;
+
+	snprintf(buf, cap, "%s%llu.%06llu",
+		 us < 0 ? "-"
+		 : sign ? "+"
+			: "",
+		 a / 1000000, a % 1000000);
+}
+
+long long mono_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+void rand_bytes(void *buf, size_t n)
+{
+	static unsigned long long x;
+	unsigned char *b = buf;
+	size_t got = 0;
+	int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+
+	if (fd >= 0) {
+		ssize_t r;
+
+		while (got < n && ((r = read(fd, b + got, n - got)) > 0 || (r < 0 && errno == EINTR)))
+			if (r > 0)
+				got += (size_t)r;
+		close(fd);
+	}
+	if (got == n)
+		return;
+	if (!x) {
+		struct timespec ts;
+
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		x = (unsigned long long)ts.tv_nsec ^ ((unsigned long long)getpid() << 32) ^
+		    (unsigned long long)ts.tv_sec;
+	}
+	for (; got < n; got++) { /* xorshift64*, only without /dev/urandom */
+		x ^= x >> 12;
+		x ^= x << 25;
+		x ^= x >> 27;
+		b[got] = (unsigned char)((x * 2685821657736338717ULL) >> 56);
+	}
+}
+
+const char *sys_path(int which)
+{
+	static const char *const env[] = { "ODI_DEVLOG", "ODI_PROCKMSG", "ODI_DEVKMSG" };
+#ifdef ODI_FAKE_HW
+	static const char *const def[] = { "dev-log", "proc-kmsg", "dev-kmsg" };
+	static char p[3][160];
+#else
+	static const char *const def[] = { "/dev/log", "/proc/kmsg", "/dev/kmsg" };
+#endif
+	const char *e = getenv(env[which]);
+
+	if (e)
+		return e;
+#ifdef ODI_FAKE_HW
+	snprintf(p[which], sizeof(p[which]), "%s/%s", odi_path(P_RUNDIR), def[which]);
+	return p[which];
+#else
+	return def[which];
+#endif
+}
+
+void kmsg_line(int level, const char *fmt, ...)
+{
+	const char *path = sys_path(SP_DEVKMSG);
+	char line[512];
+	va_list ap;
+	int n, fd;
+
+	n = snprintf(line, sizeof(line), "<%d>", level & 7);
+	va_start(ap, fmt);
+	vsnprintf(line + n, sizeof(line) - (size_t)n, fmt, ap);
+	va_end(ap);
+	n = (int)strlen(line);
+	if (line[n - 1] != '\n' && n < (int)sizeof(line) - 1)
+		line[n++] = '\n';
+#ifdef ODI_FAKE_HW
+	fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC | O_CREAT, 0600); /* a file in tests */
+#else
+	fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOCTTY);
+#endif
+	if (fd < 0)
+		return;
+	if (write(fd, line, (size_t)n) < 0) {
+		/* nothing else to tell it to */
+	}
+	close(fd);
 }

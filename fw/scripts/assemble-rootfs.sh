@@ -85,6 +85,7 @@ tr -d '\r' < "$KEYS" > "$R/etc/odi/authorized_keys"
 chmod 644 "$R/etc/odi/authorized_keys"
 mkdir -m 700 "$R/.ssh"
 ln -s /var/run/odi/authorized_keys "$R/.ssh/authorized_keys"
+ln -s /var/run/odi/resolv.conf "$R/etc/resolv.conf"   # odi daemon writes it
 
 # 4. Mount points and the stock layout's links.
 mkdir -p "$R/dev" "$R/proc" "$R/sys" "$R/var" "$R/usr"

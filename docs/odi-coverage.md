@@ -193,9 +193,10 @@ logic or stick verification first). Each batch is independent.
    `loop_detect.hw_rldp`. Off by default (see Decisions).
 8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
    `sfp.eeprom.*` (vendor fields the host sees).
-9. **System** (M): `management.extra_addresses`, `system.ntp_servers`,
-   `system.timezone`, `system.syslog_server`; the NTP and syslog keys need
-   BusyBox applets added.
+9. **System** (M): `management.extra_addresses`, `system.timezone`. NTP
+   and remote syslog are done: `odi daemon` has its own SNTP client and
+   syslog forwarding (`[ntp]`, `[log]`; no BusyBox applets), see
+   custom-firmware.md, "Logging and time".
 10. **VLAN** (S once verified): `vlan.mode` values `remote_access` and
     `special_case` (`-iot_vm 2`, `3`), after their effect is known.
 
@@ -225,7 +226,7 @@ part ways:
 | Topic | Decided | Why |
 |---|---|---|
 | Loop detection | implemented, **off** by default (stock ships `LBD_ENABLE=1`) | on a one-port stick it can shut the only LAN port, a lockout |
-| NTP, remote syslog, time zone | keys for all three | log timestamps and off-stick logs are worth two BusyBox applets |
+| NTP, remote syslog, time zone | keys for all three; NTP and syslog live in `odi daemon` (`[ntp]`, `[log]`), no BusyBox applets | log timestamps and off-stick logs |
 | Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |
 | Raw `omci_mib.cfg` lines | `omci.mib_cfg`, a list appended to the image's file | power users edit this file on stock |
 | IPv6 management | off (class d) | the management plane is IPv4 only |
