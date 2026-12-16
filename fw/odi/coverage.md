@@ -8,13 +8,13 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 179 | 32 | 215 | 1274 | 1700 |
-| 2c3 | 173 | 37 | 208 | 974 | 1392 |
-| either (rows) | 190 | 44 | 215 | 1300 | 1749 |
+| 2iy3 | 179 | 7 | 215 | 1295 | 1696 |
+| 2c3 | 173 | 5 | 208 | 1002 | 1388 |
+| either (rows) | 190 | 8 | 215 | 1332 | 1745 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
-| omci_app-argv | 16 | 2 | 0 | 3 |
+| omci_app-argv | 16 | 0 | 0 | 5 |
 | omci_app-flash | 16 | 0 | 0 | 2 |
 | omci_app-env | 0 | 0 | 0 | 1 |
 | omci_app-proc | 0 | 0 | 0 | 1 |
@@ -23,44 +23,22 @@ do not edit. Method, SerDes tables, batches and decisions:
 | omci_mib.cfg | 1 | 0 | 0 | 1 |
 | feature-plugin | 26 | 0 | 0 | 2 |
 | module-param | 2 | 0 | 0 | 19 |
-| igmp_gpon.conf | 2 | 4 | 0 | 4 |
+| igmp_gpon.conf | 2 | 0 | 0 | 8 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 35 | 11 | 0 | 154 |
-| mib-hs | 10 | 1 | 0 | 51 |
+| mib-cs | 35 | 7 | 0 | 158 |
+| mib-hs | 10 | 0 | 0 | 52 |
 | mib-rs | 0 | 0 | 0 | 12 |
 | mib-chain | 3 | 0 | 0 | 19 |
-| proc | 3 | 5 | 18 | 53 |
+| proc | 3 | 0 | 18 | 58 |
 | uboot-env | 0 | 0 | 7 | 10 |
 | file | 0 | 0 | 0 | 2 |
-| boot | 4 | 2 | 0 | 6 |
-| daemon | 1 | 1 | 0 | 7 |
+| boot | 4 | 0 | 0 | 8 |
+| daemon | 1 | 0 | 0 | 8 |
 | odi | 20 | 0 | 0 | 0 |
 | serdes | 13 | 1 | 0 | 2 |
-| rtdrv | 36 | 17 | 190 | 947 |
+| rtdrv | 36 | 0 | 190 | 960 |
 
 ### Class b: proposed keys, by batch
-
-#### vlan
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `vlan.mode:remote_access` | enum value | adds remote_access | - | omci_app -iot_vt 1 -iot_vm 2 | omci | both | omci_app-argv -iot_vm 2 |
-| `vlan.mode:special_case` | enum value | adds special_case | - | omci_app -iot_vt 1 -iot_vm 3 | omci | both | omci_app-argv -iot_vm 3 |
-
-#### multicast
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `multicast.lookup_mode` | enum | dmac-vid\|dip-sip\|dip-vid\|dip | "dip" | igmp_gpon.conf l2LookupMode; igmpd restart | live | 2c3 | igmp_gpon.conf l2LookupMode |
-| `multicast.igmp_version` | enum | v1\|v2\|v3-basic\|v3-full | "v3-basic" | igmp_gpon.conf igmpOperVer; igmpd restart | live | 2c3 | igmp_gpon.conf igmpOperVer |
-| `multicast.unknown_action` | enum | forward\|drop\|trap\|router-port | "forward" | igmp_gpon.conf unknowIp4mcastAct; igmpd restart | live | 2c3 | igmp_gpon.conf unknowIp4mcastAct |
-| `multicast.query_by_profile` | bool |  | igmpd built-in (verify) | igmp_gpon.conf treatQueryByMcastProf; igmpd restart | live | 2c3 | igmp_gpon.conf treatQueryByMcastProf |
-| `multicast.drop_igmpv1` | bool |  | false | igmpd (RTK_IGMP_DROPV1) | live | 2c3 | mib-cs RTK_IGMP_DROPV1 |
-| `multicast.tag_decision` | int | 0..255 | 0 | igmpd (RTK_IGMP_TAGDECISION); meaning to verify | live | 2c3 | mib-cs RTK_IGMP_TAGDECISION |
-| `multicast.vid_type` | int | 0..255 | 0 | igmpd (RTK_IGMP_VIDTYPE); meaning to verify | live | 2c3 | mib-cs RTK_IGMP_VIDTYPE |
-| `multicast.igmp_snooping` | bool |  | stock-derived (verify on a stick) | 2iy3: /proc/rg/igmpSnooping; 2c3: igmpd (SNOOPING_ENABLED) | live | both | mib-cs SNOOPING_ENABLED, proc /proc/br_igmpsnoop, proc /proc/rg/igmpSnooping, boot startup: rtk_trap_igmpCtrlPkt2CpuEnable_set, daemon igmpd |
-| `multicast.mld_snooping` | bool |  | stock-derived (verify on a stick) | 2iy3: /proc/rg/mcast_protocol | live | 2iy3 | proc /proc/rg/mcast_protocol |
-| `multicast.igmp_priority` | int | 0..7 | 7 | /proc/rg/assign_igmp_priority | live | 2iy3 | proc /proc/rg/assign_igmp_priority |
 
 #### system
 
@@ -69,27 +47,11 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `system.timezone` | str | POSIX TZ | "" | /etc/TZ | live | both | mib-cs DST_ENABLED, mib-cs NTP_TIMEZONE_DB_INDEX, mib-cs POSIX_TZ_STRING |
 | `management.extra_addresses` | list | 0..4 CIDR, optional @vid | [] | br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2) | live+confirm | both | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, mib-cs LAN_VLAN_ID2 |
 
-#### pon-optics
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `pon.led_spec` | int | 0..15 (verify) | 0 | rtk_pon_led_SpecType_set | reboot | both | mib-hs PON_LED_SPEC, boot startup: PON LED spec, rtdrv rtk_pon_led_SpecType_set |
-| `sfp.eeprom` | table | vendor_name, vendor_oui, vendor_pn, vendor_rev, vendor_sn, date_code | unset = factory EEPROM untouched | 2iy3: rtk_i2c_eepMirror_write (or /proc/lan_sds/eeprom) | live | both | proc /proc/lan_sds/eeprom, rtdrv rtk_i2c_eepMirror_set, rtdrv rtk_i2c_eepMirror_write |
-
 #### serdes
 
 | Key | Type | Range | Default | Backend | Apply | Device | Covers |
 |---|---|---|---|---|---|---|---|
 | `host.sds_mode:mode0` | enum value | adds mode0 (LAN_SDS_MODE 0, 2C3 configd default; meaning unknown) | stock 2C3: LAN_SDS_MODE 0 (no hs override) | /proc/lan_sds/lan_sds_cfg | reboot+confirm | 2c3 | serdes LAN_SDS_MODE 0 |
-
-#### qos-rate
-
-| Key | Type | Range | Default | Backend | Apply | Device | Covers |
-|---|---|---|---|---|---|---|---|
-| `switch.rate_limit.include_ifg` | bool |  | chip default (read on a stick) | rtk_rate_port{Igr,Egr}BandwidthCtrlIncludeIfg_set | live | both | rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_egrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portEgrBandwidthCtrlIncludeIfg_set, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_get, rtdrv rtk_rate_portIgrBandwidthCtrlIncludeIfg_set |
-| `switch.rate_limit.egress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portEgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set |
-| `switch.rate_limit.ports` | list | lan\|pon | ["lan"] | which ports the limits apply to | live | both | rtdrv rtk_rate_portEgrBandwidthCtrlRate_get, rtdrv rtk_rate_portEgrBandwidthCtrlRate_set, rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
-| `switch.rate_limit.ingress` | int | 0 = no limit, else kbit/s up to the chip maximum (read it on a stick) | 0 | rtk_rate_portIgrBandwidthCtrlRate_set (ports 0, 2) | live | both | rtdrv rtk_rate_portIgrBandwidthCtrlRate_get, rtdrv rtk_rate_portIgrBandwidthCtrlRate_set |
 
 ### Class a: covered by existing keys
 
@@ -212,6 +174,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | omci_app-argv | TR-069 over OMCI (DUAL_MGMT_MODE: disable\|enable_wq\|enable_bc_mc\|enable_wq_bc_mc); TR-069 is out of scope, odi always passes disable | -m |
 | both | omci_app-argv | device type bridge\|router\|hybrid: fixed bridge by design (router/hybrid are router-only) | -t |
 | both | omci_app-argv | VoIP vendor (1 with /etc/rc_voip): VoIP, no POTS on the stick; odi passes 0 | -voice_vendor |
+| both | omci_app-argv | not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/transparent/pvid covers the ISP VLAN | -iot_vm 2, -iot_vm 3 |
 | both | omci_app-flash | omci_app writes runtime values back; the shim keeps them in RAM (design), nothing to configure | set <KEY> <n> |
 | both | omci_app-flash | MIB reset to factory defaults from the hsq plugin: refused by the shim (OMCI hazards) | default cs\|hs |
 | both | omci_app-env | OLT bank activate/commit: refused by the nv shim (decided) | nv setenv sw_* |
@@ -228,6 +191,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | module-param | RTL8290 laser driver: not loaded on the 2IY3 (hardware this stick does not drive) | europa_drv.ko PON_MODE, europa_drv.ko I2C_PORT, europa_drv.ko INTR_PIN, europa_drv.ko TXDIS_PIN, europa_drv.ko TXPWR_PIN, europa_drv.ko loopmode, europa_drv.ko W6932 |
 | 2c3 | module-param | board wiring, fixed: rtkbosa/insert_europa.sh pass PON_MODE=1 I2C_PORT=1 INTR_PIN=29 TXDIS_PIN=13 TXPWR_PIN=0; the 2C3 image must load it so | europa_drv.ko PON_MODE, europa_drv.ko I2C_PORT, europa_drv.ko INTR_PIN, europa_drv.ko TXDIS_PIN, europa_drv.ko TXPWR_PIN |
 | 2c3 | module-param | laser loop mode / analogue gain: factory tuning, stock never passes it; a wrong value can make the ONU a rogue on the PON | europa_drv.ko loopmode, europa_drv.ko W6932 |
+| 2c3 | igmp_gpon.conf | IPTV not supported (owner); single host port | l2LookupMode, igmpOperVer, unknowIp4mcastAct, treatQueryByMcastProf |
 | 2c3 | igmp_gpon.conf | workaround for the 9601B test chip (comment in the file); stock 0 | gponMacTblReplaceL2MacTbl |
 | 2c3 | igmp_gpon.conf | debug logging | logEnable |
 | 2c3 | igmp_gpon.conf | GPON always (PON_MODE fixed) | ponMode |
@@ -273,6 +237,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-cs | read by no kept program (omci_app/plugins do not ask the shim for it); purpose unknown, web UI only | OMCI_PORT_TYPE |
 | both | mib-hs | TR-069 DeviceInfo OUI (web GPON page); no OMCI reader | OUI |
 | both | mib-hs | GPON/EPON auto-detect + reboot: off by design | PON_DETECT_ENABLE |
+| both | mib-hs | not offered (owner): an SFP stick has no LED anyone sees | PON_LED_SPEC |
 | both | mib-hs | always GPON (EPON/fibre modes need hardware/firmware this image drops) | PON_MODE |
 | both | mib-cs | PPPoE: router | PROVINCE_TRAP_PPPOE_TRAFFIC |
 | both | mib-cs | scheduled reboot: owner decided not needed | REBOOT_TIME |
@@ -281,6 +246,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-rs | web UI diagnostics runtime values | RS_PING_HOST, RS_PING_INTF, RS_TRACEROUTE_HOST, RS_TRACEROUTE_INTF |
 | both | mib-cs | TR-069: out of scope | RTK_DEVID_MANUFACTURER, RTK_DEVID_OUI, RTK_DEVID_PRODUCTCLASS, RTK_DEVINFO_HWVER, RTK_DEVINFO_SPECVER, RTK_DEVINFO_SWVER |
 | 2c3 | mib-cs | igmpd debug output | RTK_IGMP_DBGEN |
+| 2c3 | mib-cs | IPTV not supported (owner); single host port | RTK_IGMP_DROPV1, RTK_IGMP_TAGDECISION, RTK_IGMP_VIDTYPE, SNOOPING_ENABLED |
 | both | mib-hs | web UI / telnet logins: odi is key-only SSH | SUPER_NAME, SUPER_PASSWORD |
 | both | mib-cs | web UI log display level | SYSLOG_DISPLAY_LEVEL |
 | both | mib-hs | factory (mass production) test | TEST_MAC_ADDR |
@@ -304,6 +270,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-chain | PPPoE: router | PPPOE_SESSION_TBL |
 | both | mib-chain | routing: router | RIP_TBL |
 | 2c3 | proc | SerDes debug | /proc/lan_sds/lan_sds_debug |
+| 2iy3 | proc | not offered (owner): vendor fields only matter to a host that whitelists SFP vendors, and stick-side writes are unproven | /proc/lan_sds/eeprom |
 | 2iy3 | proc | fixed: odi init writes 1 after lan_sds_cfg, as stock runlansds.sh (no key, owner) | /proc/lan_sds/sfp_app |
 | 2iy3 | proc | SerDes mirror, debug | /proc/lan_sds/mirror |
 | both | proc | kernel default, stock never writes it; a wrong value reboot-loops the stick | /proc/watchdog/kick_wdg_time |
@@ -330,6 +297,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | proc | Wi-Fi | /proc/wlan_onoff, /proc/rg/wifi_ingress_rate_limit |
 | 2iy3 | proc | router ALGs | /proc/algonoff_ftp\|h323\|sip\|pptp |
 | 2iy3 | proc | IGMP proxy: router | /proc/br_igmpProxy |
+| 2c3 | proc | IPTV not supported (owner); single host port | /proc/br_igmpsnoop |
 | 2c3 | proc | br0 IGMP querier: router-side | /proc/br_igmpquery |
 | 2c3 | proc | console log level: fixed by the image | /proc/sys/kernel/printk |
 | 2c3 | proc | ATM: no DSL | /proc/net/atm/br2684 |
@@ -338,6 +306,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | proc | fixed: odi init writes 1 (Init_rg_api) | /proc/rg/layer2LookupMissFlood2CPU |
 | 2iy3 | proc | fixed: odi init writes "10000 12000" | /proc/rg/port_range_used_by_ps |
 | 2iy3 | proc | fixed: odi init writes 1 | /proc/rg/proc_to_pipe |
+| 2iy3 | proc | IPTV not supported (owner); single host port | /proc/rg/igmpSnooping, /proc/rg/mcast_protocol, /proc/rg/assign_igmp_priority |
 | 2iy3 | proc | written by eponoamd only: EPON | /proc/rg/ivlMulticastSupport |
 | 2iy3 | proc | loopback daemon internals (port keep); part of loop_detect if implemented | /proc/rg/keep_ps_eth |
 | 2iy3 | proc | PPPoE: router | /proc/rg/gpon_pppoe_status, /proc/rg/pppoe_bc_passthrought_to_bindingWan |
@@ -361,15 +330,18 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | uboot-env | not in the dumps; audit `nv getenv` output from a stick (bootargs, baudrate, ethaddr, ...); nothing there is a bridge setting | <rest of the environment> |
 | 2c3 | file | per-stick laser calibration (europacli init flash): must be kept and loaded as is; never a config key | /var/config/europa.data, rtl8290b.data |
 | 2c3 | file | BOSA calibration backup loaded by rc32; keep the stock behaviour | /var/config/rtl-3320-backup.bin (rtkbosa -c) |
+| both | boot | not offered (owner): an SFP stick has no LED anyone sees | startup: PON LED spec |
 | 2iy3 | boot | fixed: odi init makes the same two writes (unknown IPv4 multicast floods in the VLAN) | startup: ip-mcast lookup-miss flood-in-vlan on ports 0, 2 |
 | both | boot | no copper PHY on either stick; a no-op kept out (verify nothing changes on a stick) | startup: phy-force-power-down disable on all ports |
 | both | boot | odi is key-only SSH plus the console shell | startup: /var/passwd from SUPER_NAME/USER_NAME |
 | 2c3 | boot | board GPIO cleared at boot; which pin and why is unknown: read startup on a 2C3 before shipping its image | startup: diag debug gpio set pin <n> databit 0 |
+| 2c3 | boot | IPTV not supported (owner); single host port | startup: rtk_trap_igmpCtrlPkt2CpuEnable_set |
 | both | boot | router | rc10/rc14 router sysctls |
 | both | boot | odi init moves odi.toml aside instead (design); not a setting | reset_default.sh rst2dfl=1 |
 | both | daemon | GPON only | pondetect: GPON/EPON detection and reboot |
 | 2iy3 | daemon | remote factory-reset hook from the host side; dropped deliberately | sfpapp: in-band LOID set / flash default cs |
 | 2iy3 | daemon | loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it | loopback (LBD) |
+| 2c3 | daemon | IPTV not supported (owner); single host port | igmpd |
 | 2c3 | daemon | must keep: the 2C3 laser driver and its calibration load this way; fixed, no key | rtkbosa -c (loads europa_drv.ko via insert_europa.sh) |
 | 2iy3 | daemon | no calibration file on the 2IY3: does nothing | rtkbosa -c |
 | both | daemon | settings store, router netlink, web UI, PPP, DHCP, DNS, telnet: replaced or router-only | configd, systemd, boa, spppd, udhcpd, dnsmasq, inetd/telnetd, login |
@@ -384,6 +356,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | GPON MAC control: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows (PLOAM/OMCI state machine) | rtk_gpon_autoBoh_set, rtk_gpon_autoDisTx_set, rtk_gpon_autoTcont_set, rtk_gpon_berTimerEnable_set, rtk_gpon_broadcastPass_set, rtk_gpon_dbruBlockSize_set, rtk_gpon_deinitial, rtk_gpon_dsFlow_set, rtk_gpon_eqdOffset_set, rtk_gpon_extMsg_set, rtk_gpon_initial, rtk_gpon_macEntry_add, rtk_gpon_macEntry_del, rtk_gpon_macFilterMode_set, rtk_gpon_mcForceMode_set, rtk_gpon_multicastAddrCheck_set, rtk_gpon_nonMcastPass_set, rtk_gpon_parameter_set, rtk_gpon_powerLevel_set, rtk_gpon_rdi_set, rtk_gpon_rogueOnt_set, rtk_gpon_tcont_create, rtk_gpon_tcont_destroy, rtk_gpon_usFlow_set |
 | both | rtdrv | test/debug; forcing the laser can disturb every ONU on the PON | rtk_gpon_debug_set, rtk_gpon_omci_tx, rtk_gpon_test_get, rtk_gpon_test_set, rtk_gpon_txForceIdle_get, rtk_gpon_txForceIdle_set, rtk_gpon_txForceLaser_get, rtk_gpon_txForceLaser_set, rtk_gpon_txForcePRBS_get, rtk_gpon_txForcePRBS_set, rtk_gpon_unit_test |
 | both | rtdrv | raw I2C bus access/setup: debug, and a wrong write can corrupt the optics | rtk_i2c_addrWidth_get, rtk_i2c_addrWidth_set, rtk_i2c_clock_get, rtk_i2c_clock_set, rtk_i2c_dataWidth_get, rtk_i2c_dataWidth_set, rtk_i2c_enable_get, rtk_i2c_enable_set, rtk_i2c_init, rtk_i2c_noWait_write, rtk_i2c_read, rtk_i2c_width_get, rtk_i2c_width_set, rtk_i2c_write |
+| both | rtdrv | not offered (owner): vendor fields only matter to a host that whitelists SFP vendors, and stick-side writes are unproven | rtk_i2c_eepMirror_set, rtk_i2c_eepMirror_write |
 | both | rtdrv | kernel interrupt plumbing | rtk_intr_gphyStatus_clear, rtk_intr_gphyStatus_get, rtk_intr_imr_get, rtk_intr_imr_restore, rtk_intr_imr_set, rtk_intr_ims_clear, rtk_intr_ims_get, rtk_intr_init, rtk_intr_isr_counter_dump, rtk_intr_isr_get, rtk_intr_isr_set, rtk_intr_linkdownStatus_clear, rtk_intr_linkdownStatus_get, rtk_intr_linkupStatus_clear, rtk_intr_linkupStatus_get, rtk_intr_polarity_get, rtk_intr_polarity_set, rtk_intr_speedChangeStatus_clear, rtk_intr_speedChangeStatus_get |
 | both | rtdrv | L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups | rtk_l2_addr_add, rtk_l2_addr_del, rtk_l2_addr_delAll, rtk_l2_camState_set, rtk_l2_extMemberConfig_set, rtk_l2_extPortEgrFilterMask_set, rtk_l2_illegalPortMoveAction_set, rtk_l2_init, rtk_l2_ip6mcReservedAddrEnable_set, rtk_l2_ipMcastAddr_add, rtk_l2_ipMcastAddr_del, rtk_l2_ipmcGroupExtMemberIdx_add, rtk_l2_ipmcGroupExtPortmask_add, rtk_l2_ipmcGroupLookupMissHash_set, rtk_l2_ipmcGroup_add, rtk_l2_ipmcGroup_del, rtk_l2_ipmcMode_set, rtk_l2_ipmcSipFilter_set, rtk_l2_ipmcVlanMode_set, rtk_l2_ipv6mcMode_set, rtk_l2_limitLearningPortMask_set, rtk_l2_lookupMissAction_set, rtk_l2_lookupMissFloodPortMask_add, rtk_l2_lookupMissFloodPortMask_del, rtk_l2_lookupMissFloodPortMask_set, rtk_l2_mcastAddr_add, rtk_l2_mcastAddr_del, rtk_l2_newMacOp_set, rtk_l2_portAgingEnable_set, rtk_l2_portIpmcAction_set, rtk_l2_srcPortEgrFilterMask_set, rtk_l2_vidUnmatchAction_set |
 | both | rtdrv | the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does | rtk_l2_limitLearningCntAction_set, rtk_l2_limitLearningEntryAction_set |
@@ -399,6 +372,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | 802.3ah OAM: the EPON management channel (eponoamd) | rtk_oam_init, rtk_oam_multiplexerAction_get, rtk_oam_multiplexerAction_set, rtk_oam_parserAction_get, rtk_oam_parserAction_set |
 | both | rtdrv | packet buffer init | rtk_pbo_init |
 | both | rtdrv | debug packet TX/RX dump | rtk_pkt_continuouslyTxCnt_get, rtk_pkt_continuouslyTxCnt_set, rtk_pkt_continuouslyTx_send, rtk_pkt_rxDumpEnable_set, rtk_pkt_rxDump_clear, rtk_pkt_rxDump_get, rtk_pkt_rxFifoDump_get, rtk_pkt_tx_send |
+| both | rtdrv | not offered (owner): an SFP stick has no LED anyone sees | rtk_pon_led_SpecType_set |
 | both | rtdrv | LED state driven by the stack | rtk_pon_led_status_set |
 | both | rtdrv | T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows | rtk_ponmac_bwThreshold_set, rtk_ponmac_egrBandwidthCtrlRate_set, rtk_ponmac_egrScheduleIdRate_set, rtk_ponmac_flow2Queue_set, rtk_ponmac_init, rtk_ponmac_queueDrainOut_set, rtk_ponmac_queue_add, rtk_ponmac_queue_del, rtk_ponmac_schedulingType_set, rtk_ponmac_sidValid_set |
 | both | rtdrv | fixed GPON | rtk_ponmac_mode_set |
@@ -408,6 +382,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | external RGMII port: not wired on these sticks | rtk_port_macExtMode_get, rtk_port_macExtMode_set, rtk_port_macExtRgmiiDelay_get, rtk_port_macExtRgmiiDelay_set |
 | both | rtdrv | debug loopback | rtk_port_macLocalLoopbackEnable_get, rtk_port_macLocalLoopbackEnable_set, rtk_port_macRemoteLoopbackEnable_get, rtk_port_macRemoteLoopbackEnable_set |
 | both | rtdrv | 1PPS/ToD output pins: not wired on an SFP stick | rtk_ppstod_baudrate_get, rtk_ppstod_baudrate_set, rtk_ppstod_delay_get, rtk_ppstod_delay_set, rtk_ppstod_frameData_get, rtk_ppstod_frameData_set, rtk_ppstod_frameLen_get, rtk_ppstod_frameLen_set, rtk_ppstod_init, rtk_ppstod_mode_get, rtk_ppstod_mode_set, rtk_ppstod_pulseWidth_get, rtk_ppstod_pulseWidth_set, rtk_ppstod_sarpGpsWeek_get, rtk_ppstod_sarpGpsWeek_set, rtk_ppstod_sarpUtcSec_get, rtk_ppstod_sarpUtcSec_set |
+| both | rtdrv | rate limits not offered (owner): shaping belongs at the ISP or the router | rtk_rate_egrBandwidthCtrlIncludeIfg_get, rtk_rate_egrBandwidthCtrlIncludeIfg_set, rtk_rate_portEgrBandwidthCtrlIncludeIfg_get, rtk_rate_portEgrBandwidthCtrlIncludeIfg_set, rtk_rate_portEgrBandwidthCtrlRate_get, rtk_rate_portEgrBandwidthCtrlRate_set, rtk_rate_portIgrBandwidthCtrlIncludeIfg_get, rtk_rate_portIgrBandwidthCtrlIncludeIfg_set, rtk_rate_portIgrBandwidthCtrlRate_get, rtk_rate_portIgrBandwidthCtrlRate_set |
 | both | rtdrv | queue shaping: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows | rtk_rate_egrQueueBwCtrlEnable_get, rtk_rate_egrQueueBwCtrlEnable_set, rtk_rate_egrQueueBwCtrlMeterIdx_get, rtk_rate_egrQueueBwCtrlMeterIdx_set |
 | both | rtdrv | per-host (MAC) shaping: router feature | rtk_rate_hostBwCtrlMeterIdx_get, rtk_rate_hostBwCtrlMeterIdx_set, rtk_rate_hostEgrBwCtrlMeterIdx_get, rtk_rate_hostEgrBwCtrlMeterIdx_set, rtk_rate_hostEgrBwCtrlState_get, rtk_rate_hostEgrBwCtrlState_set, rtk_rate_hostIgrBwCtrlMeterIdx_get, rtk_rate_hostIgrBwCtrlMeterIdx_set, rtk_rate_hostIgrBwCtrlState_get, rtk_rate_hostIgrBwCtrlState_set, rtk_rate_hostMacAddr_get, rtk_rate_hostMacAddr_set |
 | both | rtdrv | chip tuning (meter bucket, storm bypass of control frames); stock never sets it | rtk_rate_init, rtk_rate_shareMeterBucket_get, rtk_rate_shareMeterBucket_set, rtk_rate_stormBypass_get, rtk_rate_stormBypass_set |
