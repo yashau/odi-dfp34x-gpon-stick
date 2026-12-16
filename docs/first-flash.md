@@ -228,15 +228,18 @@ fw/build-image.sh ~/first-flash/backup/rN.bin ~/.ssh/id_ed25519.pub ~/first-flas
   2>&1 | tee ~/first-flash/build.log | tail -11
 ```
 
+The keys file must hold ssh-ed25519 keys only: dropbear is built without RSA
+and ECDSA, and the build stops at once on any other key type.
+
 Expected (for a stock `V1.1.4` dump; the sizes move a little with the
 commit, and the MD5 is your own):
 
 ```
-rootfs: 1425408 bytes, partition 2572288, 1146880 free
+rootfs: 1404928 bytes, partition 2572288, 1167360 free
 size of each part packed alone (LZMA, 128 KiB blocks):
   vendor keep set (lib, OMCI, etc)     835584
   busybox                              327680
-  dropbearmulti                        163840
+  dropbearmulti                        143360
   odi                                   98304
   fw/image/root + keys                   4096
 expected padded md5: <32 hex digits>
