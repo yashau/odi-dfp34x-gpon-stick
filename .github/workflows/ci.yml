@@ -187,3 +187,6 @@ jobs:
         run: |
           make -C fw/odi odi-host
           sh fw/odi/tests/snmp-interop.sh fw/odi/odi-host
+      # promtool and a Prometheus server (pinned image) against /metrics.
+      - name: Prometheus /metrics interop
+        run: sh fw/odi/tests/metrics-interop.sh fw/odi/odi-host
