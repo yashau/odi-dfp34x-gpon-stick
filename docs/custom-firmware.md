@@ -751,6 +751,9 @@ TR-069 ACS, web users, EPON.
 
 ## CLI
 
+Every command and key, generated from `odi` itself:
+[odi-reference.md](odi-reference.md).
+
 ```
 odi show [status|identity|pon|optics|omci]
 odi show counters [lan|pon] [--all] [--clear]
