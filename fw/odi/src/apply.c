@@ -246,11 +246,65 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 	return 0;
 }
 
+/* A copy someone marked "# DEBUG_MODE=<non-zero>" is kept, as stock
+ * runomci.sh does. */
+static int debug_copy(int which)
+{
+	char line[128];
+	const char *p;
+	FILE *f = fopen(odi_path(which), "r");
+	int keep = 0;
+
+	if (!f)
+		return 0;
+	while (!keep && fgets(line, sizeof(line), f))
+		if ((p = strstr(line, "DEBUG_MODE=")))
+			keep = p[11] && p[11] != '0' && p[11] != '\n';
+	fclose(f);
+	return keep;
+}
+
+static int put_file(int which, const char *data, size_t n, FILE *out)
+{
+	if (debug_copy(which)) {
+		fprintf(out, "  %s has DEBUG_MODE set: kept\n", odi_path(which));
+		return 0;
+	}
+	if (n == (size_t)-1) {
+		fprintf(out, "  %s: too large\n", odi_path(which));
+		return -1;
+	}
+	if (atomic_write(odi_path(which), data, n) < 0) {
+		fprintf(out, "  %s: %s\n", odi_path(which), strerror(errno));
+		return -1;
+	}
+	return 0;
+}
+
+int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out)
+{
+	/* the image's file (8 KB on stock) plus up to 32 lines of 160 */
+	static char buf[12288 + 32 * 168];
+	enum { IMG_MAX = 12288 };
+	int bad = put_file(P_OMCI_OPT, buf, omci_render_opt(c, buf, sizeof(buf)), out) != 0;
+	long n = hw->read_file(hw->ctx, ODI_OMCI_MIB_IMAGE, buf, IMG_MAX);
+
+	if (n < 0 || n == IMG_MAX) {
+		fprintf(out, "  %s: %s\n", ODI_OMCI_MIB_IMAGE,
+			n < 0 ? strerror((int)-n) : "too large");
+		return -1;
+	}
+	bad += put_file(P_OMCI_MIB, buf, omci_render_mib(c, buf, (size_t)n, sizeof(buf)), out) != 0;
+	return bad ? -1 : 0;
+}
+
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
 {
 	struct omci_argv a;
 	char err[160];
 
+	if (apply_omci_files(c, hw, out))
+		return -1;
 	if (omci_build_argv(c, &a, err, sizeof(err))) {
 		fprintf(out, "  omci_app: %s\n", err);
 		return -1;

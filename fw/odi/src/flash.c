@@ -113,13 +113,14 @@ int flash_get(const char *key, const struct cfg *c, const struct omci_vers *v,
 			s = xml_pair(x) ? x->v[X_MAC_KEY] : "";
 		return put(out, cap, key, s);
 	}
-	/* Not settings in odi.toml: the configd program defaults. */
 	if (!strcmp(key, "PORT_REMAPPING"))
-		return put(out, cap, key, "00,01,00,00");
-	if (!strcmp(key, "OMCI_WAN_QOS_QUEUE_NUM") || !strcmp(key, "OMCI_FAKE_OK"))
-		return put(out, cap, key, "1");
+		return put(out, cap, key, cfg_str(c, K("omci.port_remapping")));
+	if (!strcmp(key, "OMCI_WAN_QOS_QUEUE_NUM"))
+		return puti(out, cap, key, cfg_int(c, K("omci.wan_qos_queues")));
+	if (!strcmp(key, "OMCI_FAKE_OK"))
+		return puti(out, cap, key, cfg_int(c, K("omci.fake_ok")));
 	if (!strcmp(key, "HW_CWMP_MANUFACTURER"))
-		return put(out, cap, key, "Realtek");
+		return put(out, cap, key, cfg_str(c, K("identity.manufacturer")));
 	return -1;
 }
 

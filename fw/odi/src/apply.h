@@ -33,6 +33,13 @@ int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
+/* omci_custom_opt.conf and omci_mib.cfg in /var/config (omci.h); a copy
+ * marked DEBUG_MODE non-zero is kept. apply_omci does it first. */
+int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out);
+
+#ifndef ODI_OMCI_MIB_IMAGE
+#define ODI_OMCI_MIB_IMAGE "/etc/omci_mib.cfg"
+#endif
 
 /* Port/type storm enables that differ from what c asks for (OMCI
  * provisioning can change them); -1 if they can't be read. */
