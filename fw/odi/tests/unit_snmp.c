@@ -6,6 +6,7 @@
 
 #include "../src/ctl.h"
 #include "../src/events.h"
+#include "../src/log.h"
 #include "../src/snmp_agent.h"
 #include "../src/snmp_ber.h"
 #include "../src/snmp_mib.h"
@@ -800,39 +801,26 @@ static void test_snmp_cfg(void)
 	      ev_power_cdbm(100) == -2000 && ev_power_cdbm(20000) == 301);
 }
 
-/* event_log: one datagram to the syslog socket, facility daemon. */
-static void test_event_log(void)
-{
-	char path[100], b[512];
-	struct sockaddr_un a;
-	int fd;
-	ssize_t n;
+/* Events go to the log through odi_log: captured at the sink. */
+static struct lrec ev_got[8];
+static int ev_ngot;
 
-	snprintf(path, sizeof(path), "%s/odi-devlog-%d", getenv("TMPDIR") ? getenv("TMPDIR") : ".",
-		 (int)getpid());
-	unlink(path);
-	fd = socket(AF_UNIX, SOCK_DGRAM, 0);
-	memset(&a, 0, sizeof(a));
-	a.sun_family = AF_UNIX;
-	snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
-	CHECK(fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
-	if (fd < 0)
-		return;
-	setenv("ODI_DEVLOG", path, 1);
-	event_log(2, "gponDown", "state=\"1\"", "GPON down: O%d", 1);
-	n = recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT);
-	CHECK(n > 0);
-	b[n > 0 ? n : 0] = 0;
-	CHECK(!strncmp(b, "<26>odi[", 8));
-	CHECK(strstr(b, "]: GPON down: O1 [gponDown state=\"1\"]") != NULL);
-	event_log(6, "coldStart", NULL, "started");
-	n = recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT);
-	b[n > 0 ? n : 0] = 0;
-	CHECK(n > 0 && !strncmp(b, "<30>", 4) && strstr(b, "started [coldStart]"));
-	agent_stop(fake_hw(), stderr); /* closes the log socket */
-	unsetenv("ODI_DEVLOG");
-	close(fd);
-	unlink(path);
+/* the sink type is not const: the daemon's sink stamps the record */
+/* cppcheck-suppress constParameterCallback */
+static void ev_sink(struct lrec *r)
+{
+	if (ev_ngot < 8)
+		ev_got[ev_ngot++] = *r;
+}
+
+static const struct lrec *ev_find(const char *msgid)
+{
+	int k;
+
+	for (k = 0; k < ev_ngot; k++)
+		if (!strcmp(ev_got[k].msgid, msgid))
+			return &ev_got[k];
+	return NULL;
 }
 
 /* The daemon side on the fake backend: a link left down is restored at
@@ -855,6 +843,8 @@ static void test_agent_fake(void)
 	fake_reset();
 	memset(log, 0, sizeof(log));
 	o = fmemopen(log, sizeof(log), "w");
+	ev_ngot = 0;
+	odi_log_sink = ev_sink;
 	agent_start(h, o);
 	CHECK(fake.nsets == 0); /* already up: nothing written */
 	agent_pass(h, 1, NULL, 0, o);
@@ -866,9 +856,19 @@ static void test_agent_fake(void)
 	agent_stop(h, o);
 	CHECK(fake.nsets == 0);
 	fclose(o);
-	/* events go to the daemon's log too */
-	CHECK(strstr(log, "odi daemon started [coldStart]\n") != NULL);
-	CHECK(strstr(log, "GPON alarm SD raised [alarmRaised alarm=\"SD\"]\n") != NULL);
+	odi_log_sink = NULL;
+	/* events are log lines: MSGID the event's name, SD-ID name@ODI_PEN */
+	CHECK(strtoul(LOG_SD_PEN, NULL, 10) == ODI_PEN);
+	{
+		const struct lrec *r = ev_find("coldStart");
+
+		CHECK(r && r->pri == 3 * 8 + LS_INFO && !strcmp(r->sd, "[coldStart@1187710599]") &&
+		      !strcmp(r->msg, "odi daemon started") && !strcmp(r->app, "odi"));
+		r = ev_find("alarmRaised");
+		CHECK(r && r->pri == 3 * 8 + LS_ERR &&
+		      !strcmp(r->sd, "[alarmRaised@1187710599 alarm=\"SD\"]") &&
+		      !strcmp(r->msg, "GPON alarm SD raised"));
+	}
 }
 
 static void test_snmp(void)
@@ -881,6 +881,5 @@ static void test_snmp(void)
 	test_events();
 	test_linkdrop();
 	test_snmp_cfg();
-	test_event_log();
 	test_agent_fake();
 }

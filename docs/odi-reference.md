@@ -13,7 +13,9 @@ Every command and config key of the stick's `odi`, straight from its source.
 ## Commands
 
 ```
-odi show [status|identity|pon|optics|omci]
+odi show [status|identity|pon|optics|omci|time]
+odi show dns [<name>]         resolvers; resolve a name once
+odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)
 odi show counters [lan|pon] [--all] [--clear]
 odi set <key> <value>...      change the pending config
 odi unset <key>               back to the default
@@ -30,6 +32,7 @@ odi system firmware status
 odi probe [-v]                read-only RTDRV layout check
 odi version                   odi's version and the image's manifest
 odi init | daemon | sshd      (run by the image's init)
+odi clock save                (at shutdown: the fake-hwclock)
 ```
 
 ## Config keys
@@ -116,6 +119,7 @@ Defaults are TOML values, as in `odi.toml`.
 | `management.address` | string | up to 18 bytes | `"192.168.1.1/24"` | live + confirm | management address on br0 |
 | `management.vlan` | integer | 0 to 4094 | `0` | live + confirm | management VLAN; 0 = untagged on br0 |
 | `management.gateway` | string | up to 15 bytes | `""` | live | default gateway (optional) |
+| `management.dns` | list | 0 to 3 items of up to 21 bytes | `[]` | live | DNS resolvers for odi's host names (IPv4[:port]); empty = management.gateway |
 
 ### [ssh]
 
@@ -184,6 +188,24 @@ Defaults are TOML values, as in `odi.toml`.
 | `snmp.trap_receivers` | list | 0 to 4 items of up to 21 bytes | `[]` | live | where SNMPv2 traps go: a.b.c.d or a.b.c.d:port (default 162) |
 | `snmp.trap_repeat` | integer | 0 to 86400 | `300` | live | seconds between repeats of a trap whose condition is still active; 0 = never |
 | `snmp.rx_power_low` | string | up to 5 bytes | `""` | live | optical RX power (dBm) below which rxPowerLow is raised; empty = off |
+
+### [log]
+
+| Key | Type | Values | Default | Applies | Description |
+|---|---|---|---|---|---|
+| `log.ring_kb` | integer | 4 to 64 | `16` | live | the log ring in RAM, KiB (4, 8, 16, 32 or 64); never written to flash |
+| `log.targets` | list | 0 to 4 items of up to 80 bytes | `[]` | live | remote syslog over UDP: host[:port], port 514 if not given |
+| `log.format` | enum | `rfc5424`, `rfc3164` | `"rfc5424"` | live | remote syslog format |
+| `log.level` | enum | `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug` | `"info"` | live | the least severe level sent to log.targets (the ring keeps all) |
+| `log.hostname` | string | up to 63 bytes | `""` | live | HOSTNAME in remote syslog; empty = identity.gpon_sn, else "odi" |
+
+### [ntp]
+
+| Key | Type | Values | Default | Applies | Description |
+|---|---|---|---|---|---|
+| `ntp.servers` | list | 0 to 4 items of up to 80 bytes | `[]` | live | SNTP servers, host[:port], tried in turn; empty = no NTP |
+| `ntp.interval` | integer | 1 to 1440 | `30` | live | minutes between syncs after the first |
+| `ntp.step_ms` | integer | 1 to 3600000 | `128` | live | a larger offset steps the clock, a smaller one is slewed with adjtime |
 
 ### [metrics]
 

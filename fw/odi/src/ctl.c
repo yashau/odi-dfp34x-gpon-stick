@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "apply.h"
+#include "clock.h"
 #include "confirm.h"
 #include "hw.h"
 #include "util.h"
@@ -225,7 +226,7 @@ int run_actions(const struct cstate *s, unsigned act, FILE *o)
 	if (act & CA_REBOOT) {
 		fprintf(o, "rebooting\n");
 		fflush(o);
-		odi_hw()->reboot(odi_hw()->ctx);
+		sys_reboot(odi_hw());
 	}
 	return bad ? 1 : 0;
 }

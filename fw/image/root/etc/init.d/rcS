@@ -15,7 +15,7 @@ if grep -q devpts /proc/filesystems; then
 fi
 mkdir -p /var/tmp /var/log /var/run /var/lock /var/mnt
 ifconfig lo 127.0.0.1 up
-# No syslogd/klogd: odi daemon will own /dev/log, /proc/kmsg and the log ring.
+# No syslogd or klogd: odi daemon reads /dev/log and /proc/kmsg itself.
 
 # Exit status 1 means a step failed (logged above it); boot carries on so
 # that SSH comes up. The output is kept for whoever logs in without a console

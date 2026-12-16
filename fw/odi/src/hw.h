@@ -46,6 +46,12 @@ struct hw {
 	int (*mtd_open)(void *ctx, int num, int rw);
 	int (*mtd_info)(void *ctx, int fd, unsigned long *size, unsigned long *erase);
 	int (*mtd_erase)(void *ctx, int fd, unsigned long off, unsigned long len);
+	/* The wall clock (there is no RTC): read it in microseconds since
+	 * the epoch, step it by delta, or slew it by delta with adjtime().
+	 * 0 or -errno. */
+	long long (*clock_now)(void *ctx);
+	int (*clock_step)(void *ctx, long long delta_us);
+	int (*clock_slew)(void *ctx, long long delta_us);
 };
 
 /* The read-only part, for `odi probe` and `odi show`. */

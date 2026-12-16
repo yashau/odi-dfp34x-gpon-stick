@@ -21,6 +21,8 @@ struct fake {
 	uint32_t meters;
 	uint32_t learn_max; /* devinfo learning maximum; 0 = 2048 */
 	int nosync, storm_off;
+	int steps, slews;
+	long long clock_off;
 	int pon;        /* ONU state served; 0 = 5 (or $FAKE_PON) */
 	int port_down;  /* port 0 admin-disabled */
 };

@@ -1,7 +1,12 @@
-/* `odi daemon`: one process, one thread, one loop with a 1-second pass.
+/* `odi daemon`: one process, one thread, one poll() loop with a 1-second
+ * pass.
  *
+ *   always      log sources in, lines out to log.targets (logd.h), DNS
+ *               and SNTP replies
+ *   every 1 s   NTP: a query that is due (sntp.h); DNS timeouts
  *   every 2 s   PON link: reset the SerDes CDR while there is signal
- *               without sync (pon.cdr_reset; what stock pondetect does)
+ *               without sync (pon.cdr_reset; what stock pondetect does);
+ *               a PON state change is logged
  *   every 5 s   a pending `config apply --confirm`: the MAC check and
  *               the deadline (the timer child is not forked while the
  *               daemon runs)
@@ -16,9 +21,11 @@
  *               enables (switch.enforce_storm_control); the MAC table
  *               keys likewise (switch.enforce_mac_table: the 2C3's
  *               pf_rtk.ko writes the OLT's ageing and limit to the chip)
+ *   every 60 s  fake-hwclock: the clock saved once a day (clock.h)
  *   every pass  the status snapshot, events (syslog, SNMP traps) and the
- *               host link drop, outside the lock (snmp_agent.c); the
- *               1 s sleep answers SNMP requests
+ *               host link drop, outside the lock (snmp_agent.c); SNMP
+ *               requests and /metrics scrapes are answered as they
+ *               come (poll)
  *
  * The applied config is re-read only when applied.toml changes. The
  * hardware is touched only under the run-directory lock (skipped for a
@@ -27,19 +34,26 @@
 #include "boot.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "apply.h"
+#include "clock.h"
 #include "ctl.h"
+#include "dns.h"
 #include "events.h"
 #include "guard.h"
+#include "logd.h"
+#include "metrics.h"
 #include "omci.h"
 #include "snmp_agent.h"
+#include "sntp.h"
 #include "util.h"
 
 static volatile sig_atomic_t stop;
@@ -56,9 +70,19 @@ struct dstate {
 	int omci_gone;
 	long long last_restart;
 	int cdr_resets;  /* in the current no-sync episode */
+	int pon_state;   /* last seen, -1 unknown */
 	struct prec rec; /* PON stall recovery */
 	char rec_file[128];
 };
+
+static struct logd logs;
+static struct dnsc dns;
+static struct sntpc ntp;
+
+static void on_sync(void)
+{
+	logs.tq = LT_SYNCED;
+}
 
 /* Returns 1 when applied.toml was (re)read. */
 static int reload(struct dstate *d, FILE *o)
@@ -76,7 +100,32 @@ static int reload(struct dstate *d, FILE *o)
 	}
 	d->applied_mtime = m;
 	d->have_cfg = 1;
+	logd_config(&logs, &ca);
+	dns_config(&dns, &ca);
+	if (dns_write_resolv(&dns))
+		fprintf(o, "odi daemon: %s: %s\n", odi_path(P_RESOLV), strerror(errno));
+	sntp_config(&ntp, &ca);
 	return 1;
+}
+
+static void pass_pon_state(const struct hw *h, struct dstate *d)
+{
+	uint32_t st;
+	char sd[96] = "";
+
+	if (rt_pon_status(&h->rt.ro, &st) || st > 7 || (int)st == d->pon_state)
+		return;
+	if (d->pon_state >= 0) {
+		char now[12], prev[12];
+
+		snprintf(now, sizeof(now), "O%u", (unsigned)st);
+		snprintf(prev, sizeof(prev), "O%d", d->pon_state);
+		log_sd(sd, sizeof(sd), "gpon", "state", now, "prev", prev, LOG_SD_END);
+		odi_log(st == 5 || d->pon_state == 5 ? LS_NOTICE : LS_INFO, "gpon", sd,
+			"PON state %s -> %s", rt_pon_state_names[d->pon_state],
+			rt_pon_state_names[st]);
+	}
+	d->pon_state = (int)st;
 }
 
 static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
@@ -224,13 +273,89 @@ static void pass_l2(const struct hw *h, FILE *o)
 	}
 }
 
-int odi_daemon(const struct hw *h, int passes, FILE *o)
+/* One pass: the timed work, every tick. */
+static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
+{
+	long long now = mono_ms();
+	struct cstate s;
+	int locked = 0, reloaded = 0;
+
+	if (lock_try_run() == 0) {
+		locked = 1;
+		reloaded = reload(d, o);
+		state_load(&s);
+		if (n % 2 == 0) {
+			pass_link(h, d, o);
+			pass_pon_state(h, d);
+		}
+		if (n % 5 == 0) {
+			if (s.st != CS_IDLE) {
+				do_tick(o);
+				state_load(&s);
+			}
+			pass_omci(h, d, &s, o);
+			pass_recovery(h, d, &s, o);
+		}
+		if (n % 10 == 0) {
+			pass_storm(h, o);
+			pass_l2(h, o);
+		}
+		unlock_run();
+	}
+	agent_pass(h, n, locked ? &s : NULL, reloaded, o);
+	dns_tick(&dns, now);
+	sntp_tick(&ntp, h, &dns, now);
+	if (n % 60 == 0 && clock_save(h, 1) > 0)
+		odi_log(LS_INFO, "clock", NULL, "clock saved to %s", odi_path(P_CLOCK));
+}
+
+/* The readable sockets and files. */
+static void input(const struct hw *h, const struct pollfd *pf, int n)
+{
+	int k;
+
+	for (k = 0; k < n; k++) {
+		if (!(pf[k].revents & (POLLIN | POLLERR | POLLHUP)))
+			continue;
+		if (logd_input(&logs, pf[k].fd))
+			continue;
+		if (pf[k].fd == agent_fd()) {
+			agent_input();
+			continue;
+		}
+		if (pf[k].fd == ntp.fd) {
+			if (sntp_input(&ntp, h, mono_ms()) && clock_save(h, 1) > 0)
+				odi_log(LS_INFO, "clock", NULL, "clock saved to %s",
+					odi_path(P_CLOCK));
+			continue;
+		}
+		dns_input(&dns, pf[k].fd, mono_ms());
+	}
+}
+
+/* ODI_DAEMON_TICK_MS: the pass length (tests); --passes without it runs
+ * the passes back to back. */
+static long long tick_ms(int passes)
+{
+	const char *t = getenv("ODI_DAEMON_TICK_MS");
+
+	if (t)
+		return str_num(t, 0, 3600000);
+	return passes ? 0 : 1000;
+}
+
+int odi_daemon(const struct hw *h, int passes, FILE *echo)
 {
 	struct dstate d;
+	struct pollfd pf[3 + DNS_MAX_NAMES + 3]; /* + ntp, agent, metrics */
+	struct tstate t;
+	long long tick = tick_ms(passes), next;
 	char pid[16];
-	int n;
+	FILE *o;
+	int n, np;
 
 	memset(&d, 0, sizeof(d));
+	d.pon_state = -1;
 	pr_init(&d.rec);
 	stop = 0;
 	signal(SIGTERM, on_term);
@@ -242,41 +367,53 @@ int odi_daemon(const struct hw *h, int passes, FILE *o)
 	snprintf(pid, sizeof(pid), "%d\n", (int)getpid());
 	if (atomic_write(odi_path(P_DAEMONPID), pid, strlen(pid)) < 0)
 		return err1("%s: %s", odi_path(P_DAEMONPID), strerror(errno));
+	if (!(o = logd_stream(echo)))
+		return err1("logd_stream: %s", strerror(errno));
+	if (load_applied(&ca) < 0)
+		cfg_init(&ca);
+	dns_init(&dns);
+	sntp_init(&ntp);
+	ntp.on_sync = on_sync;
+	tstate_load(&t);
+	ntp.synced = t.st == TS_SYNCED; /* a restarted daemon: slew from now on */
+	logd_start(&logs, h, &ca, o);
 	fprintf(o, "odi daemon: started\n");
-	fflush(o);
 	agent_start(h, o);
-	for (n = 1; !stop && (!passes || n <= passes); n++) {
-		struct cstate s;
-		int locked = 0, reloaded = 0;
+	next = mono_ms();
+	for (n = 1; !stop && (!passes || n <= passes);) {
+		long long now = mono_ms();
 
-		if (lock_try_run() == 0) {
-			locked = 1;
-			reloaded = reload(&d, o);
-			state_load(&s);
-			if (n % 2 == 0)
-				pass_link(h, &d, o);
-			if (n % 5 == 0) {
-				if (s.st != CS_IDLE) {
-					do_tick(o);
-					state_load(&s);
-				}
-				pass_omci(h, &d, &s, o);
-				pass_recovery(h, &d, &s, o);
-			}
-			if (n % 10 == 0) {
-				pass_storm(h, o);
-				pass_l2(h, o);
-			}
-			unlock_run();
+		np = logd_pollfds(&logs, pf, 3);
+		np += dns_pollfds(&dns, pf + np, DNS_MAX_NAMES);
+		if (ntp.fd >= 0) {
+			pf[np].fd = ntp.fd;
+			pf[np].events = POLLIN;
+			pf[np++].revents = 0;
 		}
-		agent_pass(h, n, locked ? &s : NULL, reloaded, o);
-		fflush(o);
-		if (!passes)
-			agent_wait(1000);
+		if (agent_fd() >= 0) {
+			pf[np].fd = agent_fd();
+			pf[np].events = POLLIN;
+			pf[np++].revents = 0;
+		}
+		metrics_pollfd(&pf[np]); /* last, and not input()'s: fd -1 when none */
+		if (poll(pf, (nfds_t)np + 1, next > now ? (int)(next - now) : 0) > 0)
+			input(h, pf, np);
+		metrics_io(&pf[np]);
+		if ((now = mono_ms()) >= next) {
+			pass(h, &d, n++, o);
+			next += tick;
+			if (next < now)
+				next = now + tick; /* a slow pass: no catching up */
+		}
+		logd_forward(&logs, &dns, mono_ms());
 	}
 	agent_stop(h, o);
 	unlink(odi_path(P_RECOVERY));
 	unlink(odi_path(P_DAEMONPID));
 	fprintf(o, "odi daemon: stopped\n");
+	fclose(o);
+	sntp_close(&ntp);
+	dns_close(&dns);
+	logd_stop(&logs);
 	return 0;
 }

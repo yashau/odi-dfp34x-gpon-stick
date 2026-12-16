@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 164 | 54 | 217 | 1259 | 1694 |
-| 2c3 | 162 | 45 | 209 | 969 | 1385 |
-| either (rows) | 175 | 67 | 217 | 1284 | 1743 |
+| 2iy3 | 176 | 48 | 217 | 1259 | 1700 |
+| 2c3 | 170 | 43 | 209 | 969 | 1391 |
+| either (rows) | 187 | 61 | 217 | 1284 | 1749 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -25,7 +25,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | module-param | 2 | 0 | 0 | 19 |
 | igmp_gpon.conf | 2 | 4 | 0 | 4 |
 | igmpd-argv | 0 | 0 | 0 | 2 |
-| mib-cs | 29 | 21 | 0 | 150 |
+| mib-cs | 35 | 15 | 0 | 150 |
 | mib-hs | 10 | 1 | 0 | 51 |
 | mib-rs | 0 | 0 | 1 | 11 |
 | mib-chain | 3 | 1 | 0 | 18 |
@@ -34,7 +34,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
 | daemon | 1 | 2 | 0 | 6 |
-| odi | 13 | 0 | 0 | 0 |
+| odi | 19 | 0 | 0 | 0 |
 | serdes | 12 | 5 | 0 | 0 |
 | rtdrv | 35 | 20 | 191 | 944 |
 
@@ -69,8 +69,6 @@ do not edit. Method, SerDes tables, batches and decisions:
 |---|---|---|---|---|---|---|---|
 | `system.timezone` | str | POSIX TZ | "" | /etc/TZ | live | both | mib-cs DST_ENABLED, mib-cs NTP_TIMEZONE_DB_INDEX, mib-cs POSIX_TZ_STRING |
 | `management.extra_addresses` | list | 0..4 CIDR, optional @vid | [] | br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2) | live+confirm | both | mib-cs LAN_ENABLE_IP2, mib-cs LAN_IP_ADDR2, mib-cs LAN_SUBNET2, mib-cs LAN_VLAN_ID2 |
-| `system.ntp_servers` | list | 0..4 host names/addresses | [] | busybox ntpd (needs the applet) | live | 2iy3 | mib-cs NTP_ENABLED, mib-cs NTP_SERVER_HOST1, mib-cs NTP_SERVER_HOST2, mib-cs NTP_SERVER_ID |
-| `system.syslog_server` | str | host[:port] or empty | "" | busybox syslogd -R (needs the applet) | live | both | mib-cs SYSLOG, mib-cs SYSLOG_LOG_LEVEL |
 
 #### loop-detect
 
@@ -147,10 +145,13 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `management.address` | mib-cs LAN_IP_ADDR, mib-cs LAN_SUBNET, boot startup: LAN IP on br0, 2iy3 rtdrv rtk_rg_intfInfo_find, 2iy3 rtdrv rtk_rg_lanInterface_add |
 | `host.sds_mode` | mib-hs LAN_SDS_MODE, 2iy3 proc /proc/lan_sds/lan_sds_cfg, 2c3 proc /proc/lan_sds/lan_sds_cfg, 2iy3 serdes LAN_SDS_MODE 1, 2c3 serdes LAN_SDS_MODE 1, 2iy3 serdes LAN_SDS_MODE 3, 2c3 serdes LAN_SDS_MODE 3, 2iy3 serdes LAN_SDS_MODE 4, 2c3 serdes LAN_SDS_MODE 4, 2iy3 serdes LAN_SDS_MODE 5, 2c3 serdes LAN_SDS_MODE 5, 2iy3 serdes LAN_SDS_MODE 6, 2c3 serdes LAN_SDS_MODE 6, 2iy3 serdes LAN_SDS_MODE 7, 2c3 serdes LAN_SDS_MODE 7 |
 | `management.vlan` | 2iy3 mib-cs LAN_VLAN_ID1 |
+| `ntp.servers` | 2iy3 mib-cs NTP_ENABLED, 2iy3 mib-cs NTP_SERVER_HOST1, 2iy3 mib-cs NTP_SERVER_HOST2, 2iy3 mib-cs NTP_SERVER_ID |
 | `omci.log` | mib-cs OMCI_LOGFILE |
 | `omci.log_mask` | mib-cs OMCI_LOGFILE_MASK |
 | `omci.olt_mode` | mib-cs OMCI_OLT_MODE |
 | `snmp.sys_name` | mib-cs SNMP_SYS_NAME |
+| `log.targets` | mib-cs SYSLOG |
+| `log.level` | mib-cs SYSLOG_LOG_LEVEL |
 | `host.speed` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 | `host.duplex` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 | `host.flow_control` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
@@ -164,6 +165,12 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `switch.enforce_mac_table` | 2c3 odi MAC table re-assert (pf_rtk.ko writes the OLT ageing and limit to the chip) |
 | `system.trial_timeout` | odi trial guard: health deadline of a new bank |
 | `system.trial_omci` | odi trial guard: omci_app required for a healthy trial |
+| `management.dns` | odi DNS resolvers for odi's host names |
+| `log.ring_kb` | odi log ring in RAM (stock syslogd -C64) |
+| `log.format` | odi remote syslog format |
+| `log.hostname` | odi syslog HOSTNAME field |
+| `ntp.interval` | odi SNTP sync interval |
+| `ntp.step_ms` | odi SNTP step threshold |
 | `snmp.enable,snmp.community,snmp.listen,snmp.port,snmp.allowed_sources` | odi SNMP agent (v2c, read-only) |
 | `snmp.sys_name,snmp.sys_location,snmp.sys_contact` | odi SNMP system group |
 | `snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low` | odi event traps (GPON, alarms, OMCI app, config, RX power) |

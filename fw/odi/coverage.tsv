@@ -270,11 +270,11 @@ both	mib-cs	MIB_WLAN_MAC_CTRL	d	-	-	-	-	-	-	-	Wi-Fi: no radio
 both	mib-cs	MP_FIN	d	-	-	-	-	-	-	-	factory test flag
 both	mib-cs	MP_MODE	d	-	-	-	-	-	-	-	factory test mode
 both	mib-cs	MULTI_LINGUAL_STATE	d	-	-	-	-	-	-	-	web UI language
-2iy3	mib-cs	NTP_ENABLED	b	system.ntp_servers	list	0..4 host names/addresses	[]	busybox ntpd (needs the applet)	live	system	-
+2iy3	mib-cs	NTP_ENABLED	a	ntp.servers	-	-	-	-	-	-	odi daemon SNTP client
 both	mib-cs	NTP_EXT_ITF	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
-2iy3	mib-cs	NTP_SERVER_HOST1	b	system.ntp_servers	list	0..4 host names/addresses	[]	busybox ntpd (needs the applet)	live	system	-
-2iy3	mib-cs	NTP_SERVER_HOST2	b	system.ntp_servers	list	0..4 host names/addresses	[]	busybox ntpd (needs the applet)	live	system	-
-2iy3	mib-cs	NTP_SERVER_ID	b	system.ntp_servers	list	0..4 host names/addresses	[]	busybox ntpd (needs the applet)	live	system	-
+2iy3	mib-cs	NTP_SERVER_HOST1	a	ntp.servers	-	-	-	-	-	-	odi daemon SNTP client
+2iy3	mib-cs	NTP_SERVER_HOST2	a	ntp.servers	-	-	-	-	-	-	odi daemon SNTP client
+2iy3	mib-cs	NTP_SERVER_ID	a	ntp.servers	-	-	-	-	-	-	odi daemon SNTP client
 2iy3	mib-cs	NTP_TIMEZONE_DB_INDEX	b	system.timezone	str	POSIX TZ	""	/etc/TZ	live	system	-
 both	mib-cs	OMCC_VER	a	omci.omcc_version	-	-	-	-	-	-	-
 2iy3	mib-rs	OMCI_ACS_CONFIGURED	d	-	-	-	-	-	-	-	TR-069: out of scope
@@ -335,9 +335,9 @@ both	mib-hs	SUPER_NAME	d	-	-	-	-	-	-	-	web UI / telnet logins: odi is key-only S
 both	mib-hs	SUPER_PASSWORD	d	-	-	-	-	-	-	-	web UI / telnet logins: odi is key-only SSH
 both	mib-cs	SUSER_NAME	d	-	-	-	-	-	-	-	web UI / telnet logins: odi is key-only SSH
 both	mib-cs	SUSER_PASSWORD	d	-	-	-	-	-	-	-	web UI / telnet logins: odi is key-only SSH
-both	mib-cs	SYSLOG	b	system.syslog_server	str	host[:port] or empty	""	busybox syslogd -R (needs the applet)	live	system	stock logs locally; remote syslog is the bridge-useful form
+both	mib-cs	SYSLOG	a	log.targets	-	-	-	-	-	-	odi daemon: RFC 5424/3164 over UDP
 both	mib-cs	SYSLOG_DISPLAY_LEVEL	d	-	-	-	-	-	-	-	web UI log display level
-both	mib-cs	SYSLOG_LOG_LEVEL	b	system.syslog_server	str	host[:port] or empty	""	busybox syslogd -R (needs the applet)	live	system	-
+both	mib-cs	SYSLOG_LOG_LEVEL	a	log.level	-	-	-	-	-	-	-
 both	mib-hs	TEST_MAC_ADDR	d	-	-	-	-	-	-	-	factory (mass production) test
 both	mib-cs	TFTP_SERVER_ADDR	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
 2iy3	mib-cs	UNTAG_WAN_VLAN_ID	d	-	-	-	-	-	-	-	RG internal VLAN for untagged WANs (router)
@@ -533,9 +533,15 @@ both	odi	storm-control re-assert loop (examples rc.local)	a	switch.enforce_storm
 2c3	odi	MAC table re-assert (pf_rtk.ko writes the OLT ageing and limit to the chip)	a	switch.enforce_mac_table	-	-	-	-	-	-	the 2IY3 pf_rg.ko sends them to the RG software instead
 both	odi	trial guard: health deadline of a new bank	a	system.trial_timeout	-	-	-	-	-	-	new firmware (trial guard)
 both	odi	trial guard: omci_app required for a healthy trial	a	system.trial_omci	-	-	-	-	-	-	new firmware (trial guard)
+both	odi	DNS resolvers for odi's host names	a	management.dns	-	-	-	-	-	-	new firmware (logging and time)
+both	odi	log ring in RAM (stock syslogd -C64)	a	log.ring_kb	-	-	-	-	-	-	new firmware (logging and time)
+both	odi	remote syslog format	a	log.format	-	-	-	-	-	-	new firmware (logging and time)
+both	odi	syslog HOSTNAME field	a	log.hostname	-	-	-	-	-	-	new firmware (logging and time)
+both	odi	SNTP sync interval	a	ntp.interval	-	-	-	-	-	-	new firmware (logging and time)
+both	odi	SNTP step threshold	a	ntp.step_ms	-	-	-	-	-	-	new firmware (logging and time)
 both	odi	SNMP agent (v2c, read-only)	a	snmp.enable,snmp.community,snmp.listen,snmp.port,snmp.allowed_sources	-	-	-	-	-	-	new firmware (SNMP)
 both	odi	SNMP system group	a	snmp.sys_name,snmp.sys_location,snmp.sys_contact	-	-	-	-	-	-	new firmware (SNMP)
-both	odi	event traps (GPON, alarms, OMCI app, config, RX power)	a	snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low	-	-	-	-	-	-	new firmware (SNMP); events also go to syslog
+both	odi	event traps (GPON, alarms, OMCI app, config, RX power)	a	snmp.trap_receivers,snmp.trap_repeat,snmp.rx_power_low	-	-	-	-	-	-	new firmware (SNMP); events also go to the log (odi_log)
 both	odi	host link drop while the PON is down	a	pon.link_drop.enable,pon.link_drop.grace,pon.link_drop.hold_down	-	-	-	-	-	-	new firmware: router WAN failover
 both	odi	PON stall recovery (stuck in O2..O4: omci_app restart, PON re-activation, backoff)	a	pon.recovery.enable,pon.recovery.stall,pon.recovery.max_backoff	-	-	-	-	-	-	new firmware (PON health)
 both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.listen,metrics.port,metrics.allowed_sources	-	-	-	-	-	-	new firmware (PON health)

@@ -29,6 +29,11 @@ enum {
 	P_CFGFAIL,     /* present when the config partition did not mount */
 	P_GUARD,       /* trial guard state (trial boot of a new bank) */
 	P_INITDONE,    /* `odi init` finished: its exit status */
+	P_LOGRING,     /* the log ring odi daemon writes, `odi log` reads (RAM) */
+	P_TIME,        /* clock state: unsynced, restored or synced (RAM) */
+	P_CLOCK,       /* fake-hwclock: the time saved across a reboot (flash) */
+	P_OMCIOUT,     /* FIFO with omci_app's stdout and stderr */
+	P_RESOLV,      /* resolv.conf; /etc/resolv.conf links here */
 	P_RECOVERY,    /* odi daemon's PON stall recovery state, for odi show pon */
 	P_L2CHIP,      /* the chip's own MAC ageing and flush, read at boot */
 	P_NPATHS
@@ -36,6 +41,9 @@ enum {
 
 /* ODI_CONFIG_DIR and ODI_RUN_DIR override the two directories. */
 const char *odi_path(int which);
+#ifdef ODI_FAKE_HW
+void odi_path_reset(void); /* tests: the directories changed */
+#endif
 
 /* Write via a temp file in the same directory, fsync, rename, fsync the
  * directory. Skips the write (returns 1) if the file already holds
@@ -54,6 +62,28 @@ long long str_num(const char *s, long long lo, long long hi);
  * hex): 0 with *idx, *size and *name (at the opening quote) set, or -1. */
 int mtd_line(const char *line, int *idx, unsigned long *size, const char **name);
 long long mono_now(void);
+long long mono_ms(void);
+
+/* UTC time as text, without strftime(): TF_ISO "2026-12-16T10:00:00",
+ * TF_DATE "2026-12-16 10:00:00", TF_BSD "Dec 16 10:00:00" (RFC 3164). */
+enum { TF_ISO, TF_DATE, TF_BSD };
+void fmt_time(long long sec, int style, char *buf, size_t cap);
+/* Signed microseconds as seconds: "+1.000250", "-0.000003". */
+void fmt_secs(long long us, int sign, char *buf, size_t cap);
+
+/* n random bytes from /dev/urandom (time and pid mixed in if that
+ * fails: the stick's kernel predates getrandom()). */
+void rand_bytes(void *buf, size_t n);
+
+/* /dev/log, /proc/kmsg, /dev/kmsg; ODI_DEVLOG, ODI_PROCKMSG and
+ * ODI_DEVKMSG override them. A host build (tests) defaults to files in
+ * the run directory instead, never the host's own. */
+enum { SP_DEVLOG, SP_PROCKMSG, SP_DEVKMSG };
+const char *sys_path(int which);
+
+/* One line into the kernel log (sys_path(SP_DEVKMSG)):
+ * "<level>" and the text; odi daemon reads it back from /proc/kmsg. */
+void kmsg_line(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
 /* Marks a deliberate fall-through between switch labels: GCC accepts a
  * comment, clang's -Wimplicit-fallthrough only this. */
