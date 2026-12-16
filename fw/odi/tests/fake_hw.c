@@ -147,8 +147,82 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	return 0;
 }
 
+/* The hardware state the fake has been told: the last value written to
+ * each target (a set call and the port, type or index it names, a proc
+ * file, the management address, an alias, omci_app's command line). */
+static uint32_t fnv(const void *p, size_t n)
+{
+	const uint8_t *b = p;
+	uint32_t h = 2166136261u;
+
+	while (n--)
+		h = (h ^ *b++) * 16777619u;
+	return h;
+}
+
+void fake_state_set(const char *key, const void *val, size_t len)
+{
+	int i;
+
+	for (i = 0; i < fake.nstate; i++)
+		if (!strcmp(fake.state[i].key, key))
+			break;
+	if (i == fake.nstate) {
+		if (i == FAKE_MAXSTATE)
+			abort(); /* more targets than any apply writes */
+		snprintf(fake.state[i].key, sizeof(fake.state[i].key), "%s", key);
+		fake.nstate++;
+	}
+	fake.state[i].val = fnv(val, len);
+}
+
+int fake_state_diff(const struct fake *a, const struct fake *b, char *key, size_t cap)
+{
+	int i, j;
+
+	for (i = 0; i < a->nstate; i++)
+		for (j = 0; j < b->nstate; j++)
+			if (!strcmp(a->state[i].key, b->state[j].key) &&
+			    a->state[i].val != b->state[j].val) {
+				snprintf(key, cap, "%s", a->state[i].key);
+				return 1;
+			}
+	return 0;
+}
+
+/* What a set call's buffer names: its port, type or index (rtdrv.c's
+ * encoders); calls with no lasting state return 0. */
+static int rt_target(int k, const uint8_t *b, char *key, size_t cap)
+{
+	switch (k) {
+	case RT_CDR_RESET:
+	case RT_STAT_RESET:
+	case RT_GPON_DEACT:
+	case RT_GPON_ACT: return 0;
+	case RT_METER_SET:
+	case RT_METER_MODE_SET: snprintf(key, cap, "rt%d idx %u", k, rt_be32(b + 0x1c)); break;
+	case RT_STORM_PORT_SET:
+	case RT_STORM_IDX_SET:
+		snprintf(key, cap, "rt%d port %u type %u", k, rt_be32(b), rt_be32(b + 0x18));
+		break;
+	case RT_MAXPKT_SET: snprintf(key, cap, "rt%d port %u", k, rt_be32(b + 0x240)); break;
+	case RT_L2_LIMIT_SET:
+	case RT_L2_LIMACT_SET: snprintf(key, cap, "rt%d port %u", k, rt_be32(b + 0x34)); break;
+	case RT_L2_LMISS_SET:
+		snprintf(key, cap, "rt%d port %u type %u", k, rt_be32(b + 0x34), rt_be32(b + 0x3c));
+		break;
+	case RT_PORT_ADMIN_SET:
+	case RT_MACFORCE_SET:
+	case RT_MACFORCE_ST_SET:
+	case RT_GPIO_DATA_SET: snprintf(key, cap, "rt%d port %u", k, rt_be32(b)); break;
+	default: snprintf(key, cap, "rt%d", k); break;
+	}
+	return 1;
+}
+
 static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 {
+	char key[48];
 	int k;
 
 	(void)ctx;
@@ -174,6 +248,8 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 	if (k == RT_L2_LMISS_SET)
 		logf_("lookup-miss port %u type %u action %u", rt_be32((const uint8_t *)buf + 0x34),
 		      rt_be32((const uint8_t *)buf + 0x3c), rt_be32((const uint8_t *)buf + 0x40));
+	if (!fake.set_rc && rt_target(k, buf, key, sizeof(key)))
+		fake_state_set(key, buf, len);
 	return fake.set_rc;
 }
 
@@ -263,6 +339,8 @@ static int fk_write_proc(void *ctx, const char *path, const char *data)
 {
 	(void)ctx;
 	logf_("write %s %s", path, data);
+	if (strcmp(path, "/dev/kmsg"))
+		fake_state_set(path, data, strlen(data));
 	return 0;
 }
 
@@ -275,6 +353,11 @@ static int fk_mgmt_set(void *ctx, const struct mgmt *m, char *err, unsigned cap)
 		 (m->addr >> 8) & 255, m->addr & 255, m->prefix);
 	snprintf(b, sizeof(b), "vlan %d old %d", m->vlan, m->old_vlan);
 	logf_("mgmt %s %s", a, b);
+	if (!getenv("FAKE_MGMT_FAIL")) {
+		snprintf(b, sizeof(b), " %d %lu", m->vlan, m->gateway);
+		strncat(a, b, sizeof(a) - strlen(a) - 1);
+		fake_state_set("mgmt", a, strlen(a));
+	}
 	if (getenv("FAKE_MGMT_FAIL")) {
 		snprintf(err, cap, "fake failure");
 		return -1;
@@ -291,6 +374,8 @@ static int fk_addr_alias(void *ctx, const char *ifname, unsigned long addr, int 
 		      (addr >> 8) & 255, addr & 255, prefix);
 	else
 		logf_("alias %s del", ifname);
+	if (!(addr && getenv("FAKE_ALIAS_FAIL")))
+		fake_state_set(ifname, &addr, sizeof(addr));
 	if (addr && getenv("FAKE_ALIAS_FAIL")) {
 		snprintf(err, cap, "fake failure");
 		return -1;
@@ -314,6 +399,7 @@ static int fk_omci_restart(void *ctx, char *const argv[],
 	for (i = 0; argv[i] && o < sizeof(line) - 1; i++)
 		o += (size_t)snprintf(line + o, sizeof(line) - o, "%s%s", i ? " " : "", argv[i]);
 	logf_("omci_restart %s", line);
+	fake_state_set("omci_app", line, o);
 	fake.restarts++;
 	return 0;
 }
