@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "guard.h"
@@ -142,6 +143,125 @@ static int valid_md5(const char *s)
 	return s[32] == 0;
 }
 
+/* ---- manifests ---- */
+
+static int all_of(const char *s, size_t min, size_t max, const char *set)
+{
+	size_t n = strlen(s);
+
+	return n >= min && n <= max && strspn(s, set) == n;
+}
+
+#define HEX "0123456789abcdef"
+#define DIGITS "0123456789"
+
+/* key = "string" or key = integer, one per line; '#' comments. */
+int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *err, size_t cap)
+{
+	static const char *const keys[] = { "device", "version", "commit", "build_time",
+					    "payload_sha256", "image_size", "image_sha256",
+					    "partition_size", "padded_md5", NULL };
+	char line[256], seen[9] = { 0 }, *v[9] = { 0 }, val[9][80];
+	FILE *f = fopen(path, "r");
+	int ln = 0, k, need = sidecar ? 9 : 5;
+
+	memset(m, 0, sizeof(*m));
+	if (!f) {
+		snprintf(err, cap, "%s: %s", path, strerror(errno));
+		return -1;
+	}
+	while (fgets(line, sizeof(line), f)) {
+		char *key = line, *eq, *val_s, *end;
+
+		ln++;
+		line[strcspn(line, "\r\n")] = 0;
+		if (!line[0] || line[0] == '#')
+			continue;
+		if (!(eq = strstr(line, " = "))) {
+			snprintf(err, cap, "%s:%d: not key = value", path, ln);
+			fclose(f);
+			return -1;
+		}
+		*eq = 0;
+		val_s = eq + 3;
+		end = val_s + strlen(val_s);
+		if (*val_s == '"') {
+			if (end - val_s < 2 || end[-1] != '"') {
+				snprintf(err, cap, "%s:%d: unterminated string", path, ln);
+				fclose(f);
+				return -1;
+			}
+			*--end = 0;
+			val_s++;
+		}
+		for (k = 0; keys[k] && strcmp(keys[k], key); k++)
+			;
+		if (!keys[k])
+			continue; /* a newer build's key: kept out of the checks */
+		if (seen[k]++ || strlen(val_s) >= sizeof(val[k])) {
+			snprintf(err, cap, "%s:%d: %s given twice or too long", path, ln, key);
+			fclose(f);
+			return -1;
+		}
+		strcpy(val[k], val_s);
+		v[k] = val[k];
+	}
+	fclose(f);
+	for (k = 0; k < need; k++)
+		if (!v[k]) {
+			snprintf(err, cap, "%s: no %s", path, keys[k]);
+			return -1;
+		}
+	if (!all_of(v[0], 1, sizeof(m->device) - 1, "abcdefghijklmnopqrstuvwxyz" DIGITS "-") ||
+	    !all_of(v[1], 1, 64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" DIGITS "._+-") ||
+	    !all_of(v[2], 40, 40, HEX) || !all_of(v[3], 1, 12, DIGITS) ||
+	    !all_of(v[4], 64, 64, HEX) ||
+	    (sidecar && (!all_of(v[5], 1, 9, DIGITS) || !all_of(v[6], 64, 64, HEX) ||
+			 !all_of(v[7], 1, 9, DIGITS) || !all_of(v[8], 32, 32, HEX)))) {
+		snprintf(err, cap, "%s: a value is malformed", path);
+		return -1;
+	}
+	strcpy(m->device, v[0]);
+	strcpy(m->version, v[1]);
+	strcpy(m->commit, v[2]);
+	m->build_time = strtoll(v[3], NULL, 10);
+	strcpy(m->payload, v[4]);
+	if (sidecar) {
+		m->image_size = strtoul(v[5], NULL, 10);
+		m->part_size = strtoul(v[7], NULL, 10);
+		strcpy(m->md5, v[8]);
+	}
+	return 0;
+}
+
+static void when(long long t, char *buf, size_t cap)
+{
+	time_t tt = (time_t)t;
+	struct tm tm;
+
+	if (!gmtime_r(&tt, &tm) || !strftime(buf, cap, "%Y-%m-%d %H:%M:%S UTC", &tm))
+		snprintf(buf, cap, "%lld", t);
+}
+
+int fw_print_version(const char *odi_version, FILE *o)
+{
+	const char *path = getenv("ODI_MANIFEST");
+	struct manifest m;
+	char err[160], t[40];
+
+	fprintf(o, "odi         %s\n", odi_version);
+	if (!path)
+		path = "/etc/odi/manifest";
+	if (fw_manifest_read(path, 0, &m, err, sizeof(err))) {
+		fprintf(o, "image       no valid manifest (%s)\n", err);
+		return 1;
+	}
+	when(m.build_time, t, sizeof(t));
+	fprintf(o, "image       %s\ncommit      %s\nbuilt       %s\ndevice      %s\npayload     sha256 %s\n",
+		m.version, m.commit, t, m.device, m.payload);
+	return 0;
+}
+
 /* The picked U-Boot environment copy, or NULL. */
 static const struct envblob *env_now(const struct hw_ro *h)
 {
@@ -166,21 +286,29 @@ static int nv_set(const struct hw *h, const char *name, int bank, FILE *o)
 	return 0;
 }
 
-int fw_install(const struct hw *h, int in_fd, const char *md5, FILE *o)
+int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 {
 	struct hw_ro ro = hw_readonly(h);
 	const struct envblob *env;
 	const char *ta;
 	struct banks b;
 	unsigned long size, es, ksize, kes, dsize, des, off, img = 0;
-	char err[128], got[33], want[33];
-	int t, rfd = -1, ksrc = -1, kdst = -1, rc = 1, k;
+	char err[128], got[33], want[33], t_s[40];
+	int t, rfd = -1, ksrc = -1, kdst = -1, rc = 1;
 
-	if (!md5 || !valid_md5(md5))
-		return fail(o, "--md5 takes the image's padded MD5 (32 hex digits, %s)",
-			    "tools/padded-md5.py prints it");
-	for (k = 0; k < 33; k++)
-		want[k] = (char)tolower((unsigned char)md5[k]);
+	/* The build's sidecar says what the image is and for which stick;
+	 * its padded MD5 then binds it to the bytes written. */
+	if (strcmp(m->device, ODI_DEVICE)) {
+		fprintf(o, "odi: the image is for a %s, this is a %s; nothing written\n", m->device,
+			ODI_DEVICE);
+		return 1;
+	}
+	if (!valid_md5(m->md5))
+		return fail(o, "%s", "the manifest has no padded_md5");
+	memcpy(want, m->md5, sizeof(want));
+	when(m->build_time, t_s, sizeof(t_s));
+	fprintf(o, "image %s (commit %.12s), built %s, for %s\n", m->version, m->commit, t_s,
+		m->device);
 	if (fw_banks(&ro, &b, err, sizeof(err)))
 		return fail(o, "%s", err);
 	env = env_now(&ro);
@@ -196,6 +324,11 @@ int fw_install(const struct hw *h, int in_fd, const char *md5, FILE *o)
 	}
 	if (h->mtd_info(h->ctx, rfd, &size, &es) || !es || es > BLK_MAX || size % es) {
 		fprintf(o, "odi: mtd%d: unusable erase geometry\n", b.rmtd[t]);
+		goto out;
+	}
+	if (m->part_size != size || m->image_size > size || !m->image_size) {
+		fprintf(o, "odi: the image (%lu bytes) was built for a %lu-byte partition; mtd%d has "
+			   "%lu bytes; nothing written\n", m->image_size, m->part_size, b.rmtd[t], size);
 		goto out;
 	}
 	/* Stream: one erase block in, erase, write. */
@@ -226,6 +359,10 @@ int fw_install(const struct hw *h, int in_fd, const char *md5, FILE *o)
 	}
 	if (!img) {
 		fprintf(o, "odi: no image on the input\n");
+		goto bad_bank;
+	}
+	if (img != m->image_size) {
+		fprintf(o, "odi: read %lu bytes, the manifest says %lu\n", img, m->image_size);
 		goto bad_bank;
 	}
 	for (; off < size; off += es)

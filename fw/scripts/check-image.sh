@@ -8,8 +8,12 @@
 #    telnet, diag, configd and the rest of the vendor settings stack);
 #  - an ELF is neither one of ours (audited with fw/build/audit.sh) nor in
 #    the keep list (KEEP, default fw/image/keep);
-#  - a vendor ELF's interpreter or NEEDED library is missing.
+#  - a vendor ELF's interpreter or NEEDED library is missing;
+#  - /etc/odi/manifest is missing, malformed, for another device, or its
+#    payload_sha256 isn't the image's (fw/scripts/payload-sha256.py); or the
+#    sidecar <rootfs.bin>.manifest, if there is one, doesn't match the image.
 set -eu
+umask 022
 # shellcheck source=env.sh
 . "${FW:-/repo/fw}/scripts/env.sh"
 
@@ -37,6 +41,31 @@ done
 rm -rf "$X"
 unsquashfs -n -d "$X" "$IMG" > "$WORK/check-unsquashfs.log" 2>&1 || true
 [ -x "$X/bin/busybox" ] || { cat "$WORK/check-unsquashfs.log" >&2; problem "could not extract $IMG"; exit 1; }
+
+# The manifest: exactly these keys, well-formed, this device, this payload.
+M=$X/etc/odi/manifest
+mval() { sed -n "s/^$1 = \"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$2"; }
+if [ ! -f "$M" ]; then
+	problem "no /etc/odi/manifest"
+else
+	keys=$(grep -vE '^(#|$)' "$M" | sed 's/ = .*//' | tr '\n' ' ')
+	[ "$keys" = "device version commit build_time payload_sha256 " ] ||
+		problem "manifest: keys are '$keys', want device version commit build_time payload_sha256"
+	[ "$(mval device "$M")" = dfp-34x-2iy3 ] || problem "manifest: device '$(mval device "$M")', want dfp-34x-2iy3"
+	mval version "$M" | grep -qxE '[A-Za-z0-9._+-]{1,64}' || problem "manifest: bad version"
+	mval commit "$M" | grep -qxE '[0-9a-f]{40}' || problem "manifest: bad commit"
+	mval build_time "$M" | grep -qxE '[0-9]{1,12}' || problem "manifest: bad build_time"
+	want=$(mval payload_sha256 "$M")
+	got=$(python3 -I "$FW/scripts/payload-sha256.py" "$X")
+	[ "$got" = "$want" ] || problem "manifest: payload_sha256 $want, but the image's payload is $got"
+	S=$IMG.manifest
+	if [ -f "$S" ]; then
+		head -n "$(wc -l < "$M")" "$S" | cmp -s - "$M" || problem "sidecar $S: doesn't start with the image's manifest"
+		[ "$(mval image_sha256 "$S")" = "$(sha256sum < "$IMG" | cut -d' ' -f1)" ] ||
+			problem "sidecar $S: image_sha256 isn't the image's"
+		[ "$(mval image_size "$S")" = "$(wc -c < "$IMG")" ] || problem "sidecar $S: image_size isn't the image's"
+	fi
+fi
 
 grep -vE '^[[:space:]]*(#|$)' "$KEEP" | sed 's|^bin/nv$|bin/nv.real|' > "$WORK/keep.list"
 kept() { # <path relative to the root>: is it in the keep list?
@@ -81,4 +110,4 @@ rm -rf "$X"
 
 [ $ours -eq 3 ] || problem "expected our 3 binaries, found $ours"
 [ $bad -eq 0 ] || { echo "check-image: FAIL" >&2; exit 1; }
-echo "check-image: ok ($ours audited binaries, $vendor vendor ELFs from the keep list, all NEEDED present)"
+echo "check-image: ok ($ours audited binaries, $vendor vendor ELFs from the keep list, all NEEDED present, manifest verified)"

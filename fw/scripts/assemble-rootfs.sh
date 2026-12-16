@@ -10,6 +10,12 @@
 # and the padded MD5 for tools/flash-inactive-bank.sh, then checks the image
 # with check-image.sh.
 #
+# The image carries /etc/odi/manifest (device, version, commit, build time,
+# the payload's sha256: fw/scripts/payload-sha256.py), and a sidecar
+# <rootfs.bin>.manifest next to it repeats it with the image's size, sha256
+# and padded MD5. ODI_VERSION and ODI_COMMIT (40 hex digits) come from
+# fw/build-image.sh.
+#
 # Reproducible: the same dump, keys and fw/out give a byte-identical image.
 # Every timestamp is SOURCE_DATE_EPOCH (fw/build-image.sh sets it to the
 # commit time; 0 if unset), owners are root, and modes are fixed here rather
@@ -26,6 +32,9 @@ KEEP=${KEEP:-$FW/image/keep}
 PART=$((0x274000))            # r0/r1 partition size (2512 KiB)
 MIN_FREE=${MIN_FREE:-65536}
 EPOCH=${SOURCE_DATE_EPOCH:-0}
+DEVICE=dfp-34x-2iy3
+VERSION=${ODI_VERSION:-dev}
+COMMIT=${ODI_COMMIT:-0000000000000000000000000000000000000000}
 SQ="-comp lzma -b 131072 -all-root -no-xattrs -noappend -quiet -no-progress -mkfs-time $EPOCH -all-time $EPOCH"
 # mksquashfs refuses SOURCE_DATE_EPOCH together with the time options.
 sq() { env -u SOURCE_DATE_EPOCH mksquashfs "$@"; }
@@ -35,6 +44,9 @@ fail() { echo "assemble: $*" >&2; exit 1; }
 for b in busybox dropbearmulti odi; do
 	[ -f "$OUT/$b" ] || fail "$OUT/$b missing: run fw/build.sh first"
 done
+echo "$COMMIT" | grep -qxE '[0-9a-f]{40}' || fail "ODI_COMMIT is not 40 hex digits: $COMMIT"
+echo "$VERSION" | grep -qxE '[A-Za-z0-9._+-]{1,64}' || fail "ODI_VERSION is not a plain version: $VERSION"
+echo "$EPOCH" | grep -qxE '[0-9]{1,12}' || fail "SOURCE_DATE_EPOCH is not a number: $EPOCH"
 grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-) ' "$KEYS" ||
 	fail "$KEYS has no public key (ssh-ed25519, ssh-rsa, ...)"
 
@@ -85,6 +97,18 @@ ln -s /var/mnt "$R/mnt"
 # Stock directories carry modes like 0777 (lib/omci); the image is read-only anyway.
 find "$R" -type d ! -path "$R/.ssh" -exec chmod 755 {} +
 
+# The manifest, last: its payload hash covers everything else.
+payload=$(python3 -I "$FW/scripts/payload-sha256.py" "$R")
+{
+	echo "# odi image manifest (fw/scripts/assemble-rootfs.sh)"
+	echo "device = \"$DEVICE\""
+	echo "version = \"$VERSION\""
+	echo "commit = \"$COMMIT\""
+	echo "build_time = $EPOCH"
+	echo "payload_sha256 = \"$payload\""
+} > "$R/etc/odi/manifest"
+chmod 644 "$R/etc/odi/manifest"
+
 # 5. Pack. /dev/console and /dev/null exist before rcS mounts /dev.
 # shellcheck disable=SC2086 # $SQ is a list of options
 sq "$R" "$IMG" $SQ -p "dev/console c 600 0 0 5 1" -p "dev/null c 666 0 0 1 3"
@@ -111,7 +135,16 @@ rm -rf "$WORK/part" "$WORK/part.sq"
 
 [ "$size" -le "$PART" ] || fail "image too large: $size > $PART"
 [ $((PART - size)) -ge "$MIN_FREE" ] || fail "only $((PART - size)) bytes free, want $MIN_FREE"
-python3 -c "import hashlib,sys; b=open(sys.argv[1],'rb').read(); b+=b'\xff'*(int(sys.argv[2])-len(b)); print('expected padded md5:', hashlib.md5(b).hexdigest())" \
-	"$IMG" "$PART"
+md5=$(python3 -I -c "import hashlib,sys; b=open(sys.argv[1],'rb').read(); b+=b'\xff'*(int(sys.argv[2])-len(b)); print(hashlib.md5(b).hexdigest())" \
+	"$IMG" "$PART")
+echo "expected padded md5: $md5"
+{
+	cat "$R/etc/odi/manifest"
+	echo "image_size = $size"
+	echo "image_sha256 = \"$(sha256sum < "$IMG" | cut -d' ' -f1)\""
+	echo "partition_size = $PART"
+	echo "padded_md5 = \"$md5\""
+} > "$IMG.manifest"
+echo "manifest: $IMG.manifest"
 
 sh "$FW/scripts/check-image.sh" "$IMG"

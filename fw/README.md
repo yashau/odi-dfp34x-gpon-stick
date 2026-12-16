@@ -26,7 +26,8 @@ This:
 6. tests the image assembler on a synthetic stock rootfs
    (`fw/scripts/test-image.sh`).
 
-`fw/build.sh image` only makes the image; `fw/build.sh tag` prints its tag.
+`fw/build.sh image` only makes the image; `fw/build.sh tag` prints its tag;
+`fw/build.sh vars` prints the version, commit and timestamp a build embeds.
 Downloads are cached in `fw/dl/`. CI (`.github/workflows/ci.yml`) runs the same
 script, with the image cached between runs.
 
@@ -108,7 +109,15 @@ odi's version is `git describe --always --dirty`.
 `fw/scripts/check-image.sh` then checks the image: no web UI, telnetd, diag,
 configd, mib tools and the like; our three binaries pass the audit; every
 other ELF is from the keep list and finds its interpreter and NEEDED
-libraries. The tree is written to `<rootfs.bin>.tree`.
+libraries; and the manifest. The tree is written to `<rootfs.bin>.tree`.
+
+Every image carries `/etc/odi/manifest` (device `dfp-34x-2iy3`, version,
+commit, build time, and the sha256 of everything else in it,
+`fw/scripts/payload-sha256.py`), and the build writes `<rootfs.bin>.manifest`
+next to the image: the same, plus the image's size, sha256 and padded MD5.
+`odi system firmware install --manifest <rootfs.bin.manifest>` refuses an
+image without one or for another device; `odi version` shows the running
+image's.
 
 **The image contains the vendor's binaries: never commit or publish it, nor the
 dump, nor anything taken out of it.**
