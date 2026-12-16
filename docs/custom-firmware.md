@@ -750,8 +750,9 @@ odi config keys                     # every key with type, default and class
 odi config boot                     # run by init: settles a confirm across a reboot
 odi config tick                     # one check of a pending confirm
 odi probe [-v]                      # read-only RTDRV layout check
+odi version                         # odi's version and the image's manifest
 odi import                          # lastgood*.xml -> pending config
-odi system firmware install --md5 <padded md5> [<image>]   # stdin if no file
+odi system firmware install --manifest <rootfs.bin.manifest> [<image>]   # stdin if no file
 odi system firmware install --commit
 odi system firmware status
 odi init | daemon | sshd            # run by the image's init
@@ -942,29 +943,58 @@ nothing for the host; the check is in
 
 ## Firmware upgrade
 
-`odi system firmware install --md5 <padded md5> [<image>]` does what
-[tools/flash-inactive-bank.sh](../tools/flash-inactive-bank.sh) does, without
-the script and without a copy in RAM:
+`odi system firmware install --manifest <rootfs.bin.manifest> [<image>]`
+does what [tools/flash-inactive-bank.sh](../tools/flash-inactive-bank.sh)
+does, without the script and without a copy in RAM, for images
+`fw/build-image.sh` built:
 
 ```sh
-md5=$(tools/padded-md5.py rootfs.img <partition size>)
-tools/stick-ssh.sh "odi system firmware install --md5 $md5" < rootfs.img
+ssh root@<stick> 'cat > /var/tmp/rootfs.manifest' < rootfs.bin.manifest
+ssh root@<stick> 'odi system firmware install --manifest /var/tmp/rootfs.manifest' < rootfs.bin
 ```
 
-1. The banks come from `/proc/mtd` (`k0`, `r0`, `k1`, `r1`) and the running
+**Manifests.** Every image carries `/etc/odi/manifest`, and the build writes
+a sidecar `<rootfs.bin>.manifest` next to it:
+
+```
+# odi image manifest (fw/scripts/assemble-rootfs.sh)
+device = "dfp-34x-2iy3"
+version = "<git describe>"
+commit = "<40 hex digits>"
+build_time = <SOURCE_DATE_EPOCH: the commit's time>
+payload_sha256 = "<sha256 of the tree>"
+image_size = 1417216                  # sidecar only, from here on
+image_sha256 = "<sha256 of rootfs.bin>"
+partition_size = 2572288
+padded_md5 = "<md5 of the image padded with 0xff to the partition>"
+```
+
+`payload_sha256` covers every file, directory and link in the image except
+the manifest itself, in a canonical listing
+([fw/scripts/payload-sha256.py](../fw/scripts/payload-sha256.py));
+`check-image.sh` recomputes it, and checks the sidecar against the image.
+`odi version` prints the running image's manifest. The installer reads the
+sidecar: an image without one, or for another device, is refused, so
+`odi` installs only images built here.
+
+1. The sidecar must parse, carry every key with a well-formed value, name
+   this device (`dfp-34x-2iy3`) and the partition size it was built for;
+   otherwise nothing is written. Keys a newer build adds are ignored.
+2. The banks come from `/proc/mtd` (`k0`, `r0`, `k1`, `r1`) and the running
    one from `root=31:<N>` on the kernel command line.
-2. If `sw_tryactive` is already 0 or 1 (a trial armed by `odi`, or by an
+3. If `sw_tryactive` is already 0 or 1 (a trial armed by `odi`, or by an
    OLT before `odi`), it refuses: reboot into that trial first.
-3. The image (stdin, or the file) is streamed into the inactive rootfs MTD
+4. The image (stdin, or the file) is streamed into the inactive rootfs MTD
    one erase block at a time, padded with `0xff`; the rest of the partition is
-   erased; the partition's MD5 must equal the padded MD5. An image larger
+   erased; the image's size must equal `image_size` and the partition's MD5
+   `padded_md5`, which binds the sidecar to these bytes. An image larger
    than the partition stops it.
-4. The running kernel is copied to the inactive kernel MTD and checked (the
+5. The running kernel is copied to the inactive kernel MTD and checked (the
    kernel must match the rootfs's modules).
-5. `nv.real setenv sw_tryactive <bank>`: the next boot tries the new bank
+6. `nv.real setenv sw_tryactive <bank>`: the next boot tries the new bank
    once; a power cycle after that returns to the committed bank.
 
-Any failure before step 5 leaves the boot settings alone ("bank N is not
+Any failure before step 6 leaves the boot settings alone ("bank N is not
 usable now"). After the trial boot works, `odi system firmware install
 --commit` sets `sw_commit` to the running bank (nothing to do if it already
 is). `odi system firmware status` prints the running bank, the variables,
