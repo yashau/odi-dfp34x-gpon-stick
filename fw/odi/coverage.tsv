@@ -227,7 +227,7 @@ both	mib-cs	LAN_AUTOSEARCH	d	-	-	-	-	-	-	-	DSL/ATM: no DSL hardware
 2iy3	mib-cs	LAN_DHCP_POOL_END	d	-	-	-	-	-	-	-	DHCP server/client: router
 2iy3	mib-cs	LAN_DHCP_POOL_START	d	-	-	-	-	-	-	-	DHCP server/client: router
 2iy3	mib-cs	LAN_DHCP_START	d	-	-	-	-	-	-	-	DHCP server/client: router
-both	mib-cs	LAN_ENABLE_IP2	b	management.extra_addresses	list	0..4 CIDR, optional @vid	[]	br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2)	live+confirm	system	-
+both	mib-cs	LAN_ENABLE_IP2	a	management.extra_addresses	-	-	-	-	-	-	stock second LAN address
 2iy3	mib-cs	LAN_IPV6_ADDR1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 2iy3	mib-cs	LAN_IPV6_ADDR2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 2iy3	mib-cs	LAN_IPV6_MODE1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
@@ -235,7 +235,7 @@ both	mib-cs	LAN_ENABLE_IP2	b	management.extra_addresses	list	0..4 CIDR, optional
 2iy3	mib-cs	LAN_IPV6_PREFIX_LEN1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 2iy3	mib-cs	LAN_IPV6_PREFIX_LEN2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 both	mib-cs	LAN_IP_ADDR	a	management.address	-	-	-	-	-	-	-
-both	mib-cs	LAN_IP_ADDR2	b	management.extra_addresses	list	0..4 CIDR, optional @vid	[]	br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2)	live+confirm	system	-
+both	mib-cs	LAN_IP_ADDR2	a	management.extra_addresses	-	-	-	-	-	-	stock second LAN address
 2iy3	mib-cs	LAN_IP_VERSION1	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 2iy3	mib-cs	LAN_IP_VERSION2	d	-	-	-	-	-	-	-	router IPv6 (RA, DHCPv6, DNSv6); IPv6 management off: owner decision
 2iy3	mib-cs	LAN_PORT_MASK1	d	-	-	-	-	-	-	-	RG LAN interface port mask: fixed port 0 + CPU
@@ -243,9 +243,9 @@ both	mib-cs	LAN_IP_ADDR2	b	management.extra_addresses	list	0..4 CIDR, optional @
 both	mib-cs	LAN_RIP	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
 both	mib-hs	LAN_SDS_MODE	a	host.sds_mode	-	-	-	-	-	-	-
 both	mib-cs	LAN_SUBNET	a	management.address	-	-	-	-	-	-	-
-both	mib-cs	LAN_SUBNET2	b	management.extra_addresses	list	0..4 CIDR, optional @vid	[]	br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2)	live+confirm	system	-
+both	mib-cs	LAN_SUBNET2	a	management.extra_addresses	-	-	-	-	-	-	stock second LAN address
 2iy3	mib-cs	LAN_VLAN_ID1	a	management.vlan	-	-	-	-	-	-	-
-2iy3	mib-cs	LAN_VLAN_ID2	b	management.extra_addresses	list	0..4 CIDR, optional @vid	[]	br0 secondary addresses (stock LAN_IP_ADDR2/LAN_VLAN_ID2)	live+confirm	system	-
+2iy3	mib-cs	LAN_VLAN_ID2	a	management.extra_addresses	-	-	-	-	-	-	stock second LAN address VLAN; extra addresses are untagged (no @vid)
 both	mib-hs	LASER_POLARITY_TYPE	d	-	-	-	-	-	-	-	startup applies it only when PON_MODE=2 (EPON laser polarity)
 2iy3	mib-cs	LBD_CANCEL_PERIOD	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
 2iy3	mib-cs	LBD_ENABLE	d	-	-	-	-	-	-	-	loop detection dropped (owner): the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it
