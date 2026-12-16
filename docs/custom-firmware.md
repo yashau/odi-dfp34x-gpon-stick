@@ -228,7 +228,7 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 249,544 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/odi` | 245,496 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | 342,720 | key-only SSH, ed25519 only ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
@@ -273,7 +273,7 @@ part packed on its own:
 | Vendor keep set (libraries, OMCI, modules, `/etc` files) | 835,584 |
 | `busybox` (825,788 uncompressed) | 327,680 |
 | `dropbearmulti` (342,720; 403,164 and 163,840 with RSA and DH group14) | 143,360 |
-| `odi` (249,544) | 102,400 |
+| `odi` (245,496) | 98,304 |
 | `fw/image/root` + keys | 4,096 |
 
 The free space is smaller than the trial tree's because the static BusyBox
@@ -1435,6 +1435,12 @@ Settled by the coordinator (technical):
     comes once its layout is verified on a stick (Todo above; `odi probe`
     captures it).
 13. **Storm control covers the LAN and PON ports only.**
+14. **`odi system firmware install` takes only images built here, with no
+    override.** An image without a valid manifest for this device is refused
+    before anything is written, so a 2C3 image, a truncated file or a stock
+    backup never reaches the flash ([Firmware upgrade](#firmware-upgrade)).
+    The way back to stock is the older odi firmware (from before manifests)
+    or the bootloader.
 
 ## Building
 
