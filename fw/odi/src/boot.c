@@ -265,6 +265,36 @@ static int step_laser_pins(const struct hw *h, FILE *o)
 	return fails != 0;
 }
 
+/* Stock 2IY3 startup's last switch writes, after the laser pins and
+ * /proc/power_flag: system("/bin/diag l2-table set lookup-miss port 2
+ * ip-mcast action flood-in-vlan"), then port 0 (402f34, 402f48;
+ * strings at 0x3b08, 0x3b50). Its diag handler (4ed9b8) maps ip-mcast
+ * to lookup-miss type 0 and flood-in-vlan to action 0 (forward, which
+ * floods in the VLAN), and calls rtk_l2_portLookupMissAction_set(port,
+ * 0, 0). It keeps unknown IPv4 multicast flowing through the bridge,
+ * whatever RG or OMCI set before. The 2C3's startup does something
+ * else (port 2 only, tied to its igmpd snooping setting), so this is
+ * the 2IY3's. */
+static int step_lookup_miss(const struct hw *h, FILE *o)
+{
+	static const int ports[] = { RT_PORT_PON, RT_PORT_LAN };
+	uint8_t buf[RT_BUF_MAX];
+	char e[48];
+	unsigned k;
+	int rc, fails = 0;
+
+	for (k = 0; k < sizeof(ports) / sizeof(ports[0]); k++) {
+		rt_enc_l2_lmiss_set(buf, ports[k], RT_LMISS_IPMC, RT_ACTION_FORWARD);
+		if (!(rc = rt_do_set(&h->rt, RT_L2_LMISS_SET, buf)))
+			continue;
+		fprintf(o,
+			"odi init:   rtk_l2_portLookupMissAction_set port %d ip-mcast failed: %s\n",
+			ports[k], rt_strerr(rc, e, sizeof(e)));
+		fails++;
+	}
+	return fails != 0;
+}
+
 static int init_steps(const struct hw *h, FILE *o)
 {
 	struct cfg *c = &ca;
@@ -368,6 +398,7 @@ static int init_steps(const struct hw *h, FILE *o)
 		fprintf(o, "odi init:   omci_app started\n");
 	}
 	fails += step_laser_pins(h, o);
+	fails += step_lookup_miss(h, o);
 
 	STEP(o, "SSH");
 	fails += apply_sshkeys(c, o) != 0;
