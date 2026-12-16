@@ -277,13 +277,17 @@ static void test_omci_files(void)
 	CHECK(omci_render_opt(&c1, buf, 40) == (size_t)-1);
 
 	/* no extra lines: the image file unchanged */
-	CHECK(omci_render_mib(&c1, "a\nb", 3, buf, sizeof(buf)) == 3 && !strcmp(buf, "a\nb"));
+	strcpy(buf, "a\nb");
+	CHECK(omci_render_mib(&c1, buf, 3, sizeof(buf)) == 3 && !strcmp(buf, "a\nb"));
 	CHECK(set1(&c1, "omci.mib_cfg", "[\"277 65280 0x01\", \"! 277 65281 0x02\"]", err,
 		   sizeof(err)) == 0);
-	n = omci_render_mib(&c1, "a\nb", 3, buf, sizeof(buf));
+	strcpy(buf, "a\nb");
+	n = omci_render_mib(&c1, buf, 3, sizeof(buf));
 	CHECK(n == strlen(buf));
 	CHECK_STR(buf, "a\nb\n# odi: omci.mib_cfg from odi.toml\n277 65280 0x01\n! 277 65281 0x02\n");
-	CHECK(omci_render_mib(&c1, "a\n", 2, buf, 20) == (size_t)-1);
+	strcpy(buf, "a\n");
+	CHECK(omci_render_mib(&c1, buf, 2, 20) == (size_t)-1);
+	CHECK(omci_render_mib(&c1, buf, 20, 20) == (size_t)-1);
 	CHECK(set1(&c1, "omci.mib_cfg", "[\"not a line\"]", err, sizeof(err)) != 0);
 	CHECK(strstr(err, "omci.mib_cfg[0]") != NULL);
 }
