@@ -5,6 +5,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,19 +14,26 @@
 #include <unistd.h>
 
 #include "../src/ubootenv.h"
+#include "../src/util.h"
 
 struct fake fake;
 
-static void logf_(const char *fmt, const char *a, const char *b)
+static void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static void logf_(const char *fmt, ...)
 {
 	const char *path = getenv("ODI_FAKE_LOG");
+	char line[sizeof(fake.log[0])];
+	va_list ap;
 	FILE *f;
 
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof(line), fmt, ap);
+	va_end(ap);
 	if (fake.nlog < FAKE_MAXLOG)
-		snprintf(fake.log[fake.nlog++], sizeof(fake.log[0]), fmt, a, b);
+		memcpy(fake.log[fake.nlog++], line, sizeof(line));
 	if (path && (f = fopen(path, "a"))) {
-		fprintf(f, fmt, a, b);
-		fputc('\n', f);
+		fprintf(f, "%s\n", line);
 		fclose(f);
 	}
 }
@@ -43,8 +52,9 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		return -EINVAL;
 	switch (k) {
 	case RT_PON_STATUS:
-		rt_put32(b, fake.pon ? (uint32_t)fake.pon : getenv("FAKE_PON") ?
-			 (uint32_t)atoi(getenv("FAKE_PON")) : 5);
+		rt_put32(b, fake.pon             ? (uint32_t)fake.pon
+			    : getenv("FAKE_PON") ? (uint32_t)str_num(getenv("FAKE_PON"), 0, 255)
+						 : 5);
 		break;
 	case RT_ALARM: rt_put32(b + 4, rt_be32(b) == 5 ? 1 : 0); break; /* SD raised */
 	case RT_SERIAL: memcpy(b, "ABCD\x12\x34\x56\x78", 8); break;
@@ -56,15 +66,32 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_TRCV:
 		switch (rt_be32(b + 0x24)) {
 		case RT_TRCV_VENDOR: memcpy(b + 0x28, "VENDOR NAME     ", 16); break;
-		case RT_TRCV_TEMP: b[0x28] = 0x2d; b[0x29] = 0x80; break;   /* 45.5 C */
-		case RT_TRCV_VOLT: b[0x28] = 0x80; b[0x29] = 0xe8; break;   /* 3.3 V */
-		case RT_TRCV_BIAS: b[0x28] = 0x1b; b[0x29] = 0x58; break;   /* 14 mA */
-		case RT_TRCV_TXPWR: b[0x28] = 0x4e; b[0x29] = 0x20; break;  /* 2 mW: 3.01 dBm */
-		case RT_TRCV_RXPWR: b[0x28] = 0x00; b[0x29] = 0x64; break;  /* 10 uW: -20 dBm */
+		case RT_TRCV_TEMP:
+			b[0x28] = 0x2d;
+			b[0x29] = 0x80;
+			break;   /* 45.5 C */
+		case RT_TRCV_VOLT:
+			b[0x28] = 0x80;
+			b[0x29] = 0xe8;
+			break;   /* 3.3 V */
+		case RT_TRCV_BIAS:
+			b[0x28] = 0x1b;
+			b[0x29] = 0x58;
+			break;   /* 14 mA */
+		case RT_TRCV_TXPWR:
+			b[0x28] = 0x4e;
+			b[0x29] = 0x20;
+			break;  /* 2 mW: 3.01 dBm */
+		case RT_TRCV_RXPWR:
+			b[0x28] = 0x00;
+			b[0x29] = 0x64;
+			break;  /* 10 uW: -20 dBm */
+		default: break;
 		}
 		break;
 	case RT_STAT_GET: {
-		uint64_t v = ((uint64_t)rt_be32(b) << 32) + 1000 * rt_be32(b) + rt_be32(b + 0x20);
+		uint64_t v = ((uint64_t)rt_be32(b) << 32) + 1000 * (uint64_t)rt_be32(b) +
+			     rt_be32(b + 0x20);
 
 		rt_put32(b + 0x10, (uint32_t)(v >> 32));
 		rt_put32(b + 0x14, (uint32_t)v);
@@ -89,13 +116,13 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0xe0, 1);
 		rt_put32(b + 0xe4, 1);
 		break;
+	default: break;
 	}
 	return 0;
 }
 
 static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 {
-	char a[16], h[16];
 	int k;
 
 	(void)ctx;
@@ -111,9 +138,7 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 	}
 	if (k == RT_PORT_ADMIN_SET && rt_be32((const uint8_t *)buf) == RT_PORT_LAN)
 		fake.port_down = !rt_be32((const uint8_t *)buf + 0x18);
-	snprintf(a, sizeof(a), "%d", opt);
-	snprintf(h, sizeof(h), "%u", len);
-	logf_("set %s len %s", a, h);
+	logf_("set %d len %u", opt, len);
 	return fake.set_rc;
 }
 
@@ -220,7 +245,10 @@ static int fk_mgmt_set(void *ctx, const struct mgmt *m, char *err, unsigned cap)
 	return 0;
 }
 
-static int fk_omci_restart(void *ctx, char *const argv[], char *err, unsigned cap)
+/* The fk_* signatures are struct hw's. */
+static int fk_omci_restart(void *ctx, char *const argv[],
+			   char *err, /* NOLINT(readability-non-const-parameter) */
+			   unsigned cap)
 {
 	char line[512];
 	size_t o = 0;
@@ -232,7 +260,7 @@ static int fk_omci_restart(void *ctx, char *const argv[], char *err, unsigned ca
 	line[0] = 0;
 	for (i = 0; argv[i] && o < sizeof(line) - 1; i++)
 		o += (size_t)snprintf(line + o, sizeof(line) - o, "%s%s", i ? " " : "", argv[i]);
-	logf_("omci_restart %s%s", line, "");
+	logf_("omci_restart %s", line);
 	fake.restarts++;
 	return 0;
 }
@@ -252,7 +280,7 @@ static int fk_find_pid(void *ctx, const char *comm)
 static int fk_reboot(void *ctx)
 {
 	(void)ctx;
-	logf_("reboot%s%s", "", "");
+	logf_("reboot");
 	fake.reboots++;
 	return 0;
 }
@@ -270,7 +298,7 @@ static int fk_mount(void *ctx, const char *src, const char *dir, const char *typ
 static int fk_insmod(void *ctx, const char *path)
 {
 	(void)ctx;
-	logf_("insmod %s%s", path, "");
+	logf_("insmod %s", path);
 	if (getenv("FAKE_CRASH")) /* `odi init` dying half-way */
 		_exit(139);
 	return 0;
@@ -279,6 +307,7 @@ static int fk_insmod(void *ctx, const char *path)
 static int fk_run(void *ctx, char *const argv[])
 {
 	char line[512];
+	const char *rc;
 	size_t o = 0;
 	int i;
 
@@ -286,12 +315,13 @@ static int fk_run(void *ctx, char *const argv[])
 	line[0] = 0;
 	for (i = 0; argv[i] && o < sizeof(line) - 1; i++)
 		o += (size_t)snprintf(line + o, sizeof(line) - o, "%s%s", i ? " " : "", argv[i]);
-	logf_("run %s%s", line, "");
-	return getenv("FAKE_RUN_RC") ? atoi(getenv("FAKE_RUN_RC")) : 0;
+	logf_("run %s", line);
+	rc = getenv("FAKE_RUN_RC");
+	return rc ? (int)str_num(rc, INT_MIN, INT_MAX) : 0;
 }
 
 static int fk_bridge(void *ctx, const char *br, const char *port, const unsigned char *mac,
-		     char *err, unsigned cap)
+		     char *err, unsigned cap) /* NOLINT(readability-non-const-parameter) */
 {
 	char a[64], m[24] = "kernel";
 
@@ -314,8 +344,9 @@ static int fk_mtd_open(void *ctx, int num, int rw)
 
 	(void)ctx;
 	snprintf(p, sizeof(p), "%s/dev/mtd%d", root ? root : "", num);
-	fd = open(p, rw ? O_RDWR : O_RDONLY);
-	return fd < 0 ? -errno : fd;
+	if ((fd = open(p, rw ? O_RDWR : O_RDONLY)) < 0)
+		return -errno;
+	return fd; /* the caller's to close */
 }
 
 static int fk_mtd_info(void *ctx, int fd, unsigned long *size, unsigned long *erase)

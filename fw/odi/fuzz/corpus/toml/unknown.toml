@@ -1,0 +1,12 @@
+[identity]
+gpon_sn = "ABCD12345678"
+[omci]
+wan_qos_queues = 8   # not in v1: kept
+custom = { bdp = 200 }
+[future]
+list = ["a", "b"]
+"quoted.key" = 'lit'
+n = -0b101
+h = 0xDEAD_beef
+o = +17
+s = "esc \t \" \\ \u00e9 \U0001F600"

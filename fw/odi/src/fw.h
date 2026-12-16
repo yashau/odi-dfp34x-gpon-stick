@@ -53,7 +53,7 @@ struct manifest {
  * Keys this build doesn't know are ignored. */
 int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *err, size_t cap);
 /* `odi version`: 0, or 1 when the image has no valid manifest. */
-int fw_print_version(const char *odi_version, FILE *out);
+int fw_print_version(const char *odi_version, FILE *o);
 
 struct banks {
 	int running;   /* 0 or 1 */
@@ -64,8 +64,8 @@ struct banks {
 /* 0, or -1 with err set. */
 int fw_banks(const struct hw_ro *h, struct banks *b, char *err, size_t cap);
 
-int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *out);
-int fw_commit(const struct hw *h, FILE *out);
-int fw_status(const struct hw_ro *h, FILE *out);
+int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o);
+int fw_commit(const struct hw *h, FILE *o);
+int fw_status(const struct hw_ro *h, FILE *o);
 
 #endif

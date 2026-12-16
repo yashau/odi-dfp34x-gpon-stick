@@ -1,6 +1,7 @@
 /* odi: the stick's management CLI. Also /bin/nv when called as nv. */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -43,12 +44,14 @@ static int usage(void)
 	      "  odi config keys\n"
 	      "  odi config boot | tick         (for init and the daemon)\n"
 	      "  odi import                    stock lastgood*.xml -> pending config\n"
-	      "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no file)\n"
+	      "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if "
+	      "no file)\n"
 	      "  odi system firmware install --commit\n"
 	      "  odi system firmware status\n"
 	      "  odi probe [-v]                read-only RTDRV layout check\n"
 	      "  odi version                   odi's version and the image's manifest\n"
-	      "  odi init | daemon | sshd      (run by the image's init)\n", stderr);
+	      "  odi init | daemon | sshd      (run by the image's init)\n",
+	      stderr);
 	return 2;
 }
 
@@ -145,7 +148,8 @@ static int write_reboot_list(const struct plan *p)
 
 	for (i = 0; i < p->n; i++)
 		if (reg_keys[p->keys[i]].aclass == AC_REBOOT && o + 70 < sizeof(t))
-			o += (size_t)snprintf(t + o, sizeof(t) - o, "%s\n", reg_keys[p->keys[i]].path);
+			o += (size_t)snprintf(t + o, sizeof(t) - o, "%s\n",
+					      reg_keys[p->keys[i]].path);
 	if (!o)
 		return 0;
 	/* Merge with keys from an earlier apply. */
@@ -201,14 +205,15 @@ static int cmd_apply(int argc, char **argv)
 		return 0;
 	}
 	if (p.confirm && !timeout) {
-		fprintf(stderr, "odi: these changes can cut off management; apply them with --confirm <time>:\n");
+		fprintf(stderr, "odi: these changes can cut off management; apply them with "
+				"--confirm <time>:\n");
 		for (i = 0; i < p.n; i++)
 			if (reg_keys[p.keys[i]].flags & KF_CONFIRM)
 				fprintf(stderr, "  %s\n", reg_keys[p.keys[i]].path);
 		return 1;
 	}
 	if (p.mac && cfg_key_equal(&ca, &cb, K("identity.mac")) !=
-		     cfg_key_equal(&ca, &cb, K("identity.mac_key")))
+			 cfg_key_equal(&ca, &cb, K("identity.mac_key")))
 		return err1("identity.mac and identity.mac_key change together");
 	if (p.omci && !yes &&
 	    !ask_yes("This restarts omci_app: the PON link drops for a few seconds. Continue?"))
@@ -216,7 +221,8 @@ static int cmd_apply(int argc, char **argv)
 	state_load(&s);
 	act = confirm_step(&s, CE_APPLY, mono_now(), (unsigned)timeout, p.reboot);
 	if (act & CA_REFUSE)
-		return err1("an apply is waiting for confirmation: odi config confirm, or odi config rollback");
+		return err1("an apply is waiting for confirmation: odi config confirm, or odi "
+			    "config rollback");
 	s.mac = p.mac;
 	printf("applying %d change%s:\n", p.n, p.n == 1 ? "" : "s");
 	print_diff(&ca, &cb);
@@ -242,11 +248,14 @@ static int cmd_apply(int argc, char **argv)
 	bad = apply_run(&p, &ca, &cb, odi_hw(), stdout);
 	if (bad) {
 		if (s.st == CS_ARMED) {
-			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad, bad == 1 ? "" : "s");
+			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad,
+				bad == 1 ? "" : "s");
 			do_rollback(stdout);
 		} else {
-			fprintf(stderr, "odi: %d step%s failed; the pending config is kept, "
-				"fix it and run odi config apply again\n", bad, bad == 1 ? "" : "s");
+			fprintf(stderr,
+				"odi: %d step%s failed; the pending config is kept, "
+				"fix it and run odi config apply again\n",
+				bad, bad == 1 ? "" : "s");
 		}
 		return 1;
 	}
@@ -354,7 +363,6 @@ static int cmd_config_show(int argc, char **argv)
 			continue;
 		if (strlen(table) != tl || strncmp(table, path, tl)) {
 			printf("%s[%.*s]\n", *table ? "\n" : "", (int)tl, path);
-			table = path;
 			{
 				static char t[TOML_PATH_MAX];
 
@@ -523,7 +531,7 @@ static int cmd_import(int argc, char **argv)
 
 static int cmd_system(int argc, char **argv)
 {
-	struct hw *hw = odi_hw();
+	const struct hw *hw = odi_hw();
 	struct hw_ro ro = hw_readonly(hw);
 	const char *mpath = NULL, *file = NULL;
 	struct manifest m;
@@ -551,7 +559,8 @@ static int cmd_system(int argc, char **argv)
 	if (commit)
 		return mpath || file ? usage() : fw_commit(hw, stdout);
 	if (!mpath)
-		return err1("%s", "--manifest takes the build's <rootfs.bin>.manifest (fw/build-image.sh writes it)");
+		return err1("%s", "--manifest takes the build's <rootfs.bin>.manifest "
+				  "(fw/build-image.sh writes it)");
 	if (fw_manifest_read(mpath, 1, &m, err, sizeof(err)))
 		return err1("invalid manifest: %s; nothing written", err);
 	if (file && (fd = open(file, O_RDONLY)) < 0)
@@ -571,16 +580,16 @@ static int cmd_daemon(int argc, char **argv)
 
 	for (i = 0; i < argc; i++) {
 		if (!strcmp(argv[i], "--passes") && i + 1 < argc)
-			passes = atoi(argv[++i]);
+			passes = (int)str_num(argv[++i], 0, INT_MAX);
 		else if (!strcmp(argv[i], "--foreground"))
 			fg = 1;
 		else
 			return usage();
 	}
-	if (!fg && !passes && (k = fopen("/dev/kmsg", "w")))
-		o = k;
 	if (daemon_pid())
 		return err1("odi daemon is already running (pid %d)", daemon_pid());
+	if (!fg && !passes && (k = fopen("/dev/kmsg", "w")))
+		o = k;
 	rc = odi_daemon(odi_hw(), passes, o);
 	if (k)
 		fclose(k);
@@ -611,7 +620,7 @@ static int nv_main(int argc, char **argv)
 			}
 		}
 	}
-	argv[0] = (char *)ODI_NV_REAL;
+	argv[0] = exec_arg(ODI_NV_REAL);
 	execv(ODI_NV_REAL, argv);
 	fprintf(stderr, "nv: %s: %s\n", ODI_NV_REAL, strerror(errno));
 	return 127;
@@ -658,6 +667,7 @@ int main(int argc, char **argv)
 	else
 		rc = usage();
 	hw_linux_close();
+	unlock_run();
 	if (fflush(stdout) == EOF)
 		return 1;
 	return rc;
