@@ -25,6 +25,20 @@ lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok;
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 
+# -- config keys --markdown (docs/odi-reference.md): every key and command
+run 0 config keys --markdown
+cp "$T/out" "$T/ref.md"
+"$ODI" config keys 2>&1 | awk '/^[^ ]/ { print $1 }' > "$T/keys"
+while read -r k; do has "^| \`$k\` | " "$T/ref.md"; done < "$T/keys"
+has '^odi version  ' "$T/ref.md"
+has '^odi system firmware install --manifest ' "$T/ref.md"
+# shellcheck disable=SC2016 # literal backticks: markdown code spans
+has '| `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear port |' "$T/ref.md"
+# shellcheck disable=SC2016 # literal backticks
+has '| `omci.sw_version` | list | 2 items of up to 14 bytes | ' "$T/ref.md"
+has '(secret) |$' "$T/ref.md"
+run 2 config keys --html
+
 # -- set / diff / apply with an omci_app restart
 run 0 set identity.gpon_sn ABCD12345678
 has 'pending; omci-restart' "$T/out"
