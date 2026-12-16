@@ -6,7 +6,9 @@
  *   every 1 s   NTP: a query that is due (sntp.h); DNS timeouts
  *   every 2 s   PON link: reset the SerDes CDR while there is signal
  *               without sync (pon.cdr_reset; what stock pondetect does);
- *               a PON state change is logged
+ *               a PON state change is logged; host.sds_mode = auto:
+ *               after 20 s without host link, the next LAN_SDS_MODE in
+ *               stock boa's order (1, 3, 4, 7)
  *   every 5 s   a pending `config apply --confirm`: the MAC check and
  *               the deadline (the timer child is not forked while the
  *               daemon runs)
@@ -72,6 +74,8 @@ struct dstate {
 	long long last_restart;
 	int cdr_resets;  /* in the current no-sync episode */
 	int pon_state;   /* last seen, -1 unknown */
+	int sds_down;    /* host.sds_mode = auto: seconds without host link */
+	int sds_at;      /* and the sds_auto_cycle index it is in */
 	struct prec rec; /* PON stall recovery */
 	char rec_file[128];
 };
@@ -148,6 +152,34 @@ static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
 	rt_enc(b, RT_CDR_RESET);
 	if (rt_do_set(&h->rt, RT_CDR_RESET, b) == 0 && d->cdr_resets++ == 0)
 		fprintf(o, "odi daemon: PON signal without sync: resetting the SerDes CDR\n");
+}
+
+/* host.sds_mode = auto, every 2 s: stock boa's host SerDes search. */
+static void pass_sds(const struct hw *h, struct dstate *d, FILE *o)
+{
+	uint8_t b[RT_BUF_MAX];
+	char num[4];
+	int rc;
+
+	if (strcmp(cfg_str(&ca, K("host.sds_mode")), "auto"))
+		return;
+	rt_enc_port_link_get(b, RT_PORT_LAN);
+	if (rt_do_get(&h->rt.ro, RT_PORT_LINK_GET, b))
+		return;
+	if (rt_dec_port_link(b)) {
+		if (d->sds_down >= SDS_AUTO_DOWN_S)
+			fprintf(o, "odi daemon: host link up in LAN_SDS_MODE %d\n",
+				sds_auto_cycle[d->sds_at]);
+		d->sds_down = 0;
+		return;
+	}
+	if ((d->sds_down += 2) % SDS_AUTO_DOWN_S)
+		return;
+	d->sds_at = (d->sds_at + 1) % SDS_AUTO_N;
+	snprintf(num, sizeof(num), "%d", sds_auto_cycle[d->sds_at]);
+	fprintf(o, "odi daemon: no host link for %d s: LAN_SDS_MODE %s\n", d->sds_down, num);
+	if ((rc = h->write_proc(h->ctx, "/proc/lan_sds/lan_sds_cfg", num)))
+		fprintf(o, "odi daemon: /proc/lan_sds/lan_sds_cfg: %s\n", strerror(-rc));
 }
 
 static void pass_omci(const struct hw *h, struct dstate *d, const struct cstate *s, FILE *o)
@@ -310,6 +342,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 		if (n % 2 == 0) {
 			pass_link(h, d, o);
 			pass_pon_state(h, d);
+			pass_sds(h, d, o);
 		}
 		if (n % 5 == 0) {
 			if (s.st != CS_IDLE) {
@@ -381,6 +414,7 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 
 	memset(&d, 0, sizeof(d));
 	d.pon_state = -1;
+	d.sds_at = 1; /* auto boots in 3 */
 	pr_init(&d.rec);
 	stop = 0;
 	signal(SIGTERM, on_term);

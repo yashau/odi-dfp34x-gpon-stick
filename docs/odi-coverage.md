@@ -109,15 +109,16 @@ stick tester has to read it on a stick.
 | Value | odi name now | Proposed | Evidence in the 2IY3 rootfs |
 |---|---|---|---|
 | 1 | `1000base-x` | keep | `boa`: "change to fiber mode", and it writes register `0x021808 = 0x70e0` with it; status page 1000 Mbps |
-| 2 | none | `mode2` | none: unconfirmed |
+| 2 | `mode2` | keep | none: unconfirmed |
 | 3 | `sgmii-mac` | keep | `boa`: "change to sgmii mode"; status page 1000 Mbps; stock default |
-| 4 | `mode4` | `2500-force` | `boa`'s status code prints **2500 Mbps** for it; web strings "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off |
+| 4 | none | not offered (lockout risk; `auto` passes through it) | `boa`'s status code prints **2500 Mbps** for it; web strings "2.5G(SFP interface force 2500Full)" and "Force SFP Interface to correspond speed and disable auto-negative": 2.5G, AN off |
 | 5 | `mode5` | keep | none: unconfirmed |
 | 6 | `mode6` | keep | none: unconfirmed |
 | 7 | `sgmii-force` | keep | `boa`: "change to sgmii force mode"; status page "1000Mbps(10G->1G)": forced 1G, AN off, for SFP+ host ports |
 
 Confidence: 2.5G at 4 is high (the vendor's own status code); whether it is
-2500BASE-X or HSGMII on the wire is unconfirmed, hence the neutral name.
+2500BASE-X or HSGMII on the wire is unconfirmed. Shelved: no 2.5G host, and
+a forced mode the host doesn't take leaves no link and no management.
 1, 3 and 7 are high. 2, 5 and 6 are unknown.
 
 **2C3** (`V1.0-220923`):
@@ -126,9 +127,9 @@ Confidence: 2.5G at 4 is high (the vendor's own status code); whether it is
 |---|---|---|---|
 | 0 | none | `mode0` | `configd` default (the hs override normally replaces it); effect unconfirmed |
 | 1 | `1000base-x` | keep | `boa`: "change to fiber mode", with the same register write |
-| 2 | none | `mode2` | none: unconfirmed |
+| 2 | `mode2` | keep | none: unconfirmed |
 | 3 | `sgmii-mac` | keep | `boa`: "change to sgmii mode" |
-| 4 | `mode4` | keep | `boa` cycles to it, printing "change to sgmii force mode" first; speed unconfirmed |
+| 4 | none | not offered (lockout risk; `auto` passes through it) | `boa` cycles to it, printing "change to sgmii force mode" first, and shows no 2500 speed |
 | 5 | `mode5` | keep | none: unconfirmed |
 | 6 | `mode6` | keep | none: unconfirmed |
 | 7 | `sgmii-force` | keep | `boa`: "change to sgmii force mode"; a 2C3 set to 1 was seen running 7 |
@@ -145,13 +146,16 @@ the host link has been down for about 20 s it steps through 1, 3, 4 and 7
 (writing the register again with 1), and flaps port 0 when the SFP reports no
 link. That is why a 2C3 set to 1 was seen running 7, and why a stock stick
 set to another value drifts away from it when the host doesn't link. The new
-firmware drops `boa`, so this becomes the proposed `host.sds_mode = "auto"`.
+firmware drops `boa`, so this is `host.sds_mode = "auto"`, the default:
+`odi daemon` reads the host link with `rtk_port_link_get` and steps through
+the same values. It does not repeat the register write with 1 (no register
+access without `diag` yet) or the port 0 flap.
 
 A 2.5G host can send more than the ~1.24 Gbit/s GPON upstream, so limit
 egress on the host. Neither rootfs changes port bandwidth or flow control
 when it changes mode, and both keep `OMCI_TM_OPT` (already `omci.tm_option`),
 so no mode-specific key is proposed for them. The test procedure is in
-[custom-firmware.md](custom-firmware.md#25g-host-link-serdes-trial).
+[custom-firmware.md](custom-firmware.md#host-serdes-modes-serdes-trial).
 
 ## Implementation batches
 
@@ -161,12 +165,11 @@ logic or stick verification first). Each batch is independent.
 1. **OMCI behaviour options**: done (`omci.wan_qos_queues`,
    `omci.port_remapping`, `omci.fake_ok`, `identity.manufacturer`,
    `omci.feature_options`, `omci.mib_cfg`).
-2. **SerDes** (M): rename `mode4` to `2500-force` on the 2IY3, add `mode2`,
-   the 2C3's `mode0` and `auto` (the `boa` cycle in `odi daemon`, live), and
-   the register write that comes with 1000BASE-X (needs a register access
-   without `diag`: find the sockopt `diag register set` uses). Rename 5 and 6,
-   and 4 on the 2C3, only once the stick test names them; the value table
-   becomes per device.
+2. **SerDes**: done (`mode2`, `auto` as the default, forced 2.5G not
+   offered). Left: the 2C3's `mode0` (with the per-device value table of
+   the 2C3 build), and the register write that comes with 1000BASE-X (needs
+   a register access without `diag`: find the sockopt `diag register set`
+   uses). Rename 5 and 6 only once the stick test names them.
 3. **Port settings**: done (`host.speed`, `host.duplex`,
    `host.flow_control`; the force calls are unverified on a stick).
 4. **QoS / rate limits** (M): `switch.rate_limit.{ingress,egress,include_ifg,ports}`
@@ -188,9 +191,7 @@ logic or stick verification first). Each batch is independent.
    `switch.mcast_lookup_miss` (both); 2C3 `igmp_gpon.conf`/`igmpd` keys
    `multicast.igmp_version`, `lookup_mode`, `unknown_action`,
    `query_by_profile`, `drop_igmpv1`, `vid_type`, `tag_decision`.
-7. **Loop detection** (L): `loop_detect.{enable,interval,recovery,ether_type,vlans}`
-   in `odi daemon` (send LBD frames, `/proc/loopback_detect`), optionally
-   `loop_detect.hw_rldp`. Off by default (see Decisions).
+7. **Loop detection**: dropped (see Decisions).
 8. **PON / optics / SFP** (M, needs a stick): `pon.led_spec`, `sfp.ddm`,
    `sfp.eeprom.*` (vendor fields the host sees).
 9. **System** (M): `management.extra_addresses`, `system.timezone`. NTP
@@ -204,7 +205,7 @@ logic or stick verification first). Each batch is independent.
 
 | What | Read on a stick |
 |---|---|
-| `LAN_SDS_MODE` 2, 5, 6 on each stick, 4 on the 2C3, and whether 4 on the 2IY3 is 2500BASE-X or HSGMII | the 2.5G trial in custom-firmware.md, per value: link, speed and AN state on the host, and any kernel message after the write |
+| `LAN_SDS_MODE` 2, 5, 6 on each stick (4 is shelved: no 2.5G host) | the 2.5G trial in custom-firmware.md, per value: link, speed and AN state on the host, and any kernel message after the write |
 | What register `0x021808 = 0x70e0` does with 1000BASE-X | `diag register get 0x021808` in modes 1 and 3 on the stock bank |
 | What the 2C3 does with `LAN_SDS_MODE` 0 | `cat /proc/lan_sds/lan_sds_cfg` on a 2C3 whose hs XML lacks the key |
 | `-iot_vm 2` (remote access) and `3` (special case) | OMCI VLAN rules (`/proc/omci/*`, `diag vlan`) in each mode against the same OLT |
@@ -225,7 +226,7 @@ part ways:
 
 | Topic | Decided | Why |
 |---|---|---|
-| Loop detection | implemented, **off** by default (stock ships `LBD_ENABLE=1`) | on a one-port stick it can shut the only LAN port, a lockout |
+| Loop detection | **dropped** (class d; stock ships `LBD_ENABLE=1`) | the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it; on a one-port stick it could also shut the only LAN port |
 | NTP, remote syslog, time zone | keys for all three; NTP and syslog live in `odi daemon` (`[ntp]`, `[log]`), no BusyBox applets | log timestamps and off-stick logs |
 | Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |
 | Raw `omci_mib.cfg` lines | `omci.mib_cfg`, a list appended to the image's file | power users edit this file on stock |
@@ -234,10 +235,10 @@ part ways:
 | Prometheus | `/metrics` in `odi daemon`, plain HTTP, off by default (`[metrics]`, [custom-firmware.md](custom-firmware.md#prometheus-metrics)) | the same state for Prometheus, without an exporter on another machine |
 | PON stall recovery | in `odi daemon`, off by default until stick-tested (`pon.recovery.*`, [custom-firmware.md](custom-firmware.md#pon-stall-recovery)) | a stuck O2..O4 otherwise needs a power cycle |
 | `/proc/rg` rate limits (2IY3) | not offered (class d) | they overlap storm control |
-| SerDes `auto` | offered; the default stays the stick's own fixed mode | a cycling mode confuses hosts that negotiate slowly |
+| SerDes `auto` | the **default** (owner; replaces "default fixed"); any change to `host.sds_mode` needs `--confirm <time>` | it has linked on every host the owner tried, and it keeps searching instead of locking out |
 | MAC table re-assert (2C3) | `switch.enforce_mac_table`, **off** by default, re-asserted by `odi daemon` | the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit to the chip; the binaries show it, so no stick test first |
 | Evidence | static evidence from each stick's own binaries settles a fact; `[unverified]` stays only where no binary of that stick shows it (real timings, what the live OLT sends, a call no stock binary of that stick issues) | the firmware is all here; stick tests are for what it can't show |
-| SerDes names | the 2IY3's `LAN_SDS_MODE` 4 is `2500-force` (its `boa` prints 2500 Mbps and "force"); unconfirmed values keep neutral names (`mode2`, `mode5`, …) | a name only where the stick's own firmware says what the mode is |
+| SerDes names | forced 2.5G (4) is not offered (shelved: no 2.5G host; lockout risk); unconfirmed values keep neutral names (`mode2`, `mode5`, …) | a forced mode the host doesn't take leaves no link and no management; a name only where the stick's own firmware says what the mode is |
 
 ## Coverage
 

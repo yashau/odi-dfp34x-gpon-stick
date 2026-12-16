@@ -93,7 +93,10 @@ extern const char *const en_limit_action[];
 extern const char *const en_chip_onoff[];
 extern const char *const en_host_speed[], *const en_host_duplex[], *const en_host_fc[];
 
-/* host.sds_mode name -> LAN_SDS_MODE number. */
+/* host.sds_mode name -> LAN_SDS_MODE number (auto: the one it boots in). */
 int sds_mode_value(const char *name);
+/* host.sds_mode = auto: the LAN_SDS_MODE values the daemon steps through */
+enum { SDS_AUTO_N = 4, SDS_AUTO_DOWN_S = 20 };
+extern const int sds_auto_cycle[SDS_AUTO_N];
 
 #endif

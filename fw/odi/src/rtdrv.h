@@ -63,6 +63,7 @@ enum rt_call {
 	RT_L2_FLUSH_GET,
 	RT_MACFORCE_GET,
 	RT_MACFORCE_ST_GET,
+	RT_PORT_LINK_GET,
 	/* sets */
 	RT_CDR_RESET,
 	RT_STAT_RESET,
@@ -194,6 +195,7 @@ uint32_t rt_dec_macforce_st(const uint8_t *buf);
 void rt_enc_macforce_st_set(uint8_t *buf, int port, int enable);
 void rt_enc_port_admin_get(uint8_t *buf, int port);
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
+void rt_enc_port_link_get(uint8_t *buf, int port);
 /* rtk_gpon_activate(initState): 0 = O1, what stock boa passes. */
 enum { RT_GPON_INIT_O1 = 0 };
 void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state);
@@ -221,6 +223,8 @@ void rt_dec_storm_en(const uint8_t *buf, uint8_t en[RT_STORM_NTYPES]);
 uint32_t rt_dec_maxpkt(const uint8_t *buf);
 uint32_t rt_dec_devinfo_meters(const uint8_t *buf);
 uint32_t rt_dec_port_admin(const uint8_t *buf);
+/* 1 link up, 0 down */
+uint32_t rt_dec_port_link(const uint8_t *buf);
 uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf);
 uint32_t rt_dec_l2_aging(const uint8_t *buf); /* 0.1 s units */
 uint32_t rt_dec_l2_limit(const uint8_t *buf);

@@ -44,6 +44,11 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * whether the 2IY3's kernel handles them needs a 2IY3 running odi. */
 	[RT_MACFORCE_GET] = { "rtk_port_macForceAbility_get", 'g', 11450, 260, 0 },
 	[RT_MACFORCE_ST_GET] = { "rtk_port_macForceAbilityState_get", 'g', 11451, 260, 0 },
+	/* the SFP host link, for host.sds_mode = auto (what stock boa reads
+	 * through libmib's rtk_port_get_lan_phyStatus). Verified: both
+	 * sticks' librtk.so agree, and both diags issue it (`port get status
+	 * port`). */
+	[RT_PORT_LINK_GET] = { "rtk_port_link_get", 'g', 11419, 260, 1 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
 	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
 	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
@@ -414,6 +419,20 @@ void rt_enc_port_admin_set(uint8_t *buf, int port, int enable)
 	rt_enc(buf, RT_PORT_ADMIN_SET);
 	rt_put32(buf, (uint32_t)port);
 	rt_put32(buf + 0x18, (uint32_t)enable);
+}
+
+/* port_link_get: buffer sp+0x24, port stored at 0x24(sp) (b9384),
+ * the link read from 0x28(sp) = 0x4 (b93e4); the 2C3's (b64cc) is the
+ * same. */
+void rt_enc_port_link_get(uint8_t *buf, int port)
+{
+	rt_enc(buf, RT_PORT_LINK_GET);
+	rt_put32(buf, (uint32_t)port);
+}
+
+uint32_t rt_dec_port_link(const uint8_t *buf)
+{
+	return rt_be32(buf + 4);
 }
 
 /* gpon_deActivate (953a8): a 4-byte buffer at sp+0x20, never written.

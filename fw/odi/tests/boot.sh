@@ -101,11 +101,11 @@ has 'imported 10 stock settings' "$T/out"
 has 'gpon_sn = "WXYZ00000001"' "$T/cfg/odi.toml"
 has 'mac = "02:aa:bb:cc:dd:01"' "$T/cfg/odi.toml"
 has 'ploam_password = "pl&m"' "$T/cfg/odi.toml"
-has 'sds_mode = "1000base-x"' "$T/cfg/odi.toml"
+has 'sds_mode = "auto"' "$T/cfg/odi.toml"
 has 'olt_mode = "huawei"' "$T/cfg/odi.toml"
 has 'mode = "pvid"' "$T/cfg/odi.toml"
 absent "$T/run/config-unmounted"
-has 'write /proc/lan_sds/lan_sds_cfg 1' "$T/log"
+has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
 has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 has 'insmod /lib/modules/pf_rg.ko' "$T/log"
@@ -249,20 +249,20 @@ cp "$T/saved" "$T/cfg/odi.toml"
 reboot
 run 0 init
 cp "$T/cfg/odi.toml" "$T/prev"
-run 0 set host.sds_mode sgmii-mac
+run 0 set host.sds_mode 1000base-x
 run 0 config apply --confirm 5m
 reboot
 run 0 init
 has 'trial boot' "$T/out"
-has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
+has 'write /proc/lan_sds/lan_sds_cfg 1' "$T/log"
 # power-cycled without a confirm: restored before anything is applied
 reboot
 run 0 init
 has 'startup config restored' "$T/out"
 same "$T/cfg/odi.toml" "$T/prev"
 lacks '^reboot' "$T/log"
-has 'write /proc/lan_sds/lan_sds_cfg 1' "$T/log"
-lacks 'lan_sds_cfg 3' "$T/log"
+has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
+lacks 'lan_sds_cfg 1' "$T/log"
 
 # -- odi sshd
 ODI_SSHD_DRYRUN=1 run 0 sshd
@@ -384,6 +384,24 @@ run 0 unset switch.enforce_mac_table
 run 0 unset switch.aging
 printf '3000 1\n' >"$T/run/l2-chip"
 run 0 config apply
+# host.sds_mode = auto (the default): after 20 s without host link, the
+# next LAN_SDS_MODE in stock boa's order (boots in 3, so 4, 7, 1); nothing
+# for a fixed mode or while the link is up
+mkdir -p "$T/auto"
+printf '[host]\nsds_mode = "sgmii-mac"\n' >"$T/auto/odi.toml"
+export ODI_CONFIG_DIR="$T/auto" ODI_RUN_DIR="$T/auto/run"
+: >"$T/log"
+FAKE_HOST_DOWN=1 run 0 daemon --passes 70
+lacks 'lan_sds_cfg' "$T/log"
+: >"$T/auto/odi.toml"
+rm -rf "${T:?}/auto/run"
+run 0 daemon --passes 70
+lacks 'lan_sds_cfg' "$T/log"
+FAKE_HOST_DOWN=1 run 0 daemon --passes 70
+has 'no host link for 20 s: LAN_SDS_MODE 4' "$T/out"
+if [ "$(grep -o 'lan_sds_cfg [0-9]' "$T/log" | tr -d '\n')" = \
+	"lan_sds_cfg 4lan_sds_cfg 7lan_sds_cfg 1" ]; then ok; else bad "auto order"; cat "$T/log" >&2; fi
+export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run"
 # a --confirm deadline is the daemon's job: it rolls back
 run 0 set management.address 10.0.3.1/24
 run 0 config apply --confirm 1m
