@@ -29,29 +29,32 @@
 #endif
 
 #include "ctl.h"
+#include "reference.h"
+
+/* Also the Commands section of docs/odi-reference.md. */
+static const char usage_text[] =
+    "usage:\n"
+    "  odi show [status|identity|pon|optics|omci]\n"
+    "  odi show counters [lan|pon] [--all] [--clear]\n"
+    "  odi set <key> <value>...      change the pending config\n"
+    "  odi unset <key>               back to the default\n"
+    "  odi config diff [applied|startup]\n"
+    "  odi config apply [--confirm <time>] [--yes]\n"
+    "  odi config confirm | rollback | save\n"
+    "  odi config show [pending|applied|startup] [--all] [--reveal]\n"
+    "  odi config keys\n"
+    "  odi config boot | tick         (for init and the daemon)\n"
+    "  odi import                    stock lastgood*.xml -> pending config\n"
+    "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no file)\n"
+    "  odi system firmware install --commit\n"
+    "  odi system firmware status\n"
+    "  odi probe [-v]                read-only RTDRV layout check\n"
+    "  odi version                   odi's version and the image's manifest\n"
+    "  odi init | daemon | sshd      (run by the image's init)\n";
 
 static int usage(void)
 {
-	fputs("usage:\n"
-	      "  odi show [status|identity|pon|optics|omci]\n"
-	      "  odi show counters [lan|pon] [--all] [--clear]\n"
-	      "  odi set <key> <value>...      change the pending config\n"
-	      "  odi unset <key>               back to the default\n"
-	      "  odi config diff [applied|startup]\n"
-	      "  odi config apply [--confirm <time>] [--yes]\n"
-	      "  odi config confirm | rollback | save\n"
-	      "  odi config show [pending|applied|startup] [--all] [--reveal]\n"
-	      "  odi config keys\n"
-	      "  odi config boot | tick         (for init and the daemon)\n"
-	      "  odi import                    stock lastgood*.xml -> pending config\n"
-	      "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if "
-	      "no file)\n"
-	      "  odi system firmware install --commit\n"
-	      "  odi system firmware status\n"
-	      "  odi probe [-v]                read-only RTDRV layout check\n"
-	      "  odi version                   odi's version and the image's manifest\n"
-	      "  odi init | daemon | sshd      (run by the image's init)\n",
-	      stderr);
+	fputs(usage_text, stderr);
 	return 2;
 }
 
@@ -425,6 +428,8 @@ static int cmd_config(int argc, char **argv)
 		return cmd_config_show(argc - 1, argv + 1);
 	if (!strcmp(argv[0], "keys") && argc == 1)
 		return cmd_keys();
+	if (!strcmp(argv[0], "keys") && argc == 2 && !strcmp(argv[1], "--markdown"))
+		return odi_reference(usage_text, stdout);
 	if (!strcmp(argv[0], "tick") && argc == 1)
 		return lock_run() ? 1 : do_tick(stdout);
 	if (!strcmp(argv[0], "boot") && argc == 1)
