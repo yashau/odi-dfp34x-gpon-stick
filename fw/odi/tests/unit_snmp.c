@@ -13,30 +13,31 @@
 /* Captured from net-snmp 5.9.4 (tests/snmp/Dockerfile) with -d:
  *   snmpget -v2c -c public 1.3.6.1.2.1.1.5.0 1.3.6.1.4.1.1187710599.1.1.1.0 */
 static const uint8_t fx_get[] = {
-	0x30, 0x3D, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA0, 0x30, 0x02,
-	0x04, 0x2D, 0xD7, 0x47, 0xAE, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30, 0x22, 0x30, 0x0C, 0x06,
-	0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00, 0x05, 0x00, 0x30, 0x12, 0x06, 0x0E, 0x2B,
-	0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x01, 0x01, 0x00, 0x05, 0x00,
+	0x30, 0x3D, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63,
+	0xA0, 0x30, 0x02, 0x04, 0x2D, 0xD7, 0x47, 0xAE, 0x02, 0x01, 0x00, 0x02, 0x01,
+	0x00, 0x30, 0x22, 0x30, 0x0C, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01,
+	0x05, 0x00, 0x05, 0x00, 0x30, 0x12, 0x06, 0x0E, 0x2B, 0x06, 0x01, 0x04, 0x01,
+	0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x01, 0x01, 0x00, 0x05, 0x00,
 };
 /*   snmpbulkget -v2c -c public -Cn1 -Cr3 1.3.6.1.2.1.1.3 1.3.6.1.4.1.1187710599.1.2 */
 static const uint8_t fx_bulk[] = {
-	0x30, 0x3A, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA5, 0x2D, 0x02,
-	0x04, 0x6A, 0x48, 0x6C, 0x86, 0x02, 0x01, 0x01, 0x02, 0x01, 0x03, 0x30, 0x1F, 0x30, 0x0B, 0x06,
-	0x07, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x05, 0x00, 0x30, 0x10, 0x06, 0x0C, 0x2B, 0x06,
-	0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x02, 0x05, 0x00,
+	0x30, 0x3A, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA5, 0x2D,
+	0x02, 0x04, 0x6A, 0x48, 0x6C, 0x86, 0x02, 0x01, 0x01, 0x02, 0x01, 0x03, 0x30, 0x1F, 0x30,
+	0x0B, 0x06, 0x07, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x05, 0x00, 0x30, 0x10, 0x06,
+	0x0C, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x02, 0x05, 0x00,
 };
 /*   snmptrap -v2c -c public 12345 .1.3.6.1.4.1.1187710599.2.0.3
  *            .1.3.6.1.4.1.1187710599.1.4.1.0 i 5 .1.3.6.1.4.1.1187710599.1.4.2.0 u 2
  * = odiAlarmRaised for SD (5), the second repeat, at sysUpTime 12345. */
 static const uint8_t fx_trap[] = {
-	0x30, 0x72, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA7, 0x65, 0x02,
-	0x04, 0x63, 0x0F, 0xE4, 0x6E, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30, 0x57, 0x30, 0x0E, 0x06,
-	0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00, 0x43, 0x02, 0x30, 0x39, 0x30, 0x1B, 0x06,
-	0x0A, 0x2B, 0x06, 0x01, 0x06, 0x03, 0x01, 0x01, 0x04, 0x01, 0x00, 0x06, 0x0D, 0x2B, 0x06, 0x01,
-	0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x02, 0x00, 0x03, 0x30, 0x13, 0x06, 0x0E, 0x2B, 0x06,
-	0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x04, 0x01, 0x00, 0x02, 0x01, 0x05, 0x30,
-	0x13, 0x06, 0x0E, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x04, 0x02,
-	0x00, 0x42, 0x01, 0x02,
+	0x30, 0x72, 0x02, 0x01, 0x01, 0x04, 0x06, 0x70, 0x75, 0x62, 0x6C, 0x69, 0x63, 0xA7, 0x65,
+	0x02, 0x04, 0x63, 0x0F, 0xE4, 0x6E, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30, 0x57, 0x30,
+	0x0E, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00, 0x43, 0x02, 0x30, 0x39,
+	0x30, 0x1B, 0x06, 0x0A, 0x2B, 0x06, 0x01, 0x06, 0x03, 0x01, 0x01, 0x04, 0x01, 0x00, 0x06,
+	0x0D, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x02, 0x00, 0x03, 0x30,
+	0x13, 0x06, 0x0E, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x04,
+	0x01, 0x00, 0x02, 0x01, 0x05, 0x30, 0x13, 0x06, 0x0E, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x84,
+	0xB6, 0xAC, 0x8D, 0x07, 0x01, 0x04, 0x02, 0x00, 0x42, 0x01, 0x02,
 };
 
 static struct snmp_msg sm;
@@ -45,7 +46,10 @@ static void oidv(struct snmp_oid *o, const char *s)
 {
 	o->n = 0;
 	while (*s && o->n < SNMP_OID_MAX) {
-		o->a[o->n++] = (uint32_t)strtoul(s, (char **)&s, 10);
+		char *end;
+
+		o->a[o->n++] = (uint32_t)strtoul(s, &end, 10);
+		s = end;
 		if (*s == '.')
 			s++;
 	}
@@ -90,8 +94,19 @@ static void test_ber_fixtures(void)
 static void test_ber_roundtrip(void)
 {
 	static uint8_t buf[2048], big[300];
-	static const int64_t ints[] = { 0, 1, -1, 127, 128, -128, -129, 255, 256, 32767, -32768,
-					2147483647LL, -2147483647LL - 1 };
+	static const int64_t ints[] = { 0,
+					1,
+					-1,
+					127,
+					128,
+					-128,
+					-129,
+					255,
+					256,
+					32767,
+					-32768,
+					2147483647LL,
+					-2147483647LL - 1 };
 	static const uint64_t u32s[] = { 0, 127, 128, 255, 0x7fffffff, 0x80000000u, 0xffffffffu };
 	struct snmp_enc e;
 	struct snmp_hdr h;
@@ -198,15 +213,18 @@ static void test_ber_roundtrip(void)
 /* A message with one varbind whose bytes are given (after the OID). */
 static size_t mk(uint8_t *b, const uint8_t *vb, size_t vn)
 {
+	/* version 1, community "x", GetRequest; request-id 7, 0, 0, list */
+	static const uint8_t head[] = { 0x02, 0x01, 0x01, 0x04, 0x01, 'x', 0xa0 };
+	static const uint8_t pdu[] = { 0x02, 0x01, 0x07, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30 };
 	size_t n = 0;
 
 	b[n++] = 0x30;
 	b[n++] = (uint8_t)(21 + vn);
-	memcpy(b + n, "\x02\x01\x01\x04\x01x\xa0", 7);
-	n += 7;
+	memcpy(b + n, head, sizeof(head));
+	n += sizeof(head);
 	b[n++] = (uint8_t)(13 + vn);
-	memcpy(b + n, "\x02\x01\x07\x02\x01\x00\x02\x01\x00\x30", 10);
-	n += 10;
+	memcpy(b + n, pdu, sizeof(pdu));
+	n += sizeof(pdu);
 	b[n++] = (uint8_t)(2 + vn);
 	b[n++] = 0x30;
 	b[n++] = (uint8_t)vn;
@@ -298,10 +316,11 @@ static void test_ber_malformed(void)
 		CHECK(snmp_parse(b, n, &sm) == -1);
 	}
 	{
+		static const uint8_t one[5] = { 0x30, 0x03, 0x06, 0x01, 0x2b };
 		uint8_t vb[17 * 5];
 
 		for (k = 0; k < 17; k++)
-			memcpy(vb + 5 * k, "\x30\x03\x06\x01\x2b", 5);
+			memcpy(vb + (size_t)k * 5, one, sizeof(one));
 		/* not real varbinds (no value): just the count limit first */
 		n = mk(b, vb, sizeof(vb));
 		CHECK(snmp_parse(b, n, &sm) == -1);
@@ -358,7 +377,10 @@ static void ctx_init(struct mib_ctx *c)
 	c->octets = fake_octets;
 }
 
-/* A request: pdu, e1, e2, OIDs (NULL-terminated). */
+/* A request: pdu, e1, e2, OIDs ended by OIDS_END: typed, because the
+ * NULL macro may be a plain 0, which va_arg(ap, const char *) must not
+ * read. */
+#define OIDS_END ((const char *)NULL)
 static size_t req(uint8_t *b, size_t cap, const char *comm, uint8_t pdu, int e1, int e2, ...)
 {
 	struct snmp_enc e;
@@ -413,7 +435,8 @@ static void test_mib(void)
 		CHECK(r > 0 && snmp_parse(out, r, &sm) == 0);
 		CHECK(sm.pdu == SNMP_PDU_RESPONSE && sm.reqid == steps && sm.nvb == 1);
 		if (steps == mib_size()) {
-			CHECK(sm.vb[0].v.type == SNMP_ENDOFMIBVIEW && !snmp_oid_cmp(&sm.vb[0].oid, &cur));
+			CHECK(sm.vb[0].v.type == SNMP_ENDOFMIBVIEW &&
+			      !snmp_oid_cmp(&sm.vb[0].oid, &cur));
 			break;
 		}
 		mib_oid(steps, &a);
@@ -424,9 +447,11 @@ static void test_mib(void)
 
 	/* Get: values and the two exceptions */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0",
-		"1.3.6.1.4.1.1187710599.1.1.1.0", "1.3.6.1.4.1.1187710599.1.1.8.0", "1.3.6.1.4.1.1187710599.1.2.5.0",
-		"1.3.6.1.4.1.1187710599.1.1.16.0", "1.3.6.1.4.1.1187710599.1.9.0", "1.3.6.1.4.1.1187710599.1.1.1.1",
-		"1.3.6.1.4.1.1187710599.1.1.1", "1.3.6.1.2.1.1.2.0", "1.3.6.1.4.1.1187710599.1.3.5.0", NULL);
+		"1.3.6.1.4.1.1187710599.1.1.1.0", "1.3.6.1.4.1.1187710599.1.1.8.0",
+		"1.3.6.1.4.1.1187710599.1.2.5.0", "1.3.6.1.4.1.1187710599.1.1.16.0",
+		"1.3.6.1.4.1.1187710599.1.9.0", "1.3.6.1.4.1.1187710599.1.1.1.1",
+		"1.3.6.1.4.1.1187710599.1.1.1", "1.3.6.1.2.1.1.2.0",
+		"1.3.6.1.4.1.1187710599.1.3.5.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 10 && sm.e1 == 0);
 	CHECK(sm.vb[0].v.type == SNMP_OCTETS && sm.vb[0].v.len == 10 &&
@@ -448,10 +473,12 @@ static void test_mib(void)
 	CHECK(sm.vb[9].v.i == 1); /* running 1, committed 0: a trial */
 	/* an unreadable value has no instance, and GetNext skips it */
 	tst.optics_rc = -5;
-	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.4.1.1187710599.1.2.1.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.4.1.1187710599.1.2.1.0",
+		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.vb[0].v.type == SNMP_NOSUCHINSTANCE);
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.1187710599.1.1.16.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETNEXT, 0, 0, "1.3.6.1.4.1.1187710599.1.1.16.0",
+		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 &&
 	      oid_is(&sm.vb[0].oid, "1.3.6.1.4.1.1187710599.1.3.1.0"));
@@ -466,39 +493,39 @@ static void test_mib(void)
 	CHECK(oid_is(&sm.vb[3].oid, "1.3.6.1.4.1.1187710599.1.2.3.0") && sm.vb[3].v.i == 14000);
 	CHECK(sm.reqid == 0x6A486C86);
 	/* GetBulk past the end: endOfMibView, and it stops repeating */
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 10, "1.3.6.1.4.1.1187710599.1.3.11.0",
-		NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 10,
+		"1.3.6.1.4.1.1187710599.1.3.11.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 2);
 	CHECK(sm.vb[1].v.type == SNMP_ENDOFMIBVIEW);
 	/* a big GetBulk is cut to what fits, still valid */
-	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 1000, "1.3.6.1", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 1000, "1.3.6.1", OIDS_END);
 	r = snmp_answer(in, n, out, 300, &c);
 	CHECK(r > 0 && r <= 300 && snmp_parse(out, r, &sm) == 0 && sm.nvb > 2 &&
 	      sm.nvb < (unsigned)mib_size());
 	/* max-repetitions is capped, the response bounded by the buffer */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 0x7fffffff, "1.3.6.1", "1.3.6.1",
-		NULL);
+		OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && r <= sizeof(out) && out[0] == 0x30);
 	/* Get that does not fit: tooBig, no varbinds */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.1.0",
-		"1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.1.0", NULL);
+		"1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.1.0", OIDS_END);
 	r = snmp_answer(in, n, out, 60, &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.e1 == SNMP_ERR_TOOBIG && sm.nvb == 0);
 	/* Set: refused, varbinds echoed */
-	n = req(in, sizeof(in), "public", SNMP_PDU_SET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_SET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.e1 == SNMP_ERR_NOACCESS && sm.e2 == 1 &&
 	      sm.nvb == 1);
 	/* silence: wrong community, empty community, not a request, v1 */
-	n = req(in, sizeof(in), "publiC", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "publiC", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
-	n = req(in, sizeof(in), "publicx", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "publicx", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
-	n = req(in, sizeof(in), "public", SNMP_PDU_RESPONSE, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_RESPONSE, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
-	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", NULL);
+	n = req(in, sizeof(in), "public", SNMP_PDU_GET, 0, 0, "1.3.6.1.2.1.1.5.0", OIDS_END);
 	in[4] = 0; /* version 0: SNMPv1 */
 	CHECK(snmp_answer(in, n, out, sizeof(out), &c) == 0);
 	in[4] = 1;
@@ -735,14 +762,15 @@ static void test_snmp_cfg(void)
 	CHECK(parse_receiver("10.0.2.1:1162", &a, &p) == 0 && p == 1162);
 	CHECK(parse_receiver("10.0.2.1:0", &a, &p) == -1 &&
 	      parse_receiver("10.0.2.1:65536", &a, &p) == -1 &&
-	      parse_receiver("10.0.2.1:", &a, &p) == -1 && parse_receiver("0.0.0.0", &a, &p) == -1 &&
-	      parse_receiver("host:162", &a, &p) == -1);
+	      parse_receiver("10.0.2.1:", &a, &p) == -1 &&
+	      parse_receiver("0.0.0.0", &a, &p) == -1 && parse_receiver("host:162", &a, &p) == -1);
 	CHECK(parse_source("10.0.2.0/24", &a, &k) == 0 && a == 0x0a000200 && k == 0xffffff00u);
 	CHECK(parse_source("10.0.2.7/24", &a, &k) == 0 && a == 0x0a000200);
 	CHECK(parse_source("10.0.2.7", &a, &k) == 0 && k == 0xffffffffu);
 	CHECK(parse_source("0.0.0.0/0", &a, &k) == 0 && k == 0);
 	CHECK(parse_source("10.0.2.7/33", &a, &k) == -1 && parse_source("10.0.2.7/", &a, &k) == -1);
-	CHECK(chk_community("pub lic", m, sizeof(m)) == -1 && chk_community("p@ss", m, sizeof(m)) == 0);
+	CHECK(chk_community("pub lic", m, sizeof(m)) == -1 &&
+	      chk_community("p@ss", m, sizeof(m)) == 0);
 	/* registry: snmp keys are live, the community is a secret */
 	CHECK(reg_find("snmp.community") >= 0 &&
 	      (reg_keys[reg_find("snmp.community")].flags & KF_SECRET));
@@ -767,8 +795,8 @@ static void test_snmp_cfg(void)
 		cfg_init(&c1);
 		CHECK(cfg_load_text(&c1, t, strlen(t), "t", NULL, m, sizeof(m)) == -1);
 	}
-	CHECK(ev_power_cdbm(0) == -4000 && ev_power_cdbm(10000) == 0 && ev_power_cdbm(100) == -2000 &&
-	      ev_power_cdbm(20000) == 301);
+	CHECK(ev_power_cdbm(0) == -4000 && ev_power_cdbm(10000) == 0 &&
+	      ev_power_cdbm(100) == -2000 && ev_power_cdbm(20000) == 301);
 }
 
 /* event_log: one datagram to the syslog socket, facility daemon. */
@@ -787,6 +815,8 @@ static void test_event_log(void)
 	a.sun_family = AF_UNIX;
 	snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
 	CHECK(fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0);
+	if (fd < 0)
+		return;
 	setenv("ODI_DEVLOG", path, 1);
 	event_log(2, "gponDown", "state=\"1\"", "GPON down: O%d", 1);
 	n = recv(fd, b, sizeof(b) - 1, MSG_DONTWAIT);
@@ -808,7 +838,7 @@ static void test_event_log(void)
  * start; a drop takes port 0 down after its trap. */
 static void test_agent_fake(void)
 {
-	struct hw *h = fake_hw();
+	const struct hw *h = fake_hw();
 	static char log[512];
 	FILE *o = fmemopen(log, sizeof(log), "w");
 

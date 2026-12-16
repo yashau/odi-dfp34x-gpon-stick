@@ -1,0 +1,64 @@
+# clang-tidy for odi (make tidy; every finding is an error there).
+#
+# All of bugprone, cert, clang-analyzer, misc, performance and portability,
+# minus the checks below; from readability only the ones that catch
+# mistakes rather than enforce a style.
+#
+# Off, and why:
+#   bugprone-easily-swappable-parameters  flags every (buf, cap) and
+#       (key, value) pair: a style opinion with no bug behind most hits.
+#   bugprone-assignment-in-if-condition  `if ((rc = call()))` is the
+#       house idiom; -Wparentheses already demands the double parentheses
+#       that mark it as intended.
+#   cert-err33-c  unchecked fprintf/printf/snprintf results: odi's output
+#       errors surface through the fflush(stdout) check at exit, and every
+#       snprintf into a fixed buffer truncates by design (the lengths that
+#       matter are checked where they are used).
+#   clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+#       wants C11 Annex K (memcpy_s ...), which neither glibc nor musl has.
+#   misc-include-cleaner  include-what-you-use for C++ projects; with
+#       glibc's internal headers it asks for <bits/...> includes.
+#   clang-analyzer-optin.taint.*  treats every byte read from a file as
+#       attacker-controlled without modelling what bounds it (fgets() and
+#       fread() lengths, strcspn() results, the ctype tables), so the
+#       idioms used to read config and procfs files are all reported. The
+#       untrusted inputs are covered by the fuzzers instead (fuzz/).
+#   clang-analyzer-optin.performance.Padding  struct key (reg.h): reordering
+#       it to save ten bytes an entry would scramble the field order the
+#       registry's initialiser macros read in, for under 1 KB of rodata.
+#   readability-* not listed  style (brace placement, implicit bool
+#       conversion, magic numbers: the RTDRV offsets are magic by nature),
+#       left to clang-format and review.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-avoid-const-params-in-decls,
+  readability-duplicate-include,
+  readability-inconsistent-declaration-parameter-name,
+  readability-misleading-indentation,
+  readability-misplaced-array-index,
+  readability-non-const-parameter,
+  readability-redundant-control-flow,
+  readability-redundant-declaration,
+  readability-redundant-function-ptr-dereference,
+  readability-redundant-preprocessor,
+  readability-simplify-boolean-expr,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-assignment-in-if-condition,
+  -cert-err33-c,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -misc-include-cleaner,
+  -clang-analyzer-optin.taint.*,
+  -clang-analyzer-optin.performance.Padding
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*'
+FormatStyle: file
+CheckOptions:
+  # `if (strcmp(a, b))` for "differ" is the C idiom used throughout; the
+  # check still reports comparing the result with 1 or -1 and other misuse.
+  bugprone-suspicious-string-compare.WarnOnImplicitComparison: false
