@@ -105,6 +105,9 @@ Defaults are TOML values, as in `odi.toml`.
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
 | `host.sds_mode` | enum | `1000base-x`, `sgmii-mac`, `sgmii-force`, `mode4`, `mode5`, `mode6` | `"sgmii-mac"` | reboot + confirm | LAN_SDS_MODE: the SFP edge interface |
+| `host.speed` | enum | `auto`, `1000`, `100`, `10` | `"auto"` | live + confirm | host port MAC speed; auto = not forced (stock), else forced |
+| `host.duplex` | enum | `auto`, `full`, `half` | `"auto"` | live + confirm | host port duplex; auto = not forced, full when another host key forces |
+| `host.flow_control` | enum | `auto`, `on`, `off` | `"auto"` | live + confirm | host port pause frames; auto = not forced, as the MAC has them when forced |
 
 ### [management]
 

@@ -35,6 +35,10 @@ int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
  * Otherwise set only the keys that differ from `from`; a key back at
  * its default gets the recorded chip value (or unlimited). */
 int apply_l2(const struct cfg *from, const struct cfg *to, const struct rtio_rw *rt, FILE *out);
+int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
+/* Does c force the host port's MAC (a host.speed/duplex/flow_control
+ * key not "auto")? */
+int port_forced(const struct cfg *c);
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
