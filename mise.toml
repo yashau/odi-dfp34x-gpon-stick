@@ -7,3 +7,7 @@ python = "3.14.11"
 shellcheck = "0.12.0"
 # Lint for .github/workflows/*.yml (CI runs it).
 actionlint = "1.7.12"
+# C formatting for fw/odi (make -C fw/odi format-check; CI runs it). The
+# other C tools (compilers, analysers, sanitizers, fuzzers) are pinned in the
+# lint image, fw/lint/Dockerfile: mise has no complete LLVM with compiler-rt.
+clang-format = "23.1.7"

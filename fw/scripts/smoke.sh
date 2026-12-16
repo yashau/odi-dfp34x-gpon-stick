@@ -57,6 +57,11 @@ check "odi --version" "odi ${ODI_VERSION:-dev}" odi --version
 check "odi --help" "usage:" t_odi_help
 check "odi set + config show" "$(printf '[identity]\ngpon_sn = "ABCD12345678"')" t_odi_set
 check "odi config show --all" 'address = "192.168.1.1/24"  # default' t_odi_default
+printf '%s\n' 'device = "dfp-34x-2iy3"' 'version = "v1"' \
+	'commit = "0123456789abcdef0123456789abcdef01234567"' 'build_time = 1765000000' \
+	"payload_sha256 = \"$(printf '%064d' 0)\"" > "$TMP/manifest"
+t_odi_version() { ODI_MANIFEST="$TMP/manifest" odi version | bb grep '^built '; }
+check "odi version (manifest)" "built       2025-12-06 05:46:40 UTC" t_odi_version
 
 # Applets the firmware relies on, and ones it must not have.
 list=$(bb --list)
