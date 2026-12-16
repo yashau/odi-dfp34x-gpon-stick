@@ -2,6 +2,7 @@
 #include "apply.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "omci.h"
@@ -181,6 +182,114 @@ int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 	if ((rc = rt_do_set(rt, RT_MAXPKT_SET, buf)))
 		return rtfail(out, "rtk_switch_maxPktLenByPort_set (pon)", rc);
 	fprintf(out, "  max frame %u on lan and pon\n", len);
+	return 0;
+}
+
+static int l2_differs(const struct cfg *from, const struct cfg *to, const char *key)
+{
+	return !from || !cfg_key_equal(from, to, K(key));
+}
+
+/* The chip's own ageing (0.1 s) and flush enable, from P_L2CHIP. */
+static int l2_chip(uint32_t *aging, uint32_t *flush, FILE *out)
+{
+	FILE *f = fopen(odi_path(P_L2CHIP), "r");
+	char line[32], *p = NULL, *e = NULL;
+	int n = 0;
+
+	if (f) {
+		if (fgets(line, sizeof(line), f)) {
+			*aging = (uint32_t)strtoul(line, &p, 10);
+			*flush = (uint32_t)strtoul(p, &e, 10);
+			n = p != line && e != p && *e == '\n' ? 2 : 0;
+		}
+		fclose(f);
+	}
+	if (n != 2)
+		fprintf(out,
+			"  the chip's own MAC table values were not read at boot (%s); "
+			"a reboot returns to them\n",
+			odi_path(P_L2CHIP));
+	return n == 2 ? 0 : -1;
+}
+
+int apply_l2(const struct cfg *from, const struct cfg *to, const struct rtio_rw *rt, FILE *out)
+{
+	long long age = cfg_int(to, K("switch.aging"));
+	long long lim = cfg_int(to, K("switch.learning_limit"));
+	int act = enum_index(en_limit_action, cfg_str(to, K("switch.learning_limit_action")));
+	int fl = enum_index(en_chip_onoff, cfg_str(to, K("switch.flush_on_link_down")));
+	uint8_t buf[RT_BUF_MAX];
+	uint32_t chip_age = 0, chip_flush = 0, max;
+	char rec[32];
+	int rc, n;
+
+	if (!from) {
+		rt_enc(buf, RT_L2_AGING_GET);
+		if ((rc = rt_do_get(&rt->ro, RT_L2_AGING_GET, buf)))
+			return rtfail(out, "rtk_l2_aging_get", rc);
+		chip_age = rt_dec_l2_aging(buf);
+		rt_enc(buf, RT_L2_FLUSH_GET);
+		if ((rc = rt_do_get(&rt->ro, RT_L2_FLUSH_GET, buf)))
+			return rtfail(out, "rtk_l2_flushLinkDownPortAddrEnable_get", rc);
+		chip_flush = rt_dec_l2_flush(buf);
+		n = snprintf(rec, sizeof(rec), "%u %u\n", chip_age, chip_flush);
+		if (atomic_write(odi_path(P_L2CHIP), rec, (size_t)n) < 0) {
+			fprintf(out, "  %s: %s\n", odi_path(P_L2CHIP), strerror(errno));
+			return -1;
+		}
+	}
+	if (l2_differs(from, to, "switch.aging") && (from || age)) {
+		if (!age && l2_chip(&chip_age, &chip_flush, out))
+			return -1;
+		rt_enc_l2_aging_set(buf, age ? (uint32_t)age * 10 : chip_age);
+		if ((rc = rt_do_set(rt, RT_L2_AGING_SET, buf)))
+			return rtfail(out, "rtk_l2_aging_set", rc);
+		if (age)
+			fprintf(out, "  MAC ageing %lld s\n", age);
+		else
+			fprintf(out, "  MAC ageing back to the chip's own\n");
+	}
+	/* the action matters only under a limit */
+	if ((l2_differs(from, to, "switch.learning_limit") ||
+	     (lim && l2_differs(from, to, "switch.learning_limit_action"))) &&
+	    (from || lim)) {
+		max = (uint32_t)lim;
+		if (!lim) { /* unlimited, as OMCI sets it: the chip maximum, forward */
+			rt_enc(buf, RT_DEVINFO);
+			if ((rc = rt_do_get(&rt->ro, RT_DEVINFO, buf)))
+				return rtfail(out, "rtk_switch_deviceInfo_get", rc);
+			max = rt_dec_devinfo_learn_max(buf);
+			if (!max || max > 65535) {
+				fprintf(out,
+					"  the chip's learning maximum reads %u: "
+					"learning limit left as it is\n",
+					max);
+				return -1;
+			}
+			act = RT_LIMACT_FORWARD;
+		}
+		rt_enc_l2_limit_set(buf, RT_PORT_LAN, max);
+		if ((rc = rt_do_set(rt, RT_L2_LIMIT_SET, buf)))
+			return rtfail(out, "rtk_l2_portLimitLearningCnt_set", rc);
+		rt_enc_l2_limact_set(buf, RT_PORT_LAN, act);
+		if ((rc = rt_do_set(rt, RT_L2_LIMACT_SET, buf)))
+			return rtfail(out, "rtk_l2_portLimitLearningCntAction_set", rc);
+		if (lim)
+			fprintf(out, "  learning limit %lld on lan, then %s\n", lim,
+				en_limit_action[act]);
+		else
+			fprintf(out, "  learning limit off on lan (chip maximum %u)\n", max);
+	}
+	if (l2_differs(from, to, "switch.flush_on_link_down") && (from || fl)) {
+		if (!fl && l2_chip(&chip_age, &chip_flush, out))
+			return -1;
+		rt_enc_l2_flush_set(buf, fl ? fl == 1 : (int)chip_flush);
+		if ((rc = rt_do_set(rt, RT_L2_FLUSH_SET, buf)))
+			return rtfail(out, "rtk_l2_flushLinkDownPortAddrEnable_set", rc);
+		fprintf(out, "  flush on link down %s\n",
+			cfg_str(to, K("switch.flush_on_link_down")));
+	}
 	return 0;
 }
 
@@ -376,6 +485,8 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		bad += apply_storm(to, &hw->rt, out) != 0;
 	if (HAS(BK_MAXFRAME))
 		bad += apply_maxframe(to, &hw->rt, out) != 0;
+	if (HAS(BK_L2))
+		bad += apply_l2(from, to, &hw->rt, out) != 0;
 	if (HAS(BK_PORT))
 		bad += apply_port(to, &hw->rt, out) != 0;
 	if (HAS(BK_SSHKEYS))

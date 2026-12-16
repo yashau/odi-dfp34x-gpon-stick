@@ -816,16 +816,16 @@ both	rtdrv	rtk_l2_addr_add	d	-	-	-	-	-	-	-	L2/multicast table entries and modes:
 both	rtdrv	rtk_l2_addr_del	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_addr_delAll	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_addr_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_aging_get	b	switch.aging	int	0..1048575 s, 0 = off	chip/RG default (read on a stick)	rtk_l2_aging_set	live	mac-table	-
-both	rtdrv	rtk_l2_aging_set	b	switch.aging	int	0..1048575 s, 0 = off	chip/RG default (read on a stick)	rtk_l2_aging_set	live	mac-table	-
+both	rtdrv	rtk_l2_aging_get	a	switch.aging	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_aging_set	a	switch.aging	-	-	-	-	-	-	-
 both	rtdrv	rtk_l2_camState_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_camState_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_extMemberConfig_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_extMemberConfig_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_extPortEgrFilterMask_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_extPortEgrFilterMask_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
-both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_set	b	switch.flush_on_link_down	bool		chip default (read on a stick)	rtk_l2_flushLinkDownPortAddrEnable_set	live	mac-table	-
+both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_get	a	switch.flush_on_link_down	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_flushLinkDownPortAddrEnable_set	a	switch.flush_on_link_down	-	-	-	-	-	-	-
 both	rtdrv	rtk_l2_illegalPortMoveAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_illegalPortMoveAction_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_init	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
@@ -853,11 +853,11 @@ both	rtdrv	rtk_l2_ipv6mcMode_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi
 both	rtdrv	rtk_l2_ipv6mcMode_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_learningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_limitLearningCntAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_limitLearningCntAction_set	b	switch.learning_limit_action	enum	forward|drop|trap	"forward"	rtk_l2_portLimitLearningCntAction_set	live	mac-table	-
+both	rtdrv	rtk_l2_limitLearningCntAction_set	d	-	-	-	-	-	-	-	the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does
 both	rtdrv	rtk_l2_limitLearningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_limitLearningCnt_set	b	switch.learning_limit	int	0..2048, 0 = unlimited	0	rtk_l2_portLimitLearningCnt_set (port 0)	live	mac-table	-
+both	rtdrv	rtk_l2_limitLearningCnt_set	d	-	-	-	-	-	-	-	the chip-wide limit; switch.learning_limit limits the LAN port (portLimitLearningCnt_set), as OMCI does
 both	rtdrv	rtk_l2_limitLearningEntryAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_limitLearningEntryAction_set	b	switch.learning_limit_action	enum	forward|drop|trap	"forward"	rtk_l2_portLimitLearningCntAction_set	live	mac-table	-
+both	rtdrv	rtk_l2_limitLearningEntryAction_set	d	-	-	-	-	-	-	-	the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does
 both	rtdrv	rtk_l2_limitLearningOverStatus_clear	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_limitLearningOverStatus_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_limitLearningPortMask_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
@@ -883,10 +883,10 @@ both	rtdrv	rtk_l2_portAgingEnable_set	d	-	-	-	-	-	-	-	L2/multicast table entries
 both	rtdrv	rtk_l2_portIpmcAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portIpmcAction_set	d	-	-	-	-	-	-	-	L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups
 both	rtdrv	rtk_l2_portLearningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_portLimitLearningCntAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_portLimitLearningCntAction_set	b	switch.learning_limit_action	enum	forward|drop|trap	"forward"	rtk_l2_portLimitLearningCntAction_set	live	mac-table	-
-both	rtdrv	rtk_l2_portLimitLearningCnt_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
-both	rtdrv	rtk_l2_portLimitLearningCnt_set	b	switch.learning_limit	int	0..2048, 0 = unlimited	0	rtk_l2_portLimitLearningCnt_set (port 0)	live	mac-table	-
+both	rtdrv	rtk_l2_portLimitLearningCntAction_get	a	switch.learning_limit_action	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_portLimitLearningCntAction_set	a	switch.learning_limit_action	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_portLimitLearningCnt_get	a	switch.learning_limit	-	-	-	-	-	-	-
+both	rtdrv	rtk_l2_portLimitLearningCnt_set	a	switch.learning_limit	-	-	-	-	-	-	-
 both	rtdrv	rtk_l2_portLimitLearningOverStatus_clear	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portLimitLearningOverStatus_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
 both	rtdrv	rtk_l2_portLookupMissAction_get	c	-	-	-	-	-	-	-	MAC table / learning state (odi show mac-table)
