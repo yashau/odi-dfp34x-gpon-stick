@@ -117,6 +117,10 @@ has 'done, 0 failures' "$T/out"
 # both cleared, after omci_app starts (boot.c)
 order=$(grep -n 'omci_restart\|gpio pin' "$T/log" | cut -d: -f2- | sed 's/^omci_restart .*/omci/' | tr '\n' ,)
 if [ "$order" = "omci,gpio pin 0 databit 0,gpio pin 13 databit 0," ]; then ok; else bad "laser pins: $order"; fi
+# stock startup's unknown IPv4 multicast flood: PON, then LAN, type
+# ip-mcast (0), action forward (0), after the laser pins
+order=$(grep 'gpio pin\|lookup-miss' "$T/log" | tr '\n' ,)
+if [ "$order" = "gpio pin 0 databit 0,gpio pin 13 databit 0,lookup-miss port 2 type 0 action 0,lookup-miss port 0 type 0 action 0," ]; then ok; else bad "lookup-miss: $order"; fi
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
 has '^0 00000080 3$' "$T/cfg/omci_custom_opt.conf"
 has '^3 00100000 c$' "$T/cfg/omci_custom_opt.conf"
