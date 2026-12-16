@@ -77,8 +77,9 @@ static void on_sync(void)
 static int reload(struct dstate *d, FILE *o)
 {
 	struct stat st;
-	long long m = stat(odi_path(P_APPLIED), &st) == 0 ? (long long)st.st_mtime * 1000000000LL +
-								 st.st_mtim.tv_nsec : -1;
+	long long m = stat(odi_path(P_APPLIED), &st) == 0
+			  ? (long long)st.st_mtime * 1000000000LL + st.st_mtim.tv_nsec
+			  : -1;
 
 	if (d->have_cfg && m == d->applied_mtime)
 		return 0;
@@ -110,7 +111,8 @@ static void pass_pon_state(const struct hw *h, struct dstate *d)
 		snprintf(prev, sizeof(prev), "O%d", d->pon_state);
 		log_sd(sd, sizeof(sd), "gpon", "state", now, "prev", prev, NULL);
 		odi_log(st == 5 || d->pon_state == 5 ? LS_NOTICE : LS_INFO, "gpon", sd,
-			"PON state %s -> %s", rt_pon_state_names[d->pon_state], rt_pon_state_names[st]);
+			"PON state %s -> %s", rt_pon_state_names[d->pon_state],
+			rt_pon_state_names[st]);
 	}
 	d->pon_state = (int)st;
 }
@@ -119,7 +121,6 @@ static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
 {
 	uint32_t mode, sd, sync;
 	uint8_t b[RT_BUF_MAX];
-	int rc;
 
 	if (!cfg_int(&ca, K("pon.cdr_reset")) || rt_link(&h->rt.ro, &mode, &sd, &sync))
 		return;
@@ -131,7 +132,7 @@ static void pass_link(const struct hw *h, struct dstate *d, FILE *o)
 		return;
 	}
 	rt_enc(b, RT_CDR_RESET);
-	if ((rc = rt_do_set(&h->rt, RT_CDR_RESET, b)) == 0 && d->cdr_resets++ == 0)
+	if (rt_do_set(&h->rt, RT_CDR_RESET, b) == 0 && d->cdr_resets++ == 0)
 		fprintf(o, "odi daemon: PON signal without sync: resetting the SerDes CDR\n");
 }
 
@@ -166,8 +167,8 @@ static void pass_storm(const struct hw *h, FILE *o)
 	if (!cfg_int(&ca, K("switch.enforce_storm_control")))
 		return;
 	if ((n = storm_drift(&ca, &h->rt.ro)) > 0) {
-		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n", n,
-			n == 1 ? "" : "s");
+		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n",
+			n, n == 1 ? "" : "s");
 		apply_storm(&ca, &h->rt, o);
 	}
 }
@@ -221,7 +222,8 @@ static void input(const struct hw *h, struct pollfd *pf, int n)
 		}
 		if (pf[k].fd == ntp.fd) {
 			if (sntp_input(&ntp, h, mono_ms()) && clock_save(h, 1) > 0)
-				odi_log(LS_INFO, "clock", NULL, "clock saved to %s", odi_path(P_CLOCK));
+				odi_log(LS_INFO, "clock", NULL, "clock saved to %s",
+					odi_path(P_CLOCK));
 			continue;
 		}
 		dns_input(&dns, pf[k].fd, mono_ms());

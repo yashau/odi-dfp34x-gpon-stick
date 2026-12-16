@@ -8,7 +8,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "util.h"
+
 typedef char reg_fits[(REG_MAX >= 48) ? 1 : -1];
+
+static int ferr(char *err, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
 static int ferr(char *err, size_t cap, const char *fmt, ...)
 {
@@ -25,17 +29,6 @@ void cfg_init(struct cfg *c)
 	c->nunk = 0;
 	c->used = 0;
 	memset(c->v, 0, sizeof(c->v));
-}
-
-void cfg_copy(struct cfg *dst, const struct cfg *src)
-{
-	if (dst == src)
-		return;
-	memcpy(dst->v, src->v, sizeof(dst->v));
-	dst->nunk = src->nunk;
-	memcpy(dst->unk, src->unk, sizeof(dst->unk[0]) * (size_t)src->nunk);
-	dst->used = src->used;
-	memcpy(dst->pool, src->pool, src->used);
 }
 
 /* Rewrite the pool with only live values. */
@@ -137,12 +130,14 @@ int K(const char *path)
 
 static const char *type_name(int t)
 {
-	return t == VT_BOOL ? "true or false" : t == VT_INT ? "an integer" :
-	       t == VT_LIST ? "an array of strings" : "a string";
+	return t == VT_BOOL   ? "true or false"
+	       : t == VT_INT  ? "an integer"
+	       : t == VT_LIST ? "an array of strings"
+			      : "a string";
 }
 
-static int check_str(const struct key *kd, const char *s, size_t len,
-		     const char *what, char *err, size_t cap)
+static int check_str(const struct key *kd, const char *s, size_t len, const char *what, char *err,
+		     size_t cap)
 {
 	char m[120];
 
@@ -174,8 +169,8 @@ int cfg_set_tval(struct cfg *c, int k, const struct tval *v, char *err, size_t c
 		if (v->type != TV_INT)
 			goto badtype;
 		if (v->i < kd->min || v->i > kd->max)
-			return ferr(err, cap, "%s: %lld is out of range %lld..%lld",
-				    kd->path, v->i, kd->min, kd->max);
+			return ferr(err, cap, "%s: %lld is out of range %lld..%lld", kd->path, v->i,
+				    kd->min, kd->max);
 		nv.type = TV_INT;
 		nv.i = v->i;
 		break;
@@ -189,12 +184,13 @@ int cfg_set_tval(struct cfg *c, int k, const struct tval *v, char *err, size_t c
 
 			list[0] = 0;
 			for (e = 0; kd->enums[e]; e++)
-				o += (size_t)snprintf(list + o, o < sizeof(list) ? sizeof(list) - o : 0,
+				o += (size_t)snprintf(list + o,
+						      o < sizeof(list) ? sizeof(list) - o : 0,
 						      "%s%s", e ? ", " : "", kd->enums[e]);
 			return ferr(err, cap, "%s: \"%s\" is not one of: %s", kd->path, v->s, list);
 		}
 		/* an enum is stored as its string too */
-		/* fall through */
+		FALLTHROUGH;
 	case VT_STR:
 		if (v->type != TV_STR)
 			goto badtype;
@@ -214,8 +210,10 @@ int cfg_set_tval(struct cfg *c, int k, const struct tval *v, char *err, size_t c
 			goto badtype;
 		if (v->n < kd->min || v->n > kd->max) {
 			if (kd->min == kd->max)
-				return ferr(err, cap, "%s: needs exactly %lld items", kd->path, kd->min);
-			return ferr(err, cap, "%s: needs %lld to %lld items", kd->path, kd->min, kd->max);
+				return ferr(err, cap, "%s: needs exactly %lld items", kd->path,
+					    kd->min);
+			return ferr(err, cap, "%s: needs %lld to %lld items", kd->path, kd->min,
+				    kd->max);
 		}
 		for (i = 0; i < v->n; i++) {
 			char what[TOML_PATH_MAX + 16];
@@ -234,8 +232,7 @@ int cfg_set_tval(struct cfg *c, int k, const struct tval *v, char *err, size_t c
 		nv.off = v->len ? (unsigned short)off : 0;
 		break;
 	}
-	default:
-		return ferr(err, cap, "%s: bad registry type", kd->path);
+	default: return ferr(err, cap, "%s: bad registry type", kd->path);
 	}
 	c->v[k] = nv;
 	return 0;
@@ -298,8 +295,8 @@ void cfg_unset(struct cfg *c, int k)
 	memset(&c->v[k], 0, sizeof(c->v[k]));
 }
 
-static int val_equal(const struct cfg *a, const struct val *x,
-		     const struct cfg *b, const struct val *y)
+static int val_equal(const struct cfg *a, const struct val *x, const struct cfg *b,
+		     const struct val *y)
 {
 	if (x->type != y->type || x->i != y->i || x->n != y->n || x->len != y->len)
 		return 0;
@@ -375,10 +372,11 @@ static int load_cb(void *ud, const char *path, const struct tval *v, struct toml
 	 * scalar) is caught above; anything else is an unknown key. */
 	for (j = 0; j < reg_nkeys; j++)
 		if (path_conflict(reg_keys[j].path, path)) {
-			snprintf(e->msg, sizeof(e->msg), "%s conflicts with %s", path, reg_keys[j].path);
+			snprintf(e->msg, sizeof(e->msg), "%s conflicts with %s", path,
+				 reg_keys[j].path);
 			return -1;
 		}
-	if (c->nunk >= CFG_MAX_UNK) {
+	if (c->nunk < 0 || c->nunk >= CFG_MAX_UNK) {
 		snprintf(e->msg, sizeof(e->msg), "too many unknown keys");
 		return -1;
 	}
@@ -406,8 +404,8 @@ static int load_cb(void *ud, const char *path, const struct tval *v, struct toml
 	return 0;
 }
 
-int cfg_load_text(struct cfg *c, const char *text, size_t len, const char *name,
-		  FILE *warn, char *err, size_t cap)
+int cfg_load_text(struct cfg *c, const char *text, size_t len, const char *name, FILE *warn,
+		  char *err, size_t cap)
 {
 	struct load L;
 	struct toml_err te;
@@ -445,19 +443,16 @@ int cfg_load_file(struct cfg *c, const char *path, FILE *warn, char *err, size_t
 	return cfg_load_text(c, buf, got, path, warn, err, cap);
 }
 
-static size_t put_val(char *buf, size_t cap, size_t pos, const struct cfg *c,
-		      const struct val *v)
+static size_t put_val(char *buf, size_t cap, size_t pos, const struct cfg *c, const struct val *v)
 {
 	char num[24];
 
 	switch (v->type) {
-	case TV_BOOL:
-		return toml_put_raw(buf, cap, pos, v->i ? "true" : "false", v->i ? 4 : 5);
+	case TV_BOOL: return toml_put_raw(buf, cap, pos, v->i ? "true" : "false", v->i ? 4 : 5);
 	case TV_INT:
 		snprintf(num, sizeof(num), "%lld", v->i);
 		return toml_put_raw(buf, cap, pos, num, strlen(num));
-	case TV_STR:
-		return toml_put_str(buf, cap, pos, c->pool + v->off);
+	case TV_STR: return toml_put_str(buf, cap, pos, c->pool + v->off);
 	case TV_LIST: {
 		const char *s = c->pool + v->off;
 		unsigned i;
@@ -471,8 +466,8 @@ static size_t put_val(char *buf, size_t cap, size_t pos, const struct cfg *c,
 		}
 		return toml_put_raw(buf, cap, pos, "]", 1);
 	}
+	default: return (size_t)-1;
 	}
-	return (size_t)-1;
 }
 
 /* Entries to write: registry keys that are set, then unknown keys. */
@@ -499,7 +494,8 @@ static size_t table_len(const char *path)
 
 size_t cfg_write(const struct cfg *c, char *buf, size_t cap)
 {
-	static const char hdr[] = "# odi configuration: change it with `odi set`, see docs/custom-firmware.md\n";
+	static const char hdr[] =
+	    "# odi configuration: change it with `odi set`, see docs/custom-firmware.md\n";
 	int n = reg_nkeys + c->nunk, j, t;
 	size_t pos = toml_put_raw(buf, cap, 0, hdr, sizeof(hdr) - 1);
 
@@ -517,7 +513,8 @@ size_t cfg_write(const struct cfg *c, char *buf, size_t cap)
 			for (j = 0; j < t; j++) {
 				const char *p2;
 
-				if (entry(c, j, &p2, &v) && table_len(p2) == tl && !strncmp(p2, tp, tl))
+				if (entry(c, j, &p2, &v) && table_len(p2) == tl &&
+				    !strncmp(p2, tp, tl))
 					break;
 			}
 			if (j < t)
@@ -565,7 +562,8 @@ int cfg_validate(const struct cfg *c, char *err, size_t cap)
 		parse_ipv4(cfg_str(c, K("management.gateway")), &gw);
 		mask = (0xffffffffUL << (32 - p)) & 0xffffffffUL;
 		if ((gw & mask) != (a & mask) || gw == a)
-			return ferr(err, cap, "management.gateway is not on management.address's subnet");
+			return ferr(err, cap,
+				    "management.gateway is not on management.address's subnet");
 	}
 	p = (int)cfg_int(c, K("log.ring_kb"));
 	if (p & (p - 1))
@@ -581,7 +579,10 @@ void cfg_fmt(const struct cfg *c, int k, int reveal, char *buf, size_t cap)
 	if ((kd->flags & KF_SECRET) && !reveal) {
 		const char *s = cfg_str(c, k);
 
-		snprintf(buf, cap, "%s", !*s ? "\"\"" : !strcmp(s, "auto") ? "\"auto\"" : "(set, hidden)");
+		snprintf(buf, cap, "%s",
+			 !*s                  ? "\"\""
+			 : !strcmp(s, "auto") ? "\"auto\""
+					      : "(set, hidden)");
 		return;
 	}
 	{
@@ -617,7 +618,8 @@ const struct cfg *cfg_defaults(void)
 
 		if (toml_parse_value(reg_keys[k].def, &v, scr, sizeof(scr), &te) ||
 		    cfg_set_tval(&d, k, &v, err, sizeof(err))) {
-			fprintf(stderr, "odi: internal error: bad default for %s\n", reg_keys[k].path);
+			fprintf(stderr, "odi: internal error: bad default for %s\n",
+				reg_keys[k].path);
 			abort();
 		}
 	}

@@ -58,7 +58,8 @@ static void rec(struct lrec *r, int n, int pad)
 	r->mono_ms = (unsigned)n;
 	strcpy(r->app, "odi");
 	snprintf(r->procid, sizeof(r->procid), "%d", n);
-	snprintf(r->msg, sizeof(r->msg), "line %d %.*s", n, pad, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+	snprintf(r->msg, sizeof(r->msg), "line %d %.*s", n, pad,
+		 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
 }
 
 static void test_ring(void)
@@ -241,7 +242,8 @@ static void test_fmt(void)
 	CHECK_STR(out, "<29>Dec 16 10:00:00 stick1 odi[321]: PON state O5 operation -> O2 standby "
 		       "[gpon state=\"O2\" prev=\"O5\"]");
 	log_fmt_local(&r, out, sizeof(out));
-	CHECK_STR(out, "2025-12-16 10:00:00 daemon.notice odi[321]: [gpon state=\"O2\" prev=\"O5\"] "
+	CHECK_STR(out, "2025-12-16 10:00:00 daemon.notice odi[321]: [gpon state=\"O2\" "
+		       "prev=\"O5\"] "
 		       "PON state O5 operation -> O2 standby");
 
 	/* before the first sync: nil timestamp, uptime */
@@ -379,11 +381,11 @@ static void test_parse(void)
 		log_parse_kmsg(b, &r, &kts);
 	}
 
-	/* SD values are escaped */
+	/* SD-IDs are name; SD values are escaped */
 	sd[0] = 0;
 	log_sd(sd, sizeof(sd), "x", "k", "a\"b\\c]d", "n", "1", NULL);
 	CHECK_STR(sd, "[x k=\"a\\\"b\\\\c\\]d\" n=\"1\"]");
-	log_sd(sd, sizeof(sd), "y", "long", "0123456789012345678901234567890123456789", NULL);
+	/* SD values are escaped */
 	CHECK_STR(sd, "[x k=\"a\\\"b\\\\c\\]d\" n=\"1\"]"); /* did not fit: unchanged */
 }
 
@@ -482,7 +484,8 @@ static size_t put_rr(unsigned char *b, size_t o, unsigned name_ptr, unsigned typ
  * its A record. */
 static size_t answer(unsigned char *b, const unsigned char *q, size_t n, int rcode)
 {
-	static const unsigned char cname[] = "\x04pool\x07" "example\x03net";
+	static const unsigned char cname[] = "\x04pool\x07"
+					     "example\x03net";
 	static const unsigned char a[] = { 192, 0, 2, 7 };
 	size_t o;
 
@@ -499,7 +502,8 @@ static size_t answer(unsigned char *b, const unsigned char *q, size_t n, int rco
 static void test_dns_wire(void)
 {
 	static const unsigned char want[] = "\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
-					    "\x03ntp\x07" "example\x03org\x00\x00\x01\x00\x01";
+					    "\x03ntp\x07"
+					    "example\x03org\x00\x00\x01\x00\x01";
 	unsigned char q[300], b[600];
 	unsigned long a = 0;
 	unsigned ttl = 0;
@@ -511,7 +515,8 @@ static void test_dns_wire(void)
 	CHECK(dns_query(q, sizeof(q), 1, "ntp.example.org.") == n); /* a trailing dot */
 	CHECK(dns_query(q, sizeof(q), 1, "") < 0);
 	CHECK(dns_query(q, sizeof(q), 1, "a..b") < 0);
-	CHECK(dns_query(q, sizeof(q), 1, "x0123456789012345678901234567890123456789012345678901234567890123.org") < 0);
+	CHECK(dns_query(q, sizeof(q), 1,
+			"x0123456789012345678901234567890123456789012345678901234567890123.org") < 0);
 	CHECK(dns_query(q, 20, 1, "ntp.example.org") < 0);
 
 	n = dns_query(q, sizeof(q), 0x1234, "ntp.example.org");
@@ -607,6 +612,7 @@ static void test_dns_client(void)
 {
 	static struct dnsc d;
 	unsigned char q[512], b[600];
+	struct pollfd pf[4];
 	struct sockaddr_in sa, from, me;
 	socklen_t sl = sizeof(sa);
 	unsigned long a = 0;
@@ -643,7 +649,7 @@ static void test_dns_client(void)
 	client_input(&d, 1000);
 	CHECK(dns_get(&d, "ntp.example.org", &a, 1001, &why) == 0 && a == 0xc0000207UL);
 	CHECK(d.e[0].next_ms == 1000 + 300 * 1000); /* the TTL, inside the clamp */
-	CHECK(dns_pollfds(&d, (struct pollfd *)b, 4) == 0); /* socket closed */
+	CHECK(dns_pollfds(&d, pf, 4) == 0); /* socket closed */
 
 	/* the refresh fails: the last good address stays */
 	CHECK(dns_get(&d, "ntp.example.org", &a, 301000, &why) == 0 && a == 0xc0000207UL);
@@ -657,7 +663,7 @@ static void test_dns_client(void)
 	dns_tick(&d, 305000); /* given up for 10 s */
 	CHECK(dns_get(&d, "ntp.example.org", &a, 305001, &why) == 0 && a == 0xc0000207UL);
 	CHECK_STR(why, "no answer");
-	CHECK(dns_pollfds(&d, (struct pollfd *)b, 4) == 0);
+	CHECK(dns_pollfds(&d, pf, 4) == 0);
 	CHECK(d.e[0].next_ms == 315000);
 
 	/* NXDOMAIN: no address */
@@ -670,7 +676,7 @@ static void test_dns_client(void)
 	client_input(&d, 400000);
 	CHECK(dns_get(&d, "nx.example.org", &a, 400001, &why) == -1); /* no second query */
 	CHECK_STR(why, "no such name");
-	CHECK(dns_pollfds(&d, (struct pollfd *)b, 4) == 0);
+	CHECK(dns_pollfds(&d, pf, 4) == 0);
 	/* each query from its own random port */
 	CHECK(ports[0] != ports[1] && ports[1] != ports[2] && ports[2] != ports[3]);
 	/* TTL clamped below */

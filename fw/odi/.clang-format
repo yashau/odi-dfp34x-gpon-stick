@@ -1,0 +1,42 @@
+# odi's C style (make format / make format-check; clang-format pinned in
+# mise.toml). Kernel-like: tabs, K&R braces with the function brace on its
+# own line, 100 columns, continuation lines aligned with the open bracket.
+# Tuned to change as little of the existing code as it could.
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 8
+TabWidth: 8
+UseTab: ForContinuationAndIndentation
+ColumnLimit: 100
+BreakBeforeBraces: Linux
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AlignAfterOpenBracket: Align
+AlignOperands: Align
+AlignConsecutiveMacros: None
+AlignEscapedNewlines: Left
+AlignTrailingComments:
+  Kind: Leave
+BreakBeforeBinaryOperators: None
+BreakBeforeTernaryOperators: true
+BinPackArguments: true
+BinPackParameters: true
+Cpp11BracedListStyle: false
+IndentCaseLabels: false
+IndentGotoLabels: false
+PointerAlignment: Right
+SpaceAfterCStyleCast: false
+SpaceBeforeParens: ControlStatements
+SortIncludes: Never
+IncludeBlocks: Preserve
+ReflowComments: false
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+PenaltyBreakAssignment: 30
+PenaltyBreakBeforeFirstCallParameter: 100
+PenaltyExcessCharacter: 10
+PenaltyReturnTypeOnItsOwnLine: 1000

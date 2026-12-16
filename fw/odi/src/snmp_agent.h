@@ -28,10 +28,10 @@ void agent_input(void);
 void agent_stop(const struct hw *h, FILE *o);
 
 /* Value checks for the registry. */
-int chk_community(const char *s, char *msg, size_t cap);
-int chk_source(const char *s, char *msg, size_t cap);
-int chk_receiver(const char *s, char *msg, size_t cap);
-int chk_dbm(const char *s, char *msg, size_t cap);
+int chk_community(const char *s, char *m, size_t cap);
+int chk_source(const char *s, char *m, size_t cap);
+int chk_receiver(const char *s, char *m, size_t cap);
+int chk_dbm(const char *s, char *m, size_t cap);
 
 /* "a.b.c.d" or "a.b.c.d/n" -> network and mask (host order). 0 or -1. */
 int parse_source(const char *s, uint32_t *net, uint32_t *mask);

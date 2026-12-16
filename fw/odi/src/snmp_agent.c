@@ -36,13 +36,16 @@ static struct ld ld;
 static long long restored_at = -1;
 static int last_cfg_state = -1;
 static const struct hw *hw;
-static char fw_version[40], descr[96];
+#define DESCR_FMT "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s"
+static char fw_version[40];
+/* room for the format with both strings at their longest */
+static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(fw_version)];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
 
 /* Registry indices, looked up once. */
 static int k_enable, k_comm, k_listen, k_port, k_src, k_name, k_loc, k_contact, k_recv, k_repeat,
-	k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
+    k_rxlow, k_ld, k_grace, k_hold, k_sn, k_olt;
 
 static long long now_ms(void)
 {
@@ -120,7 +123,8 @@ int parse_receiver(const char *s, uint32_t *addr, unsigned *port)
 	const char *c = strchr(s, ':');
 
 	*port = 162;
-	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) || (c && (num(c + 1, 65535, port) || !*port)))
+	if (ip4(s, c ? (size_t)(c - s) : strlen(s), addr) ||
+	    (c && (num(c + 1, 65535, port) || !*port)))
 		return -1;
 	return *addr ? 0 : -1;
 }
@@ -159,7 +163,8 @@ int chk_receiver(const char *s, char *m, size_t cap)
 	uint32_t a;
 	unsigned p;
 
-	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port") : 0;
+	return parse_receiver(s, &a, &p) ? msg(m, cap, "must be an IPv4 address, optionally :port")
+					 : 0;
 }
 
 int chk_dbm(const char *s, char *m, size_t cap)
@@ -168,7 +173,8 @@ int chk_dbm(const char *s, char *m, size_t cap)
 
 	if (!*s || !parse_dbm(s, &v))
 		return 0;
-	return msg(m, cap, "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
+	return msg(m, cap,
+		   "must be dBm from -50 to 10, at most one decimal (e.g. \"-28.5\"), or empty");
 }
 
 /* ---- the MIB context ---- */
@@ -261,9 +267,13 @@ static void serve(void)
 		struct sockaddr_in from;
 		socklen_t fl = sizeof(from);
 		struct mib_ctx c;
-		ssize_t n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
+		ssize_t n;
 		size_t r;
 
+		/* zeroed: what is checked below never depends on recvfrom
+		 * having filled it */
+		memset(&from, 0, sizeof(from));
+		n = recvfrom(sock, inbuf, sizeof(inbuf), 0, (struct sockaddr *)&from, &fl);
 		if (n < 0)
 			return;
 		if (fl != sizeof(from) || from.sin_family != AF_INET ||
@@ -288,9 +298,8 @@ void agent_input(void)
 
 /* ---- events ---- */
 
-static const char *const alarm_ids[8] = {
-	"", "LOS", "LOF", "LOM", "SF", "SD", "TxTooLong", "TxMismatch"
-};
+static const char *const alarm_ids[8] = { "",   "LOS", "LOF",       "LOM",
+					  "SF", "SD",  "TxTooLong", "TxMismatch" };
 
 static void send_trap(const struct ev *ev)
 {
@@ -377,8 +386,9 @@ static void report(const struct ev *ev, unsigned grace)
 		log_sd(sd, sizeof(sd), id, "rx_cdbm", v1, NULL);
 		odi_log(ev->trap == TRAP_RX_LOW ? LS_ERR : LS_NOTICE, id, sd,
 			"optical RX power %s%u.%02u dBm %s%s", s->rx_cdbm < 0 ? "-" : "", rx / 100,
-			rx % 100, ev->trap == TRAP_RX_LOW ? "is below snmp.rx_power_low" :
-			"is normal again", rep);
+			rx % 100,
+			ev->trap == TRAP_RX_LOW ? "is below snmp.rx_power_low" : "is normal again",
+			rep);
 		break;
 	}
 	case TRAP_LINK_DROPPED:
@@ -392,6 +402,7 @@ static void report(const struct ev *ev, unsigned grace)
 		log_sd(sd, sizeof(sd), "hostLinkRestored", NULL);
 		odi_log(LS_NOTICE, "hostLinkRestored", sd, "host link restored");
 		break;
+	default: /* TRAP_N or out of range: not a notification */ break;
 	}
 }
 
@@ -424,6 +435,8 @@ static void banks(void)
 
 	ev_stat.bank_running = fw_banks(&ro, &b, err, sizeof(err)) ? -1 : b.running;
 	ev_stat.bank_committed = -1;
+	/* fd -1: what MAP_ANONYMOUS asks for (cppcheck's posix model wants >= 0) */
+	/* cppcheck-suppress invalidFunctionArg */
 	ep = mmap(NULL, sizeof(*ep), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (ep == MAP_FAILED)
 		return;
@@ -466,8 +479,7 @@ void agent_start(const struct hw *h, FILE *o)
 	n = h->read_file(h->ctx, "/etc/version", fw_version, sizeof(fw_version) - 1);
 	fw_version[n > 0 ? n : 0] = 0;
 	fw_version[strcspn(fw_version, "\r\n")] = 0;
-	snprintf(descr, sizeof(descr), "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s",
-		 ODI_VERSION, *fw_version ? fw_version : "unknown");
+	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, *fw_version ? fw_version : "unknown");
 	banks();
 	/* A daemon that died with the host link down must not leave it so. */
 	if (ev_port_admin_get(&ro, &en) == 0 && !en) {

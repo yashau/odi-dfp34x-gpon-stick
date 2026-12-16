@@ -85,7 +85,8 @@ int logd_start(struct logd *l, const struct hw *h, const struct cfg *c, FILE *er
 	cur = l;
 	odi_log_sink = sink; /* also without a ring: the echo, and no loop through /dev/log */
 	if (ring_open(&l->ring, odi_path(P_LOGRING), l->ring_kb * 1024, &l->fresh) < 0) {
-		fprintf(err, "odi daemon: %s: %s; no log ring\n", odi_path(P_LOGRING), strerror(errno));
+		fprintf(err, "odi daemon: %s: %s; no log ring\n", odi_path(P_LOGRING),
+			strerror(errno));
 		l->ring.map = NULL;
 		return -1;
 	}
@@ -311,10 +312,10 @@ void logd_forward(struct logd *l, struct dnsc *d, long long now)
 				t->pos = p;
 				continue;
 			}
-			n = l->fmt == 1 ? log_fmt3164(&r, l->host, line, sizeof(line)) :
-					  log_fmt5424(&r, l->host, line, sizeof(line));
-			if (sendto(l->udp, line, n, MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&to,
-				   sizeof(to)) < 0) {
+			n = l->fmt == 1 ? log_fmt3164(&r, l->host, line, sizeof(line))
+					: log_fmt5424(&r, l->host, line, sizeof(line));
+			if (sendto(l->udp, line, n, MSG_DONTWAIT | MSG_NOSIGNAL,
+				   (struct sockaddr *)&to, sizeof(to)) < 0) {
 				t->ok = 0;
 				snprintf(t->err, sizeof(t->err), "%s", strerror(errno));
 				break; /* again later, from the same line */
