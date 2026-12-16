@@ -28,8 +28,8 @@ struct rhdr {
 	uint32_t pad[4];
 };
 
-#define HDR(r) ((struct rhdr *)(void *)(r)->map)
-#define DATA(r) ((r)->map + sizeof(struct rhdr))
+#define HDR(r) ((struct rhdr *)(r)->map)
+#define DATA(r) ((unsigned char *)(r)->map + sizeof(struct rhdr))
 
 static int pow2_ok(uint32_t size)
 {
@@ -396,8 +396,11 @@ static void put_field(struct ob *o, const char *s, size_t max)
 	char t[256];
 	size_t n;
 
-	for (n = 0; s[n] && n < max && n < sizeof(t); n++)
-		t[n] = (unsigned char)s[n] > 32 && (unsigned char)s[n] < 127 ? s[n] : '_';
+	for (n = 0; s[n] && n < max && n < sizeof(t); n++) {
+		t[n] = s[n];
+		if ((unsigned char)s[n] <= 32 || (unsigned char)s[n] >= 127)
+			t[n] = '_';
+	}
 	if (!n)
 		t[n++] = '-';
 	put(o, t, n);
@@ -409,8 +412,11 @@ static void put_text(struct ob *o, const char *s)
 	char t[LOG_MSG_MAX + 1];
 	size_t n;
 
-	for (n = 0; s[n] && n < LOG_MSG_MAX; n++)
-		t[n] = (unsigned char)s[n] < 32 || s[n] == 127 ? ' ' : s[n];
+	for (n = 0; s[n] && n < LOG_MSG_MAX; n++) {
+		t[n] = s[n];
+		if ((unsigned char)s[n] < 32 || s[n] == 127)
+			t[n] = ' ';
+	}
 	put(o, t, n);
 }
 
@@ -453,11 +459,13 @@ static void put_tag(struct ob *o, const struct lrec *r)
 	char t[33];
 	size_t n;
 
-	for (n = 0; r->app[n] && n < 32; n++)
-		t[n] = (unsigned char)r->app[n] > 32 && (unsigned char)r->app[n] < 127 &&
-			       r->app[n] != ':' && r->app[n] != '['
-			   ? r->app[n]
-			   : '_';
+	for (n = 0; r->app[n] && n < 32; n++) {
+		unsigned char c = (unsigned char)r->app[n];
+
+		t[n] = r->app[n];
+		if (c <= 32 || c >= 127 || c == ':' || c == '[')
+			t[n] = '_';
+	}
 	t[n] = 0;
 	puts_(o, n ? t : "odi");
 	if (r->procid[0]) {
@@ -736,11 +744,11 @@ void odi_log(int sev, const char *msgid, const char *sd, const char *fmt, ...)
 
 	memset(&r, 0, sizeof(r));
 	r.pri = LF_DAEMON << 3 | (sev & 7);
-	strcpy(r.app, "odi");
+	memcpy(r.app, "odi", 4);
 	snprintf(r.procid, sizeof(r.procid), "%d", (int)getpid());
 	cpy(r.msgid, LOG_MSGID_MAX, msgid ? msgid : "", msgid ? strlen(msgid) : 0);
 	if (sd && strlen(sd) <= LOG_SD_MAX && sd_end(sd) && !*sd_end(sd))
-		strcpy(r.sd, sd);
+		memcpy(r.sd, sd, strlen(sd) + 1);
 	va_start(ap, fmt);
 	vsnprintf(r.msg, sizeof(r.msg), fmt, ap);
 	va_end(ap);

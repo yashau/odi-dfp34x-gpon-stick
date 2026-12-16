@@ -80,8 +80,11 @@ int dns_query(unsigned char *b, size_t cap, unsigned id, const char *name)
 		memcpy(b + o, p, l);
 		o += l;
 		p += l;
-		if (*p == '.' && !*++p)
-			break; /* a trailing dot */
+		if (*p == '.') {
+			p++;
+			if (!*p)
+				break; /* a trailing dot */
+		}
 	}
 	b[o++] = 0;
 	b[o++] = 0;
@@ -315,11 +318,10 @@ int dns_get(struct dnsc *d, const char *name, unsigned long *addr, long long now
 
 		if (x->name[0] && same_name(x->name, name))
 			e = x;
-		else if (!x->name[0] && !spare)
-			spare = x;
-		else if (x->name[0] && !x->deadline_ms && now - x->used_ms > 600000 &&
-			 (!spare || (spare->name[0] && x->used_ms < spare->used_ms)))
-			spare = x; /* unused for 10 minutes */
+		else if ((!x->name[0] && !spare) ||
+			 (x->name[0] && !x->deadline_ms && now - x->used_ms > 600000 &&
+			  (!spare || (spare->name[0] && x->used_ms < spare->used_ms))))
+			spare = x; /* a free slot, or one unused for 10 minutes */
 	}
 	if (!e) {
 		if (!spare) {
@@ -380,6 +382,8 @@ void dns_input(struct dnsc *d, int fd, long long now)
 	ssize_t n;
 	int k, r;
 
+	if (fd < 0)
+		return;
 	for (k = 0; k < DNS_MAX_NAMES; k++) {
 		struct dns_ent *e = &d->e[k];
 

@@ -50,7 +50,7 @@ struct lrec {
  * then checks the tail has not passed it. One writer: the stick has one
  * CPU, so compiler barriers are enough. */
 struct ring {
-	unsigned char *map;  /* header + data */
+	void *map; /* header + data */
 	size_t maplen;
 	uint32_t size;
 	int fd;

@@ -447,15 +447,14 @@ static int cmd_config(int argc, char **argv)
 	return usage();
 }
 
-static int show_dns(int argc, char **argv)
+/* name: resolve it once, or NULL */
+static int show_dns(const char *name)
 {
 	static struct dnsc d;
 	char a[16], e[160];
 	unsigned long addr;
 	int k;
 
-	if (argc > 1)
-		return usage();
 	if (load_applied(&ca))
 		return 1;
 	dns_init(&d);
@@ -467,12 +466,12 @@ static int show_dns(int argc, char **argv)
 		printf("%-12s%s:%u%s\n", k ? "" : "resolvers", a, d.port[k],
 		       cfg_list_n(&ca, K("management.dns")) ? "" : "  (management.gateway)");
 	}
-	if (!argc)
+	if (!name)
 		return 0;
-	if (dns_resolve_once(&ca, argv[0], 3000, &addr, e, sizeof(e)))
+	if (dns_resolve_once(&ca, name, 3000, &addr, e, sizeof(e)))
 		return err1("%s", e);
 	fmt_ipv4(addr, a, sizeof(a));
-	printf("%-12s%s\n", argv[0], a);
+	printf("%-12s%s\n", name, a);
 	return 0;
 }
 
@@ -489,8 +488,9 @@ static int cmd_log(int argc, char **argv)
 	for (i = 0; i < argc; i++) {
 		if (!strcmp(argv[i], "-f"))
 			follow = 1;
-		else if (!strcmp(argv[i], "-n") && i + 1 < argc && (last = atol(argv[++i])) >= 0)
-			;
+		else if (!strcmp(argv[i], "-n") && i + 1 < argc && argv[i + 1][0] >= '0' &&
+			 argv[i + 1][0] <= '9')
+			last = (long)str_num(argv[++i], 0, LONG_MAX);
 		else
 			return usage();
 	}
@@ -571,8 +571,19 @@ static int cmd_show(int argc, char **argv)
 		}
 		return 0;
 	}
-	if (!strcmp(area, "dns"))
-		return show_dns(argc - 1, argv + 1);
+	if (!strcmp(area, "dns")) {
+		const char *name = NULL;
+		int i;
+
+		/* a loop over argc, as for counters: gcc -fanalyzer loses
+		 * track of argc through odi_main and flags argv[1] */
+		for (i = 1; i < argc; i++) {
+			if (name)
+				return usage();
+			name = argv[i];
+		}
+		return show_dns(name);
+	}
 	if (argc > 1)
 		return usage();
 	if (!strcmp(area, "pon"))
