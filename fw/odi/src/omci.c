@@ -192,3 +192,12 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 	}
 	return 0;
 }
+
+void omci_mib_reset_msg(struct omci_msg *m)
+{
+	memset(m, 0, sizeof(*m));
+	m->mtype = 2;
+	m->type = 4;
+	m->len = 20 + sizeof(m->data);
+	m->data[0] = 32;
+}

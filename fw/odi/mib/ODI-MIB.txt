@@ -400,8 +400,8 @@ odiEventAction OBJECT-TYPE
     STATUS      current
     DESCRIPTION
         "The action an odiPonRecovery reports: omci_app restarted, or
-        the GPON MAC re-activated from O1 (rtk_gpon_deActivate and
-        rtk_gpon_activate)."
+        the PON reset as stock boa does it: rtk_gpon_deActivate, an
+        OMCI MIB reset, rtk_gpon_activate from O1."
     ::= { odiEvent 3 }
 
 odiEventAttempt OBJECT-TYPE

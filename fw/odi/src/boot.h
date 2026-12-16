@@ -38,6 +38,8 @@ int odi_daemon(const struct hw *h, int passes, FILE *o);
  * trial (config apply --confirm), or a trial guard window (g: the guard
  * state, NULL if none). */
 int rec_blocked(const char *gpon_sn, const struct cstate *s, const struct gstate *g);
+/* The recovery's PON reset: deActivate, OMCI MIB reset, activate O1. */
+void rec_pon_reset(const struct hw *h, FILE *o);
 
 /* exec dropbear with the configured port and host key; returns only on
  * failure. */
