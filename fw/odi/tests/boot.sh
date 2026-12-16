@@ -509,6 +509,27 @@ rm "$R/proc/net/tcp"
 ODI_SAFE_HEALTHY_S=0 run 0 daemon --passes 6
 has '^1$' "$T/cfg/odi.boots"
 
+# -- system.safe_mode.boots = 0: counted, shown, never safe mode
+printf '[identity]\ngpon_sn = "ABCD12345678"\n[system.safe_mode]\nboots = 0\n' >"$T/cfg/odi.toml"
+rm -f "$T/cfg/odi.boots"
+for _ in 1 2 3 4 5; do
+	reboot
+	KEEP_BOOTS=1 run 0 init
+	lacks 'SAFE MODE' "$T/out"
+done
+has '^5$' "$T/cfg/odi.boots"
+run 0 show system
+has '^boots       5 in a row not healthy yet (safe mode off: system.safe_mode.boots = 0)$' "$T/out"
+# a file that does not parse: the default 3, not 0
+printf '[system.safe_mode]\nboots = 0\n[[[\n' >"$T/cfg/odi.toml"
+reboot
+KEEP_BOOTS=1 run 1 init
+has 'SAFE MODE: 5 boots in a row' "$T/out"
+run 0 show system
+has '(safe mode after 3)$' "$T/out"
+run 0 system safe-mode off
+printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
+
 # -- odi system backup / restore
 reboot
 run 0 init

@@ -16,6 +16,19 @@ static int write_count(int n)
 	return atomic_write(odi_path(P_BOOTS), b, strlen(b)) < 0 ? -1 : 0;
 }
 
+int safe_threshold(void)
+{
+	static struct cfg c;
+	char e[256];
+	long long v;
+
+	/* only this key matters here; a file that does not load counts as unset */
+	if (cfg_load_file(&c, odi_path(P_STARTUP), NULL, e, sizeof(e)) < 0)
+		return SAFE_AFTER;
+	v = cfg_int(&c, K("system.safe_mode.boots"));
+	return v < 0 || v > 20 ? SAFE_AFTER : (int)v;
+}
+
 int safe_boots(void)
 {
 	char b[16];
@@ -32,13 +45,14 @@ int safe_boots(void)
 
 int safe_boot(FILE *o, char *why, size_t cap)
 {
-	int n = safe_boots();
+	int n = safe_boots(), t;
 
 	/* counted before anything else can hang this boot */
 	if (write_count(n + 1 > 999 ? 999 : n + 1))
 		fprintf(o, "odi init:   %s: %s; the boot-loop count is not kept\n",
 			odi_path(P_BOOTS), strerror(errno));
-	if (n < SAFE_AFTER)
+	t = safe_threshold();
+	if (!t || n < t)
 		return 0;
 	snprintf(why, cap, "%d boots in a row were not healthy (odi daemon up %d s with SSH)", n,
 		 SAFE_HEALTHY_S);
