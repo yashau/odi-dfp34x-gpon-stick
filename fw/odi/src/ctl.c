@@ -19,6 +19,7 @@
 #include "clock.h"
 #include "confirm.h"
 #include "hw.h"
+#include "safe.h"
 #include "util.h"
 
 struct cfg ca, cb;
@@ -117,6 +118,8 @@ int load_pending(struct cfg *c, int *have)
 	int r = load(c, P_PENDING);
 
 	*have = r == 0;
+	if (r == 1 && safe_active(NULL, 0)) /* edits go to odi.toml, not the defaults */
+		return load(c, P_STARTUP) < 0 ? -1 : 0;
 	if (r == 1)
 		return load_applied(c);
 	return r;

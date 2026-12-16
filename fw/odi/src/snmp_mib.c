@@ -12,7 +12,7 @@ enum {
 	G_OLTMODE = G_ALARM + 7, G_SERIAL, G_SD, G_SYNC, G_INOCT, G_OUTOCT,
 	O_TEMP, O_VOLT, O_BIAS, O_TX, O_RX,
 	S_VERSION, S_FWVERSION, S_RUNBANK, S_COMMITBANK, S_FWTRIAL, S_UPTIME, S_OMCIRUN,
-	S_OMCIRESTARTS, S_CFGSTATE, S_CFGEVENT, S_CFGEVENTTIME, S_LINKDROP,
+	S_OMCIRESTARTS, S_CFGSTATE, S_CFGEVENT, S_CFGEVENTTIME, S_LINKDROP, S_SAFEMODE,
 	E_ALARM, E_REPEAT /* accessible-for-notify: in traps only */
 };
 
@@ -35,6 +35,7 @@ static const struct ent tab[] = {
 	{ 1, 3, 4, S_COMMITBANK }, { 1, 3, 5, S_FWTRIAL }, { 1, 3, 6, S_UPTIME },
 	{ 1, 3, 7, S_OMCIRUN }, { 1, 3, 8, S_OMCIRESTARTS }, { 1, 3, 9, S_CFGSTATE },
 	{ 1, 3, 10, S_CFGEVENT }, { 1, 3, 11, S_CFGEVENTTIME }, { 1, 3, 12, S_LINKDROP },
+	{ 1, 3, 13, S_SAFEMODE },
 };
 #define NTAB ((int)(sizeof(tab) / sizeof(tab[0])))
 
@@ -178,6 +179,7 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 	case S_CFGEVENT: v_int(v, s->cfg_event); break;
 	case S_CFGEVENTTIME: v_uint(v, SNMP_TIMETICKS, s->cfg_event_ticks); break;
 	case S_LINKDROP: v_bool(v, s->link_dropped); break;
+	case S_SAFEMODE: v_bool(v, s->safe_mode); break;
 	default: return -1;
 	}
 	return 0;
@@ -332,6 +334,7 @@ static const uint8_t trap_objs[TRAP_N][2] = {
 	[TRAP_RX_NORMAL] = { O_RX, 0 },
 	[TRAP_LINK_DROPPED] = { G_STATE, 0 },
 	[TRAP_LINK_RESTORED] = { G_STATE, 0 },
+	[TRAP_SAFE_MODE] = { S_SAFEMODE, 0 },
 };
 
 static void obj_oid(int id, struct snmp_oid *o)

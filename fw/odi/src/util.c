@@ -36,6 +36,7 @@ const char *odi_path(int which)
 		[P_CFGFAIL] = "config-unmounted", [P_GUARD] = "trial-guard",
 		[P_INITDONE] = "init-done", [P_LOGRING] = "log", [P_TIME] = "time",
 		[P_CLOCK] = "odi.clock", [P_OMCIOUT] = "omci-out", [P_RESOLV] = "resolv.conf",
+		[P_BOOTS] = "odi.boots", [P_SAFE] = "safe-mode",
 	};
 	const char *dir;
 	int n;
@@ -49,7 +50,7 @@ const char *odi_path(int which)
 	}
 	if (which == P_CFGDIR || which == P_STARTUP || which == P_STARTUP_PREV || which == P_MARKER ||
 	    which == P_XML_HS || which == P_XML_CS || which == P_STARTUP_RST || which == P_HOSTKEY ||
-	    which == P_OMCI_MIB || which == P_OMCI_OPT || which == P_CLOCK) {
+	    which == P_OMCI_MIB || which == P_OMCI_OPT || which == P_CLOCK || which == P_BOOTS) {
 		dir = getenv("ODI_CONFIG_DIR");
 		if (!dir)
 			dir = "/var/config";
