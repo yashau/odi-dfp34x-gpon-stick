@@ -320,6 +320,23 @@ run 0 config apply
 FAKE_STORM_OFF=1 run 0 daemon --passes 10
 has '6 storm-control enables changed' "$T/out"
 has 'set 12729 len 64' "$T/log"
+# MAC table keys re-asserted when OMCI changed them (the fake reads 300 s)
+run 0 set switch.aging 600
+run 0 config apply
+: >"$T/log"
+run 0 daemon --passes 10
+lacks 'MAC table' "$T/out"
+run 0 set switch.enforce_mac_table true
+run 0 config apply
+: >"$T/log"
+run 0 daemon --passes 10
+has '1 MAC table setting changed (OMCI?); re-asserting' "$T/out"
+has 'set 10829 len 516' "$T/log"
+lacks 'set 10827 len 516\|set 10820 len 516' "$T/log"
+run 0 unset switch.enforce_mac_table
+run 0 unset switch.aging
+printf '3000 1\n' >"$T/run/l2-chip"
+run 0 config apply
 # a --confirm deadline is the daemon's job: it rolls back
 run 0 set management.address 10.0.3.1/24
 run 0 config apply --confirm 1m
