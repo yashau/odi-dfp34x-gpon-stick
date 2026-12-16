@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 176 | 48 | 217 | 1259 | 1700 |
-| 2c3 | 170 | 43 | 209 | 969 | 1391 |
-| either (rows) | 187 | 61 | 217 | 1284 | 1749 |
+| 2iy3 | 177 | 48 | 217 | 1259 | 1701 |
+| 2c3 | 171 | 43 | 209 | 969 | 1392 |
+| either (rows) | 188 | 61 | 217 | 1284 | 1750 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -34,7 +34,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | file | 0 | 0 | 0 | 2 |
 | boot | 4 | 3 | 0 | 5 |
 | daemon | 1 | 2 | 0 | 6 |
-| odi | 19 | 0 | 0 | 0 |
+| odi | 20 | 0 | 0 | 0 |
 | serdes | 12 | 5 | 0 | 0 |
 | rtdrv | 35 | 20 | 191 | 944 |
 
@@ -165,6 +165,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `switch.enforce_mac_table` | 2c3 odi MAC table re-assert (pf_rtk.ko writes the OLT ageing and limit to the chip) |
 | `system.trial_timeout` | odi trial guard: health deadline of a new bank |
 | `system.trial_omci` | odi trial guard: omci_app required for a healthy trial |
+| `system.safe_mode.boots` | odi boot-loop safe mode threshold |
 | `management.dns` | odi DNS resolvers for odi's host names |
 | `log.ring_kb` | odi log ring in RAM (stock syslogd -C64) |
 | `log.format` | odi remote syslog format |

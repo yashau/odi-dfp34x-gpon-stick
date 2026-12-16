@@ -496,7 +496,7 @@ static void test_mib(void)
 	CHECK(sm.reqid == 0x6A486C86);
 	/* GetBulk past the end: endOfMibView, and it stops repeating */
 	n = req(in, sizeof(in), "public", SNMP_PDU_GETBULK, 0, 10,
-		"1.3.6.1.4.1.1187710599.1.3.11.0", OIDS_END);
+		"1.3.6.1.4.1.1187710599.1.3.12.0", OIDS_END);
 	r = snmp_answer(in, n, out, sizeof(out), &c);
 	CHECK(r > 0 && snmp_parse(out, r, &sm) == 0 && sm.nvb == 2);
 	CHECK(sm.vb[1].v.type == SNMP_ENDOFMIBVIEW);
@@ -574,6 +574,20 @@ static void test_trap(void)
 	n = snmp_trap(out, sizeof(out), &c, &ev, 3);
 	CHECK(n > 0 && snmp_parse(out, n, &sm) == 0 && sm.vb[2].v.type == SNMP_NULL);
 	CHECK(snmp_trap(out, 50, &c, &ev, 3) == 0);
+	/* safe mode: odiSafeMode (odiTraps.13) with odiSafeModeActive.0 */
+	tst.safe_mode = 1;
+	ev.trap = TRAP_SAFE_MODE;
+	ev.repeat = 0;
+	n = snmp_trap(out, sizeof(out), &c, &ev, 4);
+	CHECK(n > 0 && snmp_parse(out, n, &sm) == 0 && sm.nvb == 4);
+	{
+		struct snmp_oid t;
+
+		CHECK(snmp_oid_dec(sm.vb[1].v.s, sm.vb[1].v.len, &t) == 0 &&
+		      oid_is(&t, "1.3.6.1.4.1.1187710599.2.0.13"));
+	}
+	CHECK(oid_is(&sm.vb[2].oid, "1.3.6.1.4.1.1187710599.1.3.13.0") && sm.vb[2].v.i == 1);
+	tst.safe_mode = 0;
 	ev.trap = TRAP_N;
 	CHECK(snmp_trap(out, sizeof(out), &c, &ev, 3) == 0);
 }
@@ -698,6 +712,14 @@ static void test_events(void)
 	s.link_dropped = 0;
 	n = detect(&d, &s, &c, 100000);
 	CHECK(n == 1 && evs[0].trap == TRAP_LINK_RESTORED);
+	/* safe mode: raised once, repeated every trap_repeat, never cleared */
+	s.safe_mode = 1;
+	n = detect(&d, &s, &c, 100001);
+	CHECK(n == 1 && evs[0].trap == TRAP_SAFE_MODE && evs[0].repeat == 0);
+	CHECK(detect(&d, &s, &c, 100002) == 0);
+	n = detect(&d, &s, &c, 100001 + 300);
+	CHECK(n == 1 && evs[0].trap == TRAP_SAFE_MODE && evs[0].repeat == 1);
+	s.safe_mode = 0;
 	/* the output is bounded */
 	{
 		struct ev_det d2;
