@@ -84,7 +84,7 @@ LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/c
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
       src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c src/clock.c src/log.c \
       src/logd.c src/dns.c src/sntp.c src/snmp_ber.c src/snmp_mib.c src/snmp_agent.c \
-      src/events.c
+      src/events.c src/reference.c
 HDR = $(wildcard src/*.h)
 ODI_SRC = $(LIB) src/main.c src/hw_linux.c
 HOST_SRC = $(ODI_SRC) tests/fake_hw.c

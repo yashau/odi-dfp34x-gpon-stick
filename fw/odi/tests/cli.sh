@@ -25,6 +25,20 @@ lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok;
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 
+# -- config keys --markdown (docs/odi-reference.md): every key and command
+run 0 config keys --markdown
+cp "$T/out" "$T/ref.md"
+"$ODI" config keys 2>&1 | awk '/^[^ ]/ { print $1 }' > "$T/keys"
+while read -r k; do has "^| \`$k\` | " "$T/ref.md"; done < "$T/keys"
+has '^odi version  ' "$T/ref.md"
+has '^odi system firmware install --manifest ' "$T/ref.md"
+# shellcheck disable=SC2016 # literal backticks: markdown code spans
+has '| `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear port |' "$T/ref.md"
+# shellcheck disable=SC2016 # literal backticks
+has '| `omci.sw_version` | list | 2 items of up to 14 bytes | ' "$T/ref.md"
+has '(secret) |$' "$T/ref.md"
+run 2 config keys --html
+
 # -- set / diff / apply with an omci_app restart
 run 0 set identity.gpon_sn ABCD12345678
 has 'pending; omci-restart' "$T/out"
@@ -61,6 +75,28 @@ has 'max frame 2000' "$T/out"
 has 'set 12729 len 64' "$T/log"
 has 'set 12127 len 656' "$T/log"
 lacks 'omci_restart' "$T/log"
+
+# -- host port force: live, needs --confirm; back to auto turns the force off
+run 0 show status
+has 'host port   not forced  \[unverified\]' "$T/out"
+run 0 set host.speed 100
+run 1 config apply
+has 'apply them with --confirm' "$T/out"
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'host port forced: 100 Mb/s full duplex' "$T/out"
+has 'set 11445 len 260' "$T/log"
+has 'set 11446 len 260' "$T/log"
+run 0 config confirm
+FAKE_FORCED=1 run 0 show status
+has 'host port   forced 1000 Mb/s full duplex, pause tx on rx on, link down  \[unverified\]' "$T/out"
+run 0 unset host.speed
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'host port not forced (auto)' "$T/out"
+has 'set 11446 len 260' "$T/log"
+lacks 'set 11445' "$T/log"
+run 0 config confirm
 
 # -- management needs --confirm; confirm keeps it
 run 0 set management.address 10.0.2.1/24
