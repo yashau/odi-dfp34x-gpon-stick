@@ -12,6 +12,7 @@ mkdir -p "$WORK"
 cp -R "$FW/odi" "$SRC"   # fw/ is mounted read-only; make writes next to the sources
 
 echo "odi: host tests (ASan, UBSan)"
+make -s -C "$SRC" clean   # nothing built outside this container (fw/lint.sh) is reused
 make -s -C "$SRC" test
 
 make -s -C "$SRC" clean
