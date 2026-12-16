@@ -35,6 +35,14 @@ enum {
 
 static const char *dir;
 
+/* atomic_write() syncs every file and its directory: on a disk that is
+ * most of an input's time, and durability is not what this tests. */
+int fsync(int fd)
+{
+	(void)fd;
+	return 0;
+}
+
 /* What the hardware has been told: every write, restart and reboot. */
 struct hwseen {
 	int writes, restarts, reboots;
@@ -102,13 +110,10 @@ static void reset(void)
 	fake_reset();
 }
 
-static int run(char **argv)
+static int run(int argc, char **argv)
 {
-	int argc = 0, rc;
+	int rc = odi_main(argc, argv);
 
-	while (argv[argc])
-		argc++;
-	rc = odi_main(argc, argv);
 	unlock_run();
 	return rc;
 }
@@ -127,7 +132,7 @@ static int apply(unsigned flags)
 		argv[n++] = t;
 	}
 	argv[n] = NULL;
-	return run(argv);
+	return run(n, argv);
 }
 
 /* The signature is libFuzzer's. */
@@ -181,7 +186,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	reset();
 	if (flags & F_STARTUP)
 		put(odi_path(P_STARTUP), seg[0], len[0]);
-	run(argv);
+	run(2, argv);
 	/* init removes pending.toml and rewrites applied.toml. */
 	if (flags & F_APPLIED)
 		put(odi_path(P_APPLIED), seg[2], len[2]);
