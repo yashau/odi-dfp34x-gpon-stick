@@ -30,11 +30,18 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_RG_INTF_FIND] = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
 	[RT_PORT_ADMIN_GET] = { "rtk_port_adminEnable_get", 'g', 11442, 260, 0 },
-	/* MAC table: switch.aging, learning_limit(_action), flush_on_link_down */
-	[RT_L2_AGING_GET] = { "rtk_l2_aging_get", 'g', 10830, 516, 0 },
-	[RT_L2_LIMIT_GET] = { "rtk_l2_portLimitLearningCnt_get", 'g', 10828, 516, 0 },
-	[RT_L2_LIMACT_GET] = { "rtk_l2_portLimitLearningCntAction_get", 'g', 10829, 516, 0 },
-	[RT_L2_FLUSH_GET] = { "rtk_l2_flushLinkDownPortAddrEnable_get", 'g', 10819, 516, 0 },
+	/* MAC table: switch.aging, learning_limit(_action), flush_on_link_down.
+	 * Verified: both sticks' librtk.so agree, and both sticks' diag issue
+	 * all eight (`l2-table get/set aging-time`, `limit-learning port ...
+	 * count`, `... action`, `link-down-flush state`). */
+	[RT_L2_AGING_GET] = { "rtk_l2_aging_get", 'g', 10830, 516, 1 },
+	[RT_L2_LIMIT_GET] = { "rtk_l2_portLimitLearningCnt_get", 'g', 10828, 516, 1 },
+	[RT_L2_LIMACT_GET] = { "rtk_l2_portLimitLearningCntAction_get", 'g', 10829, 516, 1 },
+	[RT_L2_FLUSH_GET] = { "rtk_l2_flushLinkDownPortAddrEnable_get", 'g', 10819, 516, 1 },
+	/* host.speed/duplex/flow_control. Not verified: both librtk.so agree
+	 * and the 2C3's diag issues all four (`port get/set mac-force`), but
+	 * no 2IY3 binary calls them (its diag has no mac-force command), so
+	 * whether the 2IY3's kernel handles them needs a 2IY3 running odi. */
 	[RT_MACFORCE_GET] = { "rtk_port_macForceAbility_get", 'g', 11450, 260, 0 },
 	[RT_MACFORCE_ST_GET] = { "rtk_port_macForceAbilityState_get", 'g', 11451, 260, 0 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
@@ -46,10 +53,10 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_STORM_EN_SET] = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
 	[RT_MAXPKT_SET] = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
 	[RT_PORT_ADMIN_SET] = { "rtk_port_adminEnable_set", 's', 11439, 260, 0 },
-	[RT_L2_AGING_SET] = { "rtk_l2_aging_set", 's', 10829, 516, 0 },
-	[RT_L2_LIMIT_SET] = { "rtk_l2_portLimitLearningCnt_set", 's', 10827, 516, 0 },
-	[RT_L2_LIMACT_SET] = { "rtk_l2_portLimitLearningCntAction_set", 's', 10828, 516, 0 },
-	[RT_L2_FLUSH_SET] = { "rtk_l2_flushLinkDownPortAddrEnable_set", 's', 10820, 516, 0 },
+	[RT_L2_AGING_SET] = { "rtk_l2_aging_set", 's', 10829, 516, 1 },
+	[RT_L2_LIMIT_SET] = { "rtk_l2_portLimitLearningCnt_set", 's', 10827, 516, 1 },
+	[RT_L2_LIMACT_SET] = { "rtk_l2_portLimitLearningCntAction_set", 's', 10828, 516, 1 },
+	[RT_L2_FLUSH_SET] = { "rtk_l2_flushLinkDownPortAddrEnable_set", 's', 10820, 516, 1 },
 	[RT_MACFORCE_SET] = { "rtk_port_macForceAbility_set", 's', 11445, 260, 0 },
 	[RT_MACFORCE_ST_SET] = { "rtk_port_macForceAbilityState_set", 's', 11446, 260, 0 },
 	/* only the two laser pin writes stock startup makes (boot.c) */

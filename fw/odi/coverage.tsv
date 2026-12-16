@@ -530,6 +530,7 @@ both	odi	dropbear port	a	ssh.port	-	-	-	-	-	-	new firmware
 both	odi	dropbear authorized_keys	a	ssh.authorized_keys	-	-	-	-	-	-	new firmware
 both	odi	default route for management	a	management.gateway	-	-	-	-	-	-	new firmware
 both	odi	storm-control re-assert loop (examples rc.local)	a	switch.enforce_storm_control	-	-	-	-	-	-	Calix case
+2c3	odi	MAC table re-assert (pf_rtk.ko writes the OLT ageing and limit to the chip)	a	switch.enforce_mac_table	-	-	-	-	-	-	the 2IY3 pf_rg.ko sends them to the RG software instead
 both	odi	trial guard: health deadline of a new bank	a	system.trial_timeout	-	-	-	-	-	-	new firmware (trial guard)
 both	odi	trial guard: omci_app required for a healthy trial	a	system.trial_omci	-	-	-	-	-	-	new firmware (trial guard)
 both	odi	SNMP agent (v2c, read-only)	a	snmp.enable,snmp.community,snmp.listen,snmp.port,snmp.allowed_sources	-	-	-	-	-	-	new firmware (SNMP)

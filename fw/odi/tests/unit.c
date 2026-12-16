@@ -691,7 +691,9 @@ static void test_rtdrv(void)
 	      rt_calls[RT_RG_INTF_FIND].dir == 'g');
 	for (k = 0; k < RT_NCALLS; k++) {
 		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
-		CHECK(!rt_calls[k].verified); /* until `odi probe` on a stick says otherwise */
+		/* verified from both sticks' binaries: the MAC table calls only */
+		CHECK(rt_calls[k].verified == (k >= RT_L2_AGING_GET && k <= RT_L2_FLUSH_GET) +
+						  (k >= RT_L2_AGING_SET && k <= RT_L2_FLUSH_SET));
 	}
 
 	memset(b, 0xee, sizeof(b));
@@ -1791,6 +1793,21 @@ static void test_apply_l2(void)
 	CHECK(apply_l2(&c1, &c2, &h->rt, null) == 0);
 	CHECK(fake.nsets == 2);
 	CHECK(set_is(1, RT_L2_LIMACT_SET, 0x34, RT_PORT_LAN, 0x30, RT_LIMACT_TRAP, 0, 0));
+
+	/* drift: only keys off their defaults are compared (the fake reads
+	 * 300 s, no limit at 2048, flush on) */
+	cfg_init(&c1);
+	CHECK(l2_drift(&c1, &h->rt.ro) == 0);
+	set1(&c1, "switch.aging", "300", err, sizeof(err));
+	set1(&c1, "switch.flush_on_link_down", "on", err, sizeof(err));
+	CHECK(l2_drift(&c1, &h->rt.ro) == 0);
+	set1(&c1, "switch.aging", "600", err, sizeof(err));
+	set1(&c1, "switch.learning_limit", "64", err, sizeof(err));
+	CHECK(l2_drift(&c1, &h->rt.ro) == 3); /* ageing, count, action */
+	fake_reset();
+	CHECK(apply_l2(cfg_defaults(), &c1, &h->rt, null) == 0);
+	CHECK(fake.nsets == 4); /* ageing, limit, action, flush: no record read */
+	CHECK(fake.ngets == 0);
 
 	/* an unreadable chip maximum is not written */
 	fake_reset();
