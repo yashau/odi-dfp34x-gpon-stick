@@ -653,15 +653,18 @@ printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
 reboot
 run 0 init
 printf '<Config>\n<Value Name="ELAN_MAC_ADDR" Value="00e04c867001"/>\n</Config>\n' >"$T/cfg/lastgood_hs.xml"
-run 0 system backup "$T/bk"
+FAKE_CLOCK_FIXED=1797408000 run 0 system backup "$T/bk"
 has 'backup written to' "$T/out"
+has '^created 2026-12-16T08:00:00Z odi ' "$T/bk"
 has '^odi-backup 1$' "$T/bk"
 has '^file odi.toml ' "$T/bk"
 has '^file dropbear_ed25519_host_key ' "$T/bk"
 has '^file lastgood_hs.xml ' "$T/bk"
 has '^end [0-9a-f]\{32\}$' "$T/bk"
 if [ "$(stat -c %a "$T/bk")" = 600 ]; then ok; else bad "backup not mode 600"; fi
-if "$ODI" system backup >"$T/bk2" 2>"$T/out" && cmp -s "$T/bk" "$T/bk2"; then ok
+# the same clock: the same bytes (the created line and the end checksum too)
+if FAKE_CLOCK_FIXED=1797408000 "$ODI" system backup >"$T/bk2" 2>"$T/out" &&
+	cmp -s "$T/bk" "$T/bk2"; then ok
 else bad "backup on stdout differs"; fi
 # the same files: nothing to change
 run 0 system restore --force "$T/bk"
