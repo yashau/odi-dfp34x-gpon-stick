@@ -18,7 +18,7 @@ read-only output of a running stick.
 
 | | Stock | New |
 |---|---|---|
-| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | 1,417,216 bytes, 1.16 MB free ([sizes](#image-size)) |
+| Rootfs image (LZMA squashfs) | 2,538,400 bytes, 33 KB free | 1,404,928 bytes, 1.17 MB free ([sizes](#image-size)) |
 | Resident processes | configd, omci_app, pondetect, sfpapp, systemd, spppd, boa, udhcpd, dnsmasq, inetd, login | omci_app, dropbear, `odi` daemon, init, console shell |
 | Settings | `lastgood.xml` + `lastgood_hs.xml`, read through configd | `/var/config/odi.toml` |
 | Hardware access from tools | `diag` (1.9 MB) + `librtk.so` (1 MB) per call | direct `getsockopt`/`setsockopt` and `/proc` from a static `odi` |
@@ -228,8 +228,8 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `bin/odi` | 249,560 | CLI, init helper, daemon, `flash` and `nv` shims |
-| new: `bin/dropbearmulti` | 403,164 | key-only SSH ([ssh-firmware.md](ssh-firmware.md)) |
+| new: `bin/odi` | 245,496 | CLI, init helper, daemon, `flash` and `nv` shims |
+| new: `bin/dropbearmulti` | 342,720 | key-only SSH, ed25519 only ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
 
 ## What is dropped
@@ -265,15 +265,15 @@ Partition: 2,572,288 bytes. The trial tree left about 1.5 MB free at 256 KiB
 blocks.
 
 The image `fw/build-image.sh` builds from a stock `r1` dump (128 KiB blocks)
-measures **1,417,216 bytes, 1,155,072 free** (45 % of the partition). Each
+measures **1,404,928 bytes, 1,167,360 free** (45 % of the partition). Each
 part packed on its own:
 
 | Part | Bytes |
 |---|---|
 | Vendor keep set (libraries, OMCI, modules, `/etc` files) | 835,584 |
 | `busybox` (825,788 uncompressed) | 327,680 |
-| `dropbearmulti` (403,164) | 163,840 |
-| `odi` (220,000) | 90,112 |
+| `dropbearmulti` (342,720; 403,164 and 163,840 with RSA and DH group14) | 143,360 |
+| `odi` (245,496) | 98,304 |
 | `fw/image/root` + keys | 4,096 |
 
 The free space is smaller than the trial tree's because the static BusyBox
@@ -286,7 +286,7 @@ life of the mount, so its fixed cost is four blocks: 1 MiB at the stock
 256 KiB, 512 KiB at 128 KiB, and 4 MiB with the 1 MiB blocks that
 [tools/build-rootfs.sh](../tools/build-rootfs.sh) and the SSH firmware
 currently use. Smaller blocks also mean less to decompress per page fault. The
-128 KiB image still leaves 1.16 MB free. Realtek's LZMA squashfs may differ
+128 KiB image still leaves 1.17 MB free. Realtek's LZMA squashfs may differ
 from mainline here; the live SSH-image stick shows 8 MB of unreclaimable slab,
 and comparing it with the stock bank settles it
 ([Verify](#verify-on-a-stick)).
@@ -456,9 +456,12 @@ In order:
    (decided: `br0` only for now).
 9. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
    multicast lookup-miss flooding on ports 0 and 2, PON LED spec.
-10. **OMCI.** Copy `omci_mib.cfg` and `omci_custom_opt.conf` to `/var/config`
-   only if they differ (the stock copy rewrites JFFS2 on every boot), and
-   keep a copy whose `DEBUG_MODE` is non-zero, as `runomci.sh` does; then
+10. **OMCI.** Write `/var/config/omci_custom_opt.conf` from
+   `omci.feature_options` and `/var/config/omci_mib.cfg` as the image's file
+   plus the `omci.mib_cfg` lines, only if they differ (the stock copy
+   rewrites JFFS2 on every boot), and keep a copy whose `DEBUG_MODE` is
+   non-zero, as `runomci.sh` does (`config apply` of an omci key rewrites
+   them the same way before it restarts `omci_app`); then
    start `omci_app` with arguments rendered from the config (`-t bridge`
    always; `-m disable` unless TR-069 over OMCI is wanted).
 11. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
@@ -596,6 +599,7 @@ hw_serial = ""             # HW_SERIAL_NO (flash get)
 onu_model = "IGD"          # GPON_ONU_MODEL
 hw_version = "RTL960x"     # HW_HWVER
 vendor_product_code = 15   # OMCI_VENDOR_PRODUCT_CODE
+manufacturer = "Realtek"   # HW_CWMP_MANUFACTURER (flash get)
 mac = "auto"               # ELAN_MAC_ADDR; "auto" = the stick's own (reboot + confirm)
 mac_key = "auto"           # MAC_KEY; changes with mac, under --confirm only (secret)
 
@@ -609,6 +613,11 @@ mac_filter_mc = false      # -pon_mac_filter_mc
 log = "off"                # off|raw|parsed|both|time|console -> -f
 log_mask = "0"             # -f's mask
 debug = "err"              # -d (stock OMCI_DBGLVL 0 = err)
+wan_qos_queues = 1         # OMCI_WAN_QOS_QUEUE_NUM (flash get), 1-8
+port_remapping = "00,01,00,00"  # PORT_REMAPPING (flash get)
+fake_ok = 1                # OMCI_FAKE_OK (flash get); effect unverified
+feature_options = ["bdp:00000080=3", "me:00100000=c"]  # omci_custom_opt.conf, 0-16
+mib_cfg = []               # lines appended to omci_mib.cfg, 0-32
 custom = { bdp = 136, rdp = 0, mcast = 0, me = 36928 }   # -cb -cr -cmc -cme
 
 [vlan]                     # omci restart
@@ -626,7 +635,7 @@ gateway = ""               # optional, for NTP/syslog
 
 [ssh]
 port = 22                  # reboot + confirm
-authorized_keys = []       # live + confirm; added to the baked-in keys
+authorized_keys = []       # live + confirm; added to the baked-in keys; ssh-ed25519 only
 
 [switch]                   # live
 storm_control = { broadcast = 1000, unknown_unicast = 1000, unknown_multicast = 1000, multicast = 0, unit = "pps", ports = ["lan", "pon"] }
@@ -710,9 +719,12 @@ calls above. v1 = exposed in the first release.
 | `omci.custom.*` | `OMCI_CUSTOM_BDP/RDP/MCAST/ME` | `-cb -cr -cmc -cme` | omci | yes |
 | `omci.veip_slot` | `OMCI_VEIP_SLOT_ID` | `-slot_veip` | omci | yes |
 | `omci.mac_filter_mc` | `igmp_gpon.conf` `gponMacFilterMc` | `-pon_mac_filter_mc` | omci | yes |
-| `omci.wan_qos_queues` | `OMCI_WAN_QOS_QUEUE_NUM` | `flash get` | omci | no |
-| `omci.port_remapping` | `PORT_REMAPPING` | `flash get` | omci | no |
-| `omci.fake_ok` | `OMCI_FAKE_OK` | `flash get` | omci | no |
+| `identity.manufacturer` | `HW_CWMP_MANUFACTURER` | `flash get` (hsq plugin) | omci | yes |
+| `omci.wan_qos_queues` | `OMCI_WAN_QOS_QUEUE_NUM` | `flash get` | omci | yes |
+| `omci.port_remapping` | `PORT_REMAPPING` | `flash get` | omci | yes |
+| `omci.fake_ok` | `OMCI_FAKE_OK` | `flash get` | omci | yes |
+| `omci.feature_options` | `omci_custom_opt.conf` | rendered to `/var/config` | omci | yes |
+| `omci.mib_cfg` | `omci_mib.cfg` | appended to the image's file in `/var/config` | omci | yes |
 | `omci.tr069` | `DUAL_MGMT_MODE` | `-m`, `rtk_tr142.ko` | omci | no |
 | `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | omci | yes |
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
@@ -744,6 +756,9 @@ Not exposed at all: everything WAN, DHCP, DNS, PPP, NAT, firewall, Wi-Fi, VoIP,
 TR-069 ACS, web users, EPON.
 
 ## CLI
+
+Every command and key, generated from `odi` itself:
+[odi-reference.md](odi-reference.md).
 
 ```
 odi show [status|identity|pon|optics|omci]
@@ -1271,6 +1286,27 @@ with the probe. When everything matches, the calls can be marked
 `verified = 1` in `fw/odi/src/rtdrv.c` and the `[unverified]` tags go away.
 Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
 
+### OMCI options
+
+On the custom firmware, with the PON in O5. Each step restarts `omci_app`,
+which drops the PON session for a few seconds: ask the owner first.
+
+1. `odi show omci` lists the feature options, the `omci_mib.cfg` line count
+   and the flash answers; `flash all` prints the same `PORT_REMAPPING`,
+   `OMCI_WAN_QOS_QUEUE_NUM`, `OMCI_FAKE_OK` and `HW_CWMP_MANUFACTURER`.
+2. `cat /var/config/omci_custom_opt.conf`: the two stock lines
+   (`0 00000080 3`, `3 00100000 c`). After `omci_app` starts, `lsmod`
+   shows `me_00100000` loaded, as on stock.
+3. `odi set omci.mib_cfg '! 277 65280 0x01 0x0ccc 0x0ccc 0x0000 0x0000
+   0x8000000f 0x8000 0x01 0x0000 0x00000000 0x0000 0x0000 0x0 0x00ff 0x09
+   0x00'` (the first line of the stock file), `odi config apply --yes`: the
+   line is at the end of `/var/config/omci_mib.cfg`, the PON returns to O5,
+   and the kernel log has no `fail to parse mib cfg`. `odi unset
+   omci.mib_cfg` and apply again.
+4. **`omci.fake_ok` is unverified**: with the OMCI log on (`omci.log =
+   "parsed"`), compare a provisioning with `fake_ok = 1` and `0` and report
+   which requests are answered differently.
+
 ### 2.5G host link (SerDes trial)
 
 This one **changes** the stick: it tries the `LAN_SDS_MODE` values that may
@@ -1529,7 +1565,11 @@ Settled by the owner:
    comes back and the stick reboots.
 7. **First SSH access**: `authorized_keys` are baked into the image at build
    time, and keys from `odi.toml` are added to them. Key-only, never
-   passwords.
+   passwords, and ed25519 only: dropbear is built without RSA, DSS, ECDSA and
+   the finite-field DH groups, which saves about 20 KiB of image and leaves
+   key exchange to curve25519 and the post-quantum hybrids mlkem768x25519 and
+   sntrup761x25519. `fw/build-image.sh` and `ssh.authorized_keys` refuse other
+   key types.
 8. **Testing is done by others.** This repository only builds; someone else
    runs things on a real stick, so [Testing on a stick](#testing-on-a-stick)
    must be enough on its own.
@@ -1556,6 +1596,12 @@ Settled by the coordinator (technical):
     comes once its layout is verified on a stick (Todo above; `odi probe`
     captures it).
 15. **Storm control covers the LAN and PON ports only.**
+16. **`odi system firmware install` takes only images built here, with no
+    override.** An image without a valid manifest for this device is refused
+    before anything is written, so a 2C3 image, a truncated file or a stock
+    backup never reaches the flash ([Firmware upgrade](#firmware-upgrade)).
+    The way back to stock is the older odi firmware (from before manifests)
+    or the bootloader.
 
 ## Building
 

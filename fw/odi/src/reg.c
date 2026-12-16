@@ -178,28 +178,117 @@ int chk_ipv4_or_empty(const char *s, char *m, size_t cap)
 	return msg(m, cap, "must be an IPv4 address or empty");
 }
 
-/* One authorized_keys line: "<type> <base64> [comment]", no options. */
+/* One authorized_keys line: "ssh-ed25519 <base64> [comment]", no options.
+ * dropbear is built with ed25519 keys only (fw/dropbear/localoptions.h). */
 int chk_ssh_key(const char *s, char *m, size_t cap)
 {
-	static const char *const types[] = { "ssh-ed25519 ",         "ssh-rsa ",
-					     "ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ",
-					     "ecdsa-sha2-nistp521 ", NULL };
+	static const char type[] = "ssh-ed25519 ";
 	const char *b;
-	int k, n = 0;
+	int n = 0;
 
 	if (chk_printable(s, m, cap))
 		return -1;
-	for (k = 0; types[k]; k++)
-		if (!strncmp(s, types[k], strlen(types[k])))
-			break;
-	if (!types[k])
-		return msg(m, cap, "must start with ssh-ed25519, ssh-rsa or ecdsa-sha2-nistp*");
-	for (b = s + strlen(types[k]); *b && *b != ' '; b++, n++)
+	if (strncmp(s, type, strlen(type)))
+		return msg(m, cap, "must start with ssh-ed25519 (dropbear takes ed25519 keys only)");
+	for (b = s + strlen(type); *b && *b != ' '; b++, n++)
 		if (!((*b >= 'A' && *b <= 'Z') || (*b >= 'a' && *b <= 'z') ||
 		      (*b >= '0' && *b <= '9') || *b == '+' || *b == '/' || *b == '='))
 			return msg(m, cap, "the key body is not base64");
 	if (n < 16)
 		return msg(m, cap, "the key body is missing or too short");
+	return 0;
+}
+
+/* PORT_REMAPPING: four hex bytes, "00,01,00,00". */
+int chk_port_remap(const char *s, char *m, size_t cap)
+{
+	int k;
+
+	if (strlen(s) != 11)
+		return msg(m, cap, "must be four hex bytes, e.g. 00,01,00,00");
+	for (k = 0; k < 11; k++)
+		if (k % 3 == 2 ? s[k] != ',' : !ishex((unsigned char)s[k]))
+			return msg(m, cap, "must be four hex bytes, e.g. 00,01,00,00");
+	return 0;
+}
+
+const char *const en_feature_module[] = { "bdp", "rdp", "mc", "me", NULL };
+
+/* omci.feature_options item: "<bdp|rdp|mc|me>:<8 hex digits>=<1-8 hex
+ * digits>", one omci_custom_opt.conf line (module, feature, option). */
+int chk_feature_opt(const char *s, char *m, size_t cap)
+{
+	static const char form[] = "must be <bdp|rdp|mc|me>:<8 hex digits>=<hex option>, "
+				   "e.g. bdp:00000080=3";
+	const char *c = strchr(s, ':');
+	char mod[4];
+	int k;
+
+	if (!c || c - s > 3)
+		return msg(m, cap, form);
+	memcpy(mod, s, (size_t)(c - s));
+	mod[c - s] = 0;
+	if (enum_index(en_feature_module, mod) < 0)
+		return msg(m, cap, form);
+	for (k = 1; k <= 8; k++)
+		if (!ishex((unsigned char)c[k]))
+			return msg(m, cap, form);
+	if (c[9] != '=' || !c[10] || strlen(c + 10) > 8)
+		return msg(m, cap, form);
+	for (k = 10; c[k]; k++)
+		if (!ishex((unsigned char)c[k]))
+			return msg(m, cap, form);
+	return 0;
+}
+
+static int is_num(const char *s, size_t n)
+{
+	size_t k = 0;
+
+	if (n > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+		for (k = 2; k < n; k++)
+			if (!ishex((unsigned char)s[k]))
+				return 0;
+		return 1;
+	}
+	for (; k < n; k++)
+		if (s[k] < '0' || s[k] > '9')
+			return 0;
+	return n > 0;
+}
+
+/* omci.mib_cfg item: one omci_mib.cfg line as omci_app's parser
+ * (omci_mib_cfg_parse_line) reads it: an optional token of '!'/'^'
+ * flags, the ME class id and the entity id (decimal or 0x hex), then
+ * the attribute values. A line it cannot parse stops it loading the
+ * rest of the file, so the two ids are checked here. */
+int chk_mib_line(const char *s, char *m, size_t cap)
+{
+	static const char form[] = "must be [!^] <class id> <entity id> <attribute values...>";
+	int tok = 0, nums = 0;
+
+	if (chk_printable(s, m, cap))
+		return -1;
+	while (*s) {
+		size_t n;
+
+		while (*s == ' ')
+			s++;
+		if (!*s)
+			break;
+		n = strcspn(s, " ");
+		if (tok == 0 && strspn(s, "!^") == n) {
+			/* the flags token */
+		} else if (nums < 2) {
+			if (!is_num(s, n))
+				return msg(m, cap, form);
+			nums++;
+		}
+		tok++;
+		s += n;
+	}
+	if (nums < 2)
+		return msg(m, cap, form);
 	return 0;
 }
 
@@ -261,6 +350,8 @@ const struct key reg_keys[] = {
 	  "HW_HWVER (stock default RTL960x)"),
 	I("identity.vendor_product_code", AC_OMCI, BK_OMCI, 0, 0, 65535, "15",
 	  "OMCI_VENDOR_PRODUCT_CODE (stock default 15)"),
+	S("identity.manufacturer", AC_OMCI, BK_OMCI, 0, 63, chk_printable, "\"Realtek\"",
+	  "HW_CWMP_MANUFACTURER (stock default Realtek)"),
 	S("identity.mac", AC_REBOOT, BK_BOOT, KF_CONFIRM, 17, chk_mac, "\"auto\"",
 	  "ELAN_MAC_ADDR; \"auto\" = the stick's own. Change with mac_key, under --confirm"),
 	S("identity.mac_key", AC_REBOOT, BK_BOOT, KF_CONFIRM | KF_SECRET, 64, chk_mac_key,
@@ -280,6 +371,17 @@ const struct key reg_keys[] = {
 	  "omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted"),
 	E("omci.debug", AC_OMCI, BK_OMCI, 0, en_omci_debug, "\"err\"",
 	  "omci_app -d (stock OMCI_DBGLVL 0 = err)"),
+	I("omci.wan_qos_queues", AC_OMCI, BK_OMCI, 0, 1, 8, "1",
+	  "OMCI_WAN_QOS_QUEUE_NUM: queues per T-CONT (stock default 1)"),
+	S("omci.port_remapping", AC_OMCI, BK_OMCI, 0, 11, chk_port_remap, "\"00,01,00,00\"",
+	  "PORT_REMAPPING: UNI port remapping, four hex bytes (stock default)"),
+	I("omci.fake_ok", AC_OMCI, BK_OMCI, 0, 0, 65535, "1",
+	  "OMCI_FAKE_OK (stock default 1; effect unverified)"),
+	L("omci.feature_options", AC_OMCI, BK_OMCI, 0, 0, 16, 21, chk_feature_opt,
+	  "[\"bdp:00000080=3\", \"me:00100000=c\"]",
+	  "omci_custom_opt.conf: <bdp|rdp|mc|me>:<feature>=<option> (stock: these two)"),
+	L("omci.mib_cfg", AC_OMCI, BK_OMCI, 0, 0, 32, 160, chk_mib_line, "[]",
+	  "lines appended to the image's omci_mib.cfg"),
 	I("omci.custom.bdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "136", "omci_app -cb"),
 	I("omci.custom.rdp", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cr"),
 	I("omci.custom.mcast", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "0", "omci_app -cmc"),
