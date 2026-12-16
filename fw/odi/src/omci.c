@@ -92,12 +92,11 @@ size_t omci_render_opt(const struct cfg *c, char *buf, size_t cap)
 	return o;
 }
 
-size_t omci_render_mib(const struct cfg *c, const char *base, size_t blen, char *buf,
-		       size_t cap)
+size_t omci_render_mib(const struct cfg *c, char *buf, size_t blen, size_t cap)
 {
 	static const char hdr[] = "# odi: omci.mib_cfg from odi.toml\n";
 	int k = K("omci.mib_cfg");
-	size_t o = cat(buf, cap, 0, base, blen);
+	size_t o = blen < cap ? blen : (size_t)-1;
 	unsigned i;
 
 	if (!cfg_list_n(c, k))
