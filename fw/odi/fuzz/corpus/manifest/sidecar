@@ -1,0 +1,10 @@
+# odi image manifest
+device = "dfp-34x-2iy3"
+version = "v1.2-3-gabcdef0"
+commit = "0123456789abcdef0123456789abcdef01234567"
+build_time = 1765000000
+payload_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+image_size = 40000
+image_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+partition_size = 65536
+padded_md5 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

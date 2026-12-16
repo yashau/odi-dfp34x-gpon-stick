@@ -105,7 +105,8 @@ int snmp_oid_dec(const uint8_t *p, size_t len, struct snmp_oid *o)
 		if (p[k] == 0x80)
 			return -1; /* non-minimal sub-identifier */
 		do {
-			if (k >= len || ++nb > 5 || (nb == 5 && v > 0x1ffffff))
+			nb++;
+			if (k >= len || nb > 5 || (nb == 5 && v > 0x1ffffff))
 				return -1;
 			v = v << 7 | (p[k] & 0x7f);
 		} while (p[k++] & 0x80);
@@ -127,8 +128,7 @@ static int dec_val(uint8_t t, const uint8_t *p, size_t n, struct snmp_val *v)
 	memset(v, 0, sizeof(*v));
 	v->type = t;
 	switch (t) {
-	case SNMP_INTEGER:
-		return dec_int(p, n, 4, &v->i);
+	case SNMP_INTEGER: return dec_int(p, n, 4, &v->i);
 	case SNMP_OCTETS:
 	case SNMP_OID:
 		if (t == SNMP_OID) {
@@ -146,17 +146,14 @@ static int dec_val(uint8_t t, const uint8_t *p, size_t n, struct snmp_val *v)
 		return n == 4 ? 0 : -1;
 	case SNMP_COUNTER32:
 	case SNMP_GAUGE32:
-	case SNMP_TIMETICKS:
-		return dec_uint(p, n, 32, &v->u);
-	case SNMP_COUNTER64:
-		return dec_uint(p, n, 64, &v->u);
+	case SNMP_TIMETICKS: return dec_uint(p, n, 32, &v->u);
+	case SNMP_COUNTER64: return dec_uint(p, n, 64, &v->u);
 	case SNMP_NULL:
 	case SNMP_NOSUCHOBJECT:
 	case SNMP_NOSUCHINSTANCE:
-	case SNMP_ENDOFMIBVIEW:
-		return n == 0 ? 0 : -1;
+	case SNMP_ENDOFMIBVIEW: return n == 0 ? 0 : -1;
+	default: return -1;
 	}
-	return -1;
 }
 
 int snmp_parse(const uint8_t *buf, size_t len, struct snmp_msg *m)
@@ -259,12 +256,15 @@ void snmp_enc_close(struct snmp_enc *e, size_t start)
 	if (e->err)
 		return;
 	hl = len < 0x80 ? 1 : len < 0x100 ? 2 : 3;
-	if (hl == 1)
+	if (hl == 1) {
 		p[1] = (uint8_t)len;
-	else if (hl == 2)
-		p[1] = 0x81, p[2] = (uint8_t)len;
-	else
-		p[2] = (uint8_t)(len >> 8), p[3] = (uint8_t)len;
+	} else if (hl == 2) {
+		p[1] = 0x81;
+		p[2] = (uint8_t)len;
+	} else {
+		p[2] = (uint8_t)(len >> 8);
+		p[3] = (uint8_t)len;
+	}
 	if (hl < 3) {
 		memmove(p + 1 + hl, p + 4, len);
 		e->pos -= 3 - hl;
@@ -281,26 +281,33 @@ static void prim(struct snmp_enc *e, uint8_t tag, const uint8_t *c, size_t n)
 	if (!(p = room(e, hl + n)))
 		return;
 	p[0] = tag;
-	if (hl == 2)
+	if (hl == 2) {
 		p[1] = (uint8_t)n;
-	else if (hl == 3)
-		p[1] = 0x81, p[2] = (uint8_t)n;
-	else
-		p[1] = 0x82, p[2] = (uint8_t)(n >> 8), p[3] = (uint8_t)n;
+	} else if (hl == 3) {
+		p[1] = 0x81;
+		p[2] = (uint8_t)n;
+	} else {
+		p[1] = 0x82;
+		p[2] = (uint8_t)(n >> 8);
+		p[3] = (uint8_t)n;
+	}
 	if (n)
 		memcpy(p + hl, c, n);
 }
 
 void snmp_enc_int(struct snmp_enc *e, uint8_t tag, int64_t v)
 {
-	uint8_t c[8];
+	uint64_t u = (uint64_t)v; /* two's complement, shifted without sign */
+	/* The loop sets all 8 bytes; the initialiser is for GCC's analyzer,
+	 * which loses the loop's bound (use-of-uninitialized-value). */
+	uint8_t c[8] = { 0 };
 	int n = 8;
 
-	for (int k = 7; k >= 0; k--, v >>= 8)
-		c[k] = (uint8_t)v;
+	for (int k = 7; k >= 0; k--, u >>= 8)
+		c[k] = (uint8_t)u;
 	/* drop redundant sign bytes */
-	while (n > 1 && ((c[8 - n] == 0 && !(c[9 - n] & 0x80)) ||
-			 (c[8 - n] == 0xff && (c[9 - n] & 0x80))))
+	while (n > 1 &&
+	       ((c[8 - n] == 0 && !(c[9 - n] & 0x80)) || (c[8 - n] == 0xff && (c[9 - n] & 0x80))))
 		n--;
 	prim(e, tag, c + 8 - n, (size_t)n);
 }
@@ -349,15 +356,11 @@ void snmp_enc_oid(struct snmp_enc *e, const struct snmp_oid *o)
 void snmp_enc_val(struct snmp_enc *e, const struct snmp_val *v)
 {
 	switch (v->type) {
-	case SNMP_INTEGER:
-		snmp_enc_int(e, v->type, v->i);
-		break;
+	case SNMP_INTEGER: snmp_enc_int(e, v->type, v->i); break;
 	case SNMP_COUNTER32:
 	case SNMP_GAUGE32:
 	case SNMP_TIMETICKS:
-	case SNMP_COUNTER64:
-		snmp_enc_uint(e, v->type, v->u);
-		break;
+	case SNMP_COUNTER64: snmp_enc_uint(e, v->type, v->u); break;
 	case SNMP_OID:
 		if (v->o)
 			snmp_enc_oid(e, v->o);
@@ -365,12 +368,8 @@ void snmp_enc_val(struct snmp_enc *e, const struct snmp_val *v)
 			snmp_enc_bytes(e, SNMP_OID, v->s, v->len);
 		break;
 	case SNMP_OCTETS:
-	case SNMP_IPADDR:
-		snmp_enc_bytes(e, v->type, v->s, v->len);
-		break;
-	default: /* NULL and the exceptions: empty */
-		snmp_enc_bytes(e, v->type, NULL, 0);
-		break;
+	case SNMP_IPADDR: snmp_enc_bytes(e, v->type, v->s, v->len); break;
+	default: /* NULL and the exceptions: empty */ snmp_enc_bytes(e, v->type, NULL, 0); break;
 	}
 }
 
@@ -405,7 +404,7 @@ void snmp_enc_head(struct snmp_enc *e, struct snmp_hdr *h, const void *comm, siz
 	h->list = snmp_enc_open(e, SNMP_SEQ);
 }
 
-size_t snmp_enc_tail(struct snmp_enc *e, struct snmp_hdr *h)
+size_t snmp_enc_tail(struct snmp_enc *e, const struct snmp_hdr *h)
 {
 	snmp_enc_close(e, h->list);
 	snmp_enc_close(e, h->pdu);

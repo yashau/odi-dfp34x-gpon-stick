@@ -27,6 +27,111 @@ jobs:
         run: actionlint
       - name: Python tools compile
         run: python -m py_compile tools/*.py
+      - name: C formatting (clang-format)
+        run: make -C fw/odi format-check
+
+  # The lint image (fw/lint/: host compilers, analysers, sanitizers,
+  # fuzzers) is cached like the builder image, keyed on its tag: a hash of
+  # fw/lint/. The odi-* jobs below restore it from this cache.
+  lint-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.image.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lint image tag
+        id: image
+        run: echo "tag=$(sh fw/lint.sh tag)" >> "$GITHUB_OUTPUT"
+      - name: Look up lint image
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint.tar.zst
+          key: ${{ steps.image.outputs.tag }}
+          lookup-only: true
+      - name: Build lint image
+        if: steps.restore.outputs.cache-hit != 'true'
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        run: |
+          sh fw/lint.sh image
+          docker save "$IMAGE" | zstd -T0 -3 -o "$RUNNER_TEMP/lint.tar.zst"
+          ls -l "$RUNNER_TEMP/lint.tar.zst"
+      - name: Save lint image
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint.tar.zst
+          key: ${{ steps.image.outputs.tag }}
+
+  # fw/odi's checks, one job each so they run in parallel; every one fails
+  # on any finding. Locally: sh fw/lint.sh <targets> (fw/README.md).
+  odi:
+    needs: lint-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: static
+            targets: analyze tidy scan cppcheck
+          - check: sanitize
+            targets: sanitize
+          - check: fuzz
+            targets: fuzz-ci
+          - check: coverage
+            targets: cov
+    name: odi (${{ matrix.check }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore lint image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/lint.tar.zst
+          key: ${{ needs.lint-image.outputs.tag }}
+          fail-on-cache-miss: true
+      - name: Load lint image
+        run: zstd -dc "$RUNNER_TEMP/lint.tar.zst" | docker load
+      - name: make ${{ matrix.targets }}
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          # TARGETS is a word list: split on purpose.
+          # shellcheck disable=SC2086
+          sh fw/lint.sh -j"$(nproc)" $TARGETS
+      - name: Summary
+        if: always()
+        run: |
+          for f in fw/odi/build/cov/summary.txt fw/odi/build/fuzz/summary.txt; do
+            [ -f "$f" ] || continue
+            { echo '```'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Upload coverage report
+        if: matrix.check == 'coverage'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: odi-coverage
+          path: |
+            fw/odi/build/cov/report.txt
+            fw/odi/build/cov/summary.txt
+            fw/odi/build/cov/html/
+          retention-days: 14
+      - name: Upload fuzz logs and crashes
+        if: matrix.check == 'fuzz' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: odi-fuzz
+          path: |
+            fw/odi/build/fuzz/*.log
+            fw/odi/build/fuzz/summary.txt
+            fw/odi/build/fuzz/crash-*
+            fw/odi/build/fuzz/leak-*
+            fw/odi/build/fuzz/timeout-*
+            fw/odi/build/fuzz/oom-*
+          if-no-files-found: ignore
+          retention-days: 14
 
   firmware:
     runs-on: ubuntu-24.04

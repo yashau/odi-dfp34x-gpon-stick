@@ -1,0 +1,26 @@
+<Config_Information_File_8671>
+<Dir Name="MIB_TABLE">
+	<Value Name="GPON_PLOAM_PASSWD" Value="pw&lt;&gt;&quot;&apos;"/>
+	<Value Name="LOID" Value="user"/>
+	<Value Name="LOID_PASSWD" Value="secret"/>
+	<Value Name="LOID_OLD" Value="old"/>
+	<Value Name="LOID_PASSWD_OLD" Value="oldpw"/>
+	<Value Name="OMCI_OLT_MODE" Value="1"/>
+	<Value Name="OMCI_SW_VER1" Value="V1R007C00S001"/>
+	<Value Name="OMCI_SW_VER2" Value="V1R007C00S001"/>
+	<Value Name="OMCC_VER" Value="134"/>
+	<Value Name="OMCI_TM_OPT" Value="2"/>
+	<Value Name="OMCI_LOGFILE" Value="7"/>
+	<Value Name="OMCI_LOGFILE_MASK" Value="0"/>
+	<Value Name="OMCI_DBGLVL" Value="3"/>
+	<Value Name="VLAN_CFG_TYPE" Value="1"/>
+	<Value Name="VLAN_MANU_MODE" Value="1"/>
+	<Value Name="VLAN_MANU_TAG_VID" Value="100"/>
+	<Value Name="VLAN_MANU_TAG_PRI" Value="0"/>
+	<Value Name="LAN_IP_ADDR" Value="10.0.2.1"/>
+	<Value Name="LAN_SUBNET" Value="255.255.255.0"/>
+	<Dir Name="CHAIN">
+		<Value Name="LOID" Value="chained"/>
+	</Dir>
+</Dir>
+</Config_Information_File_8671>

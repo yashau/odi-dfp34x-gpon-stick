@@ -6,6 +6,6 @@
 #include <stdio.h>
 
 /* usage: the CLI's usage text, "usage:\n" then one command per line. */
-int odi_reference(const char *usage, FILE *out);
+int odi_reference(const char *usage, FILE *o);
 
 #endif

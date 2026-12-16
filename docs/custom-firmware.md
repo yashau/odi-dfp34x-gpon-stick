@@ -1434,12 +1434,6 @@ Settled by the coordinator (technical):
     comes once its layout is verified on a stick (Todo above; `odi probe`
     captures it).
 13. **Storm control covers the LAN and PON ports only.**
-14. **`odi system firmware install` takes only images built here, with no
-    override.** An image without a valid manifest for this device is refused
-    before anything is written, so a 2C3 image, a truncated file or a stock
-    backup never reaches the flash ([Firmware upgrade](#firmware-upgrade)).
-    The way back to stock is the older odi firmware (from before manifests)
-    or the bootloader.
 
 ## Building
 

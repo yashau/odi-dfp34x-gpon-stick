@@ -2,7 +2,9 @@
 #include "fw.h"
 
 #include <ctype.h>
+#include <stdarg.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -11,15 +13,22 @@
 #include "guard.h"
 #include "md5.h"
 #include "show.h"
+#include "util.h"
 
 #define BLK_MAX 0x10000 /* largest erase block handled (SPI NOR: 4K or 64K) */
 
 static uint8_t blk[BLK_MAX], blk2[BLK_MAX];
 
-static int fail(FILE *o, const char *fmt, const char *a)
+static int fail(FILE *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+static int fail(FILE *o, const char *fmt, ...)
 {
+	va_list ap;
+
 	fputs("odi: ", o);
-	fprintf(o, fmt, a);
+	va_start(ap, fmt);
+	vfprintf(o, fmt, ap);
+	va_end(ap);
 	fputc('\n', o);
 	return 1;
 }
@@ -38,10 +47,11 @@ int fw_banks(const struct hw_ro *h, struct banks *b, char *err, size_t cap)
 	}
 	mtd[n] = 0;
 	for (line = mtd; line; line = (p = strchr(line, '\n')) ? p + 1 : NULL) {
+		unsigned long size;
+		const char *nm;
 		int idx;
-		char *nm;
 
-		if (sscanf(line, "mtd%d:", &idx) != 1 || !(nm = strchr(line, '"')))
+		if (mtd_line(line, &idx, &size, &nm))
 			continue;
 		for (k = 0; k < 4; k++)
 			if (!strncmp(nm, names[k], strlen(names[k])))
@@ -57,7 +67,7 @@ int fw_banks(const struct hw_ro *h, struct banks *b, char *err, size_t cap)
 	}
 	cmd[n] = 0;
 	if ((p = strstr(cmd, "root=31:")))
-		root = atoi(p + 8);
+		root = (int)str_num(p + 8, -1, INT_MAX);
 	if (root == b->rmtd[0])
 		b->running = 0;
 	else if (root == b->rmtd[1])
@@ -148,9 +158,10 @@ static int all_of(const char *s, size_t min, size_t max, const char *set)
 /* key = "string" or key = integer, one per line; '#' comments. */
 int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *err, size_t cap)
 {
-	static const char *const keys[] = { "device", "version", "commit", "build_time",
-					    "payload_sha256", "image_size", "image_sha256",
-					    "partition_size", "padded_md5", NULL };
+	static const char *const keys[] = {
+		"device",     "version",      "commit",         "build_time", "payload_sha256",
+		"image_size", "image_sha256", "partition_size", "padded_md5", NULL
+	};
 	char line[256], seen[9] = { 0 }, *v[9] = { 0 }, val[9][80];
 	FILE *f = fopen(path, "r");
 	int ln = 0, k, need = sidecar ? 9 : 5;
@@ -193,7 +204,7 @@ int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *er
 			fclose(f);
 			return -1;
 		}
-		strcpy(val[k], val_s);
+		snprintf(val[k], sizeof(val[k]), "%s", val_s); /* fits: checked above */
 		v[k] = val[k];
 	}
 	fclose(f);
@@ -203,23 +214,24 @@ int fw_manifest_read(const char *path, int sidecar, struct manifest *m, char *er
 			return -1;
 		}
 	if (!all_of(v[0], 1, sizeof(m->device) - 1, "abcdefghijklmnopqrstuvwxyz" DIGITS "-") ||
-	    !all_of(v[1], 1, 64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" DIGITS "._+-") ||
-	    !all_of(v[2], 40, 40, HEX) || !all_of(v[3], 1, 12, DIGITS) ||
-	    !all_of(v[4], 64, 64, HEX) ||
+	    !all_of(v[1], 1, 64,
+		    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" DIGITS "._+-") ||
+	    !all_of(v[2], 40, 40, HEX) || !all_of(v[3], 1, 12, DIGITS) || !all_of(v[4], 64, 64, HEX) ||
 	    (sidecar && (!all_of(v[5], 1, 9, DIGITS) || !all_of(v[6], 64, 64, HEX) ||
 			 !all_of(v[7], 1, 9, DIGITS) || !all_of(v[8], 32, 32, HEX)))) {
 		snprintf(err, cap, "%s: a value is malformed", path);
 		return -1;
 	}
-	strcpy(m->device, v[0]);
-	strcpy(m->version, v[1]);
-	strcpy(m->commit, v[2]);
+	/* the lengths were checked above: these never truncate */
+	snprintf(m->device, sizeof(m->device), "%s", v[0]);
+	snprintf(m->version, sizeof(m->version), "%s", v[1]);
+	snprintf(m->commit, sizeof(m->commit), "%s", v[2]);
 	m->build_time = strtoll(v[3], NULL, 10);
-	strcpy(m->payload, v[4]);
+	snprintf(m->payload, sizeof(m->payload), "%s", v[4]);
 	if (sidecar) {
 		m->image_size = strtoul(v[5], NULL, 10);
 		m->part_size = strtoul(v[7], NULL, 10);
-		strcpy(m->md5, v[8]);
+		snprintf(m->md5, sizeof(m->md5), "%s", v[8]);
 	}
 	return 0;
 }
@@ -265,7 +277,7 @@ static const struct envblob *env_now(const struct hw_ro *h)
 static int nv_set(const struct hw *h, const char *name, int bank, FILE *o)
 {
 	char v[4];
-	char *argv[] = { (char *)ODI_NV_REAL, (char *)"setenv", (char *)name, v, NULL };
+	char *argv[] = { exec_arg(ODI_NV_REAL), exec_arg("setenv"), exec_arg(name), v, NULL };
 	int rc;
 
 	snprintf(v, sizeof(v), "%d", bank);
@@ -317,8 +329,10 @@ int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 		goto out;
 	}
 	if (m->part_size != size || m->image_size > size || !m->image_size) {
-		fprintf(o, "odi: the image (%lu bytes) was built for a %lu-byte partition; mtd%d has "
-			   "%lu bytes; nothing written\n", m->image_size, m->part_size, b.rmtd[t], size);
+		fprintf(o,
+			"odi: the image (%lu bytes) was built for a %lu-byte partition; mtd%d has "
+			"%lu bytes; nothing written\n",
+			m->image_size, m->part_size, b.rmtd[t], size);
 		goto out;
 	}
 	/* Stream: one erase block in, erase, write. */
@@ -380,9 +394,9 @@ int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 		goto bad_bank;
 	}
 	for (off = 0; off < ksize; off += des) {
-		if (lseek(ksrc, (off_t)off, SEEK_SET) < 0 || read_full(ksrc, blk, des) != (long)des ||
-		    h->mtd_erase(h->ctx, kdst, off, des) || lseek(kdst, (off_t)off, SEEK_SET) < 0 ||
-		    write_full(kdst, blk, des)) {
+		if (lseek(ksrc, (off_t)off, SEEK_SET) < 0 ||
+		    read_full(ksrc, blk, des) != (long)des || h->mtd_erase(h->ctx, kdst, off, des) ||
+		    lseek(kdst, (off_t)off, SEEK_SET) < 0 || write_full(kdst, blk, des)) {
 			fprintf(o, "odi: copying the kernel failed at 0x%lx\n", off);
 			goto bad_bank;
 		}
@@ -395,8 +409,10 @@ int fw_install(const struct hw *h, int in_fd, const struct manifest *m, FILE *o)
 
 	if (nv_set(h, "sw_tryactive", t, o))
 		goto bad_bank;
-	fprintf(o, "armed: the next boot tries bank %d once; a power cycle after it returns to "
-		   "bank %d.\nOnce it works: odi system firmware install --commit\n", t, b.running);
+	fprintf(o,
+		"armed: the next boot tries bank %d once; a power cycle after it returns to "
+		"bank %d.\nOnce it works: odi system firmware install --commit\n",
+		t, b.running);
 	rc = 0;
 	goto out;
 bad_bank:
@@ -424,7 +440,7 @@ int fw_commit(const struct hw *h, FILE *o)
 		return fail(o, "%s", err);
 	if (!(env = env_now(&ro)) || !(c = env_get(env, "sw_commit")))
 		return fail(o, "%s", "the U-Boot environment has no sw_commit");
-	if (atoi(c) == b.running) {
+	if (str_num(c, -1, 1) == b.running) {
 		fprintf(o, "bank %d is already committed\n", b.running);
 		return 0;
 	}
@@ -438,8 +454,8 @@ int fw_commit(const struct hw *h, FILE *o)
 
 int fw_status(const struct hw_ro *h, FILE *o)
 {
-	static const char *const vars[] = { "sw_commit", "sw_tryactive", "sw_active",
-					    "sw_version0", "sw_version1", NULL };
+	static const char *const vars[] = { "sw_commit",   "sw_tryactive", "sw_active",
+					    "sw_version0", "sw_version1",  NULL };
 	const struct envblob *env;
 	struct banks b;
 	char err[128];
@@ -457,6 +473,6 @@ int fw_status(const struct hw_ro *h, FILE *o)
 		fprintf(o, "%-12s%s\n", vars[k], v ? v : "-");
 	}
 	if (env_get(env, "sw_commit"))
-		guard_status(h, b.running, atoi(env_get(env, "sw_commit")), o);
+		guard_status(h, b.running, (int)str_num(env_get(env, "sw_commit"), -1, 1), o);
 	return 0;
 }

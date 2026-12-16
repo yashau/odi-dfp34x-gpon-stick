@@ -1,6 +1,7 @@
 /* Host unit tests for odi. Run by `make test` under ASan/UBSan. */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,11 +27,24 @@
 
 static int fails, checks;
 
-#define CHECK(cond) do { checks++; if (!(cond)) { fails++; \
-	fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
-#define CHECK_STR(a, b) do { const char *a_ = (a), *b_ = (b); checks++; \
-	if (!a_ || strcmp(a_, b_)) { fails++; fprintf(stderr, "%s:%d: got \"%s\", want \"%s\"\n", \
-	__FILE__, __LINE__, a_ ? a_ : "(null)", b_); } } while (0)
+#define CHECK(cond)                                                                              \
+	do {                                                                                     \
+		checks++;                                                                        \
+		if (!(cond)) {                                                                   \
+			fails++;                                                                 \
+			fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
+		}                                                                                \
+	} while (0)
+#define CHECK_STR(a, b)                                                                         \
+	do {                                                                                    \
+		const char *a_ = (a), *b_ = (b);                                                \
+		checks++;                                                                       \
+		if (!a_ || strcmp(a_, b_)) {                                                    \
+			fails++;                                                                \
+			fprintf(stderr, "%s:%d: got \"%s\", want \"%s\"\n", __FILE__, __LINE__, \
+				a_ ? a_ : "(null)", b_);                                        \
+		}                                                                               \
+	} while (0)
 
 static struct cfg c1, c2;
 
@@ -50,15 +64,22 @@ static int coll_cb(void *ud, const char *path, const struct tval *v, struct toml
 	(void)e;
 	c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "%s=", path);
 	switch (v->type) {
-	case TV_STR: c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "s:%s;", v->s); break;
-	case TV_INT: c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "i:%lld;", v->i); break;
-	case TV_BOOL: c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "b:%lld;", v->i); break;
+	case TV_STR:
+		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "s:%s;", v->s);
+		break;
+	case TV_INT:
+		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "i:%lld;", v->i);
+		break;
+	case TV_BOOL:
+		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "b:%lld;", v->i);
+		break;
 	case TV_LIST:
 		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "l%u:", v->n);
 		for (i = 0, s = v->s; i < v->n; i++, s += strlen(s) + 1)
 			c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "[%s]", s);
 		c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, ";");
 		break;
+	default: c->o += (size_t)snprintf(c->out + c->o, sizeof(c->out) - c->o, "?;"); break;
 	}
 	return 0;
 }
@@ -99,7 +120,8 @@ static void test_toml(void)
 
 	CHECK_STR(parse("# c\n\na = 1\n[t]\nb = \"x\\ty\\u00e9\" # c\nc = 'lit\\n'\n"
 			"[t.u]\nd = true\ne = [\"p\", 'q',\n  # c\n  \"r\",\n]\n"
-			"f = { g = 0x1F, h.i = -1_000 }\nj . k = false\n", &e),
+			"f = { g = 0x1F, h.i = -1_000 }\nj . k = false\n",
+			&e),
 		  "a=i:1;t.b=s:x\ty\xc3\xa9;t.c=s:lit\\n;t.u.d=b:1;t.u.e=l3:[p][q][r];"
 		  "t.u.f.g=i:31;t.u.f.h.i=i:-1000;t.u.j.k=b:0;");
 	CHECK_STR(parse("x = []\r\ny = 0o17\nz = 0b101\nw = +9223372036854775807\n", &e),
@@ -171,8 +193,10 @@ static void test_registry(void)
 
 			CHECK(strcmp(reg_keys[j].path, kd->path));
 			/* no key may be a table of another */
-			CHECK(!(lj < lk && !strncmp(reg_keys[j].path, kd->path, lj) && kd->path[lj] == '.'));
-			CHECK(!(lk < lj && !strncmp(reg_keys[j].path, kd->path, lk) && reg_keys[j].path[lk] == '.'));
+			CHECK(!(lj < lk && !strncmp(reg_keys[j].path, kd->path, lj) &&
+				kd->path[lj] == '.'));
+			CHECK(!(lk < lj && !strncmp(reg_keys[j].path, kd->path, lk) &&
+				reg_keys[j].path[lk] == '.'));
 		}
 	}
 	/* Defaults are consistent, and survive write -> load. */
@@ -190,16 +214,28 @@ static void test_registry(void)
 		if (ta != tb || strncmp(a, b, ta))
 			for (j = k + 1; j < reg_nkeys; j++)
 				CHECK(strlen(reg_keys[j].path) <= ta ||
-				      strncmp(reg_keys[j].path, a, ta) || reg_keys[j].path[ta] != '.' ||
+				      strncmp(reg_keys[j].path, a, ta) ||
+				      reg_keys[j].path[ta] != '.' ||
 				      strchr(reg_keys[j].path + ta + 1, '.'));
 	}
 }
 
+/* cfg_set_args() takes main()'s argv: writable strings. */
+static char *argdup(char *buf, size_t cap, const char *s)
+{
+	if (strlen(s) >= cap) {
+		fprintf(stderr, "argdup: \"%.20s...\" too long\n", s);
+		abort();
+	}
+	memcpy(buf, s, strlen(s) + 1);
+	return buf;
+}
+
 static int set1(struct cfg *c, const char *key, const char *val, char *err, size_t cap)
 {
-	char *argv[1];
+	char a[2048], *argv[1];
 
-	argv[0] = (char *)val;
+	argv[0] = argdup(a, sizeof(a), val);
 	return cfg_set_args(c, K(key), 1, argv, err, cap);
 }
 
@@ -227,7 +263,8 @@ static void test_validators(void)
 	CHECK(chk_cidr("10.0.0.1/33", m, sizeof(m)) != 0);
 	CHECK(chk_cidr("127.0.0.1/8", m, sizeof(m)) != 0);
 	CHECK(parse_cidr("10.0.2.1/30", &a, &p) == 0 && a == 0x0a000201UL && p == 30);
-	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyBody0123456789 me@host", m, sizeof(m)) == 0);
+	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyBody0123456789 me@host",
+			  m, sizeof(m)) == 0);
 	CHECK(chk_ssh_key("ssh-dss AAAAB3NzaC1kc3MAAACBAP", m, sizeof(m)) != 0);
 	CHECK(chk_ssh_key("ssh-ed25519 short", m, sizeof(m)) != 0);
 	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3Nz!aC1lZDI1NTE5AAAA", m, sizeof(m)) != 0);
@@ -239,17 +276,18 @@ static void test_cfg(void)
 {
 	static char text[CFG_FILE_MAX];
 	char err[256], v[64];
-	char *two[2] = { "lan", "pon" };
-	const char *file =
-		"# a comment\n"
-		"[identity]\n"
-		"gpon_sn = \"ABCD12345678\"\n"
-		"[omci]\n"
-		"wan_qos_queues = 8   # not in v1: kept\n"
-		"custom = { bdp = 200 }\n"
-		"[future]\n"
-		"list = [\"a\", \"b\"]\n";
+	char lan[] = "lan", pon[] = "pon", *two[2];
+	const char *file = "# a comment\n"
+			   "[identity]\n"
+			   "gpon_sn = \"ABCD12345678\"\n"
+			   "[omci]\n"
+			   "wan_qos_queues = 8   # not in v1: kept\n"
+			   "custom = { bdp = 200 }\n"
+			   "[future]\n"
+			   "list = [\"a\", \"b\"]\n";
 
+	two[0] = lan;
+	two[1] = pon;
 	CHECK(cfg_load_text(&c1, file, strlen(file), "odi.toml", NULL, err, sizeof(err)) == 0);
 	CHECK_STR(cfg_str(&c1, K("identity.gpon_sn")), "ABCD12345678");
 	CHECK(cfg_int(&c1, K("omci.custom.bdp")) == 200);
@@ -272,22 +310,28 @@ static void test_cfg(void)
 	CHECK(cfg_load_text(&c2, "[vlan]\nvid = 5000\n", 18, "f", NULL, err, sizeof(err)) < 0);
 	CHECK_STR(err, "f:2: vlan.vid: 5000 is out of range 0..4094");
 	CHECK(cfg_load_text(&c2, "[vlan]\nmode = \"tagged\"\n", 22, "f", NULL, err, sizeof(err)) < 0);
-	CHECK(strstr(err, "f:2: vlan.mode: \"tagged\" is not one of: auto, transparent, pvid") != NULL);
-	CHECK(cfg_load_text(&c2, "vlan.vid = 1\n[vlan]\nvid = 2\n", 27, "f", NULL, err, sizeof(err)) < 0);
+	CHECK(strstr(err, "f:2: vlan.mode: \"tagged\" is not one of: auto, transparent, pvid") !=
+	      NULL);
+	CHECK(cfg_load_text(&c2, "vlan.vid = 1\n[vlan]\nvid = 2\n", 27, "f", NULL, err,
+			    sizeof(err)) < 0);
 	CHECK_STR(err, "f:3: vlan.vid is defined twice");
 	CHECK(cfg_load_text(&c2, "[vlan]\nvid.x = 2\n", 17, "f", NULL, err, sizeof(err)) < 0);
 	CHECK(strstr(err, "conflicts with vlan.vid") != NULL);
-	CHECK(cfg_load_text(&c2, "[switch]\nstorm_control = 5\n", 27, "f", NULL, err, sizeof(err)) < 0);
+	CHECK(cfg_load_text(&c2, "[switch]\nstorm_control = 5\n", 27, "f", NULL, err, sizeof(err)) <
+	      0);
 	CHECK(strstr(err, "conflicts with") != NULL);
-	CHECK(cfg_load_text(&c2, "[omci]\nsw_version = [\"a\"]\n", 26, "f", NULL, err, sizeof(err)) < 0);
+	CHECK(cfg_load_text(&c2, "[omci]\nsw_version = [\"a\"]\n", 26, "f", NULL, err, sizeof(err)) <
+	      0);
 	CHECK(strstr(err, "needs exactly 2 items") != NULL);
 
 	/* Command-line values. */
 	cfg_init(&c2);
-	CHECK(set1(&c2, "vlan.vid", "0x10", err, sizeof(err)) == 0 && cfg_int(&c2, K("vlan.vid")) == 16);
+	CHECK(set1(&c2, "vlan.vid", "0x10", err, sizeof(err)) == 0 &&
+	      cfg_int(&c2, K("vlan.vid")) == 16);
 	CHECK(set1(&c2, "vlan.vid", "abc", err, sizeof(err)) != 0);
 	CHECK(set1(&c2, "pon.cdr_reset", "yes", err, sizeof(err)) != 0);
-	CHECK(set1(&c2, "pon.cdr_reset", "false", err, sizeof(err)) == 0 && !cfg_int(&c2, K("pon.cdr_reset")));
+	CHECK(set1(&c2, "pon.cdr_reset", "false", err, sizeof(err)) == 0 &&
+	      !cfg_int(&c2, K("pon.cdr_reset")));
 	CHECK(set1(&c2, "identity.loid", "has space", err, sizeof(err)) != 0);
 	CHECK(set1(&c2, "identity.loid", "0123456789012345678901234", err, sizeof(err)) != 0);
 	CHECK(set1(&c2, "switch.storm_control.ports", "[\"pon\"]", err, sizeof(err)) == 0);
@@ -412,9 +456,11 @@ static void test_argv(void)
 	/* The defaults give exactly what stock runomci.sh renders from the
 	 * configd program defaults (OMCI_LOGFILE 0 mask 0, OMCI_DBGLVL 0 =
 	 * err, OMCI_VEIP_SLOT_ID 255). */
-	CHECK_STR(joined(&a), "/bin/omci_app -s ABCD12345678 -f off 0 -m disable -d err -t bridge "
-		  "-cb 136 -cr 0 -cmc 0 -cme 36928 -iot_vt 0 -iot_vm 255 -iot_vid 65535 -iot_pri 255 "
-		  "-slot_veip 255 -voice_vendor 0 -pon_mac_filter_mc 0");
+	CHECK_STR(
+	    joined(&a),
+	    "/bin/omci_app -s ABCD12345678 -f off 0 -m disable -d err -t bridge "
+	    "-cb 136 -cr 0 -cmc 0 -cme 36928 -iot_vt 0 -iot_vm 255 -iot_vid 65535 -iot_pri 255 "
+	    "-slot_veip 255 -voice_vendor 0 -pon_mac_filter_mc 0");
 	CHECK(a.argv[a.argc] == NULL);
 
 	set1(&c1, "identity.ploam_password", "pw", err, sizeof(err));
@@ -429,7 +475,8 @@ static void test_argv(void)
 	set1(&c1, "vlan.vid", "100", err, sizeof(err));
 	set1(&c1, "vlan.priority", "5", err, sizeof(err));
 	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
-	CHECK_STR(joined(&a), "/bin/omci_app -s ABCD12345678 -f both 0xff -m disable -d warn -t bridge "
+	CHECK_STR(joined(&a),
+		  "/bin/omci_app -s ABCD12345678 -f both 0xff -m disable -d warn -t bridge "
 		  "-p pw -l user -w lpw -cb 136 -cr 0 -cmc 0 -cme 36928 "
 		  "-iot_vt 1 -iot_vm 1 -iot_vid 100 -iot_pri 5 -slot_veip 3 "
 		  "-voice_vendor 0 -pon_mac_filter_mc 1");
@@ -549,14 +596,18 @@ static int buf_is(const uint8_t *buf, unsigned len, const struct word *w, int n)
 
 		for (o = 0; o < len; o++)
 			if (buf[o] != want[o])
-				fprintf(stderr, "  byte 0x%x: got %02x want %02x\n", o, buf[o], want[o]);
+				fprintf(stderr, "  byte 0x%x: got %02x want %02x\n", o, buf[o],
+					want[o]);
 		return 0;
 	}
 	return 1;
 }
 
-#define BUF_IS(buf, call, ...) do { static const struct word w_[] = { __VA_ARGS__ }; \
-	CHECK(buf_is(buf, rt_calls[call].len, w_, (int)(sizeof(w_) / sizeof(w_[0])))); } while (0)
+#define BUF_IS(buf, call, ...)                                                                 \
+	do {                                                                                   \
+		static const struct word w_[] = { __VA_ARGS__ };                               \
+		CHECK(buf_is(buf, rt_calls[call].len, w_, (int)(sizeof(w_) / sizeof(w_[0])))); \
+	} while (0)
 
 static void test_rtdrv(void)
 {
@@ -612,7 +663,11 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_STORM_IDX_SET, { 0x18, 1 }, { 0x1c, 7 });
 	rt_enc_storm_idx_get(b, 2, 0);
 	BUF_IS(b, RT_STORM_IDX_GET, { 0, 2 });
-	memcpy(en, "\1\1\0\1\0\1\0", 7);
+	{
+		static const uint8_t pat[7] = { 1, 1, 0, 1, 0, 1, 0 };
+
+		memcpy(en, pat, sizeof(pat));
+	}
 	rt_enc_storm_en_set(b, en);
 	BUF_IS(b, RT_STORM_EN_SET, { 0x20, 0x01010001 }, { 0x24, 0x00010000 });
 	rt_enc_maxpkt_set(b, 2, 1536);
@@ -647,26 +702,39 @@ static void test_rtdrv(void)
 	rt_put32(b + 0x34, 1);
 	CHECK(rt_dec_meter_mode(b) == 1);
 	memset(b, 0, sizeof(b));
-	memcpy(b + 0x20, "\1\0\1\1\0\0\1", 7);
-	rt_dec_storm_en(b, en);
-	CHECK(!memcmp(en, "\1\0\1\1\0\0\1", 7));
+	{
+		static const uint8_t pat[7] = { 1, 0, 1, 1, 0, 0, 1 };
+
+		memcpy(b + 0x20, pat, sizeof(pat));
+		rt_dec_storm_en(b, en);
+		CHECK(!memcmp(en, pat, sizeof(pat)));
+	}
 	rt_put32(b + 0x24c, 1536);
 	CHECK(rt_dec_maxpkt(b) == 1536);
 	rt_put32(b + 0xb4, 8);
 	CHECK(rt_dec_devinfo_meters(b) == 8);
-	memcpy(b, "ABCD\x01\x23\xab\xcd", 8);
-	rt_dec_serial(b, sn);
-	CHECK_STR(sn, "ABCD0123ABCD");
+	{
+		static const uint8_t pat[8] = { 'A', 'B', 'C', 'D', 0x01, 0x23, 0xab, 0xcd };
+
+		memcpy(b, pat, sizeof(pat));
+		rt_dec_serial(b, sn);
+		CHECK_STR(sn, "ABCD0123ABCD");
+	}
 	memset(b, 0, sizeof(b));
 	b[0x28] = 0x12;
 	CHECK(rt_dec_trcv(b)[0] == 0x12);
 
 	/* SFF-8472 scaling */
-	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\x2d\x80", &v) == 0 && v == 45.5);
-	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\xff\x00", &v) == 0 && v == -1.0);
-	CHECK(rt_trcv_value(RT_TRCV_VOLT, (const uint8_t *)"\x80\xe8", &v) == 0 && fabs(v - 3.3) < 1e-9);
-	CHECK(rt_trcv_value(RT_TRCV_BIAS, (const uint8_t *)"\x1b\x58", &v) == 0 && fabs(v - 14.0) < 1e-9);
-	CHECK(rt_trcv_value(RT_TRCV_RXPWR, (const uint8_t *)"\x00\x64", &v) == 0 && fabs(v + 20.0) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\x2d\x80", &v) == 0 &&
+	      fabs(v - 45.5) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_TEMP, (const uint8_t *)"\xff\x00", &v) == 0 &&
+	      fabs(v + 1.0) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_VOLT, (const uint8_t *)"\x80\xe8", &v) == 0 &&
+	      fabs(v - 3.3) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_BIAS, (const uint8_t *)"\x1b\x58", &v) == 0 &&
+	      fabs(v - 14.0) < 1e-9);
+	CHECK(rt_trcv_value(RT_TRCV_RXPWR, (const uint8_t *)"\x00\x64", &v) == 0 &&
+	      fabs(v + 20.0) < 1e-9);
 	CHECK(rt_trcv_value(RT_TRCV_TXPWR, (const uint8_t *)"\x27\x10", &v) == 0 && fabs(v) < 1e-9);
 	CHECK(rt_trcv_value(RT_TRCV_VENDOR, (const uint8_t *)"AB", &v) == -1);
 
@@ -696,6 +764,10 @@ static void test_apply_storm(void)
 	FILE *null = fopen("/dev/null", "w");
 	int i;
 
+	if (!null) {
+		perror("/dev/null");
+		abort();
+	}
 	/* stock defaults: bc, uu, umc at 1000 pps, ports lan and pon */
 	fake_reset();
 	cfg_init(&c1);
@@ -820,6 +892,36 @@ static void test_env(void)
 
 /* ---- atomic writes ---- */
 
+/* ---- util: numbers and /proc/mtd lines ---- */
+
+static void test_util(void)
+{
+	unsigned long size = 0;
+	const char *name = NULL;
+	int idx = -1;
+
+	CHECK(str_num("42", 0, 100) == 42);
+	CHECK(str_num("  -7 trailing", -10, 10) == -7);
+	CHECK(str_num("", -5, 5) == 0);
+	CHECK(str_num("abc", 1, 5) == 1); /* 0 clamps to lo */
+	CHECK(str_num("2000", 0, 1) == 1);
+	CHECK(str_num("99999999999999999999999", 0, INT_MAX) == INT_MAX);
+	CHECK(str_num("-99999999999999999999999", INT_MIN, 0) == INT_MIN);
+	CHECK(str_num("2147483648", INT_MIN, INT_MAX) == INT_MAX);
+
+	CHECK(mtd_line("mtd7: 00800000 00010000 \"r1\"\n", &idx, &size, &name) == 0);
+	CHECK(idx == 7 && size == 0x800000 && name && !strncmp(name, "\"r1\"", 4));
+	CHECK(mtd_line("mtd12: 4000 1000 \"env2\"", &idx, &size, &name) == 0 && idx == 12 &&
+	      size == 0x4000);
+	CHECK(mtd_line("dev:    size   erasesize  name", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd: 00800000 00010000 \"r1\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd-1: 00800000 00010000 \"r1\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd99999999999: 0 0 \"x\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd3 00800000 \"r1\"", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd3: 00800000 00010000 r1", &idx, &size, &name) == -1);
+	CHECK(mtd_line("mtd3:", &idx, &size, &name) == -1);
+}
+
 static void test_atomic(void)
 {
 	char dir[256], path[300], buf[16];
@@ -884,7 +986,8 @@ static void test_md5(void)
 		  "9e107d9d372bb6826bd81d3542a419d6");
 	/* RFC 1321 suite, 80 bytes: crosses a block boundary */
 	CHECK_STR(md5s("1234567890123456789012345678901234567890"
-		       "1234567890123456789012345678901234567890", 80),
+		       "1234567890123456789012345678901234567890",
+		       80),
 		  "57edf4a22be3c955ac49da2e2107b67a");
 	for (i = 0; i < sizeof(big) - 1; i++)
 		big[i] = (char)('a' + i % 26);
@@ -898,10 +1001,10 @@ static void test_md5(void)
 
 static int set2(struct cfg *c, const char *key, const char *a, const char *b)
 {
-	char err[200], *argv[2];
+	char err[200], a1[64], b1[64], *argv[2];
 
-	argv[0] = (char *)a;
-	argv[1] = (char *)b;
+	argv[0] = argdup(a1, sizeof(a1), a);
+	argv[1] = argdup(b1, sizeof(b1), b);
 	return cfg_set_args(c, K(key), 2, argv, err, sizeof(err));
 }
 
@@ -1049,11 +1152,15 @@ static int xml_feed(struct xmlvals *x, const char *text, char *err, size_t cap)
 	return 0;
 }
 
-static const char *import_warn(struct xmlvals *x, struct cfg *c, int *n)
+static const char *import_warn(const struct xmlvals *x, struct cfg *c, int *n)
 {
 	static char buf[2048];
 	FILE *f = fmemopen(buf, sizeof(buf), "w");
 
+	if (!f) {
+		perror("fmemopen");
+		abort();
+	}
 	buf[0] = 0;
 	*n = import_map(x, c, f);
 	fclose(f);
@@ -1063,42 +1170,44 @@ static const char *import_warn(struct xmlvals *x, struct cfg *c, int *n)
 static void test_import(void)
 {
 	static const char hs[] =
-		"<Config_Information_File_8671>\n"
-		"<Dir Name=\"HW_MIB_TABLE\">\n"
-		"\t<Value Name=\"GPON_SN\" Value=\"ABCD12345678\"/>\n"
-		"\t<Value Name=\"ELAN_MAC_ADDR\" Value=\"0a0b0c0d0e0f\"/>\n"
-		"\t<Value Name=\"MAC_KEY\" Value=\"a1&#98;2&#x63;3\"/>\n"
-		"\t<Value Name=\"LAN_SDS_MODE\" Value=\"3\"/>\n"
-		"\t<Value Name=\"HW_HWVER\" Value=\"R &lt;1&gt;\"/>\n"
-		"\t<Value Name=\"CWMP_ACS_URL\" Value=\"" /* long, not imported */
-		"http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"/>\n"
-		"</Dir>\n"
-		"<Dir Name=\"MIB_TABLE\">\n"
-		"\t<Value Name=\"GPON_PLOAM_PASSWD\" Value=\"plm\"/>\n"
-		"\t<Value Name=\"LOID\" Value=\"new\"/>\n"
-		"\t<Value Name=\"LOID_PASSWD\" Value=\"npw\"/>\n"
-		"\t<Value Name=\"LOID_OLD\" Value=\"old\"/>\n"
-		"\t<Value Name=\"LOID_PASSWD_OLD\" Value=\"opw\"/>\n"
-		"\t<Value Name=\"OMCI_OLT_MODE\" Value=\"1\"/>\n"
-		"\t<Value Name=\"OMCI_SW_VER1\" Value=\"S1\"/>\n"
-		"\t<Value Name=\"OMCI_SW_VER2\" Value=\"S2\"/>\n"
-		"\t<Value Name=\"OMCC_VER\" Value=\"160\"/>\n"
-		"\t<Value Name=\"OMCI_LOGFILE\" Value=\"3\"/>\n"
-		"\t<Value Name=\"OMCI_DBGLVL\" Value=\"2\"/>\n"
-		"\t<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
-		"\t<Value Name=\"VLAN_MANU_MODE\" Value=\"1\"/>\n"
-		"\t<Value Name=\"VLAN_MANU_TAG_VID\" Value=\"100\"/>\n"
-		"\t<Value Name=\"VLAN_MANU_TAG_PRI\" Value=\"3\"/>\n"
-		"\t<Value Name=\"LAN_IP_ADDR\" Value=\"10.9.8.7\"/>\n"
-		"\t<Value Name=\"LAN_SUBNET\" Value=\"255.255.0.0\"/>\n"
-		"\t<Dir Name=\"WAN_CHAIN\">\n"
-		"\t\t<Value Name=\"GPON_SN\" Value=\"CHAIN0000000\"/>\n"
-		"\t</Dir>\n"
-		"\t<Value Name=\"OMCI_VEIP_SLOT_ID\" Value=\"255\"/>\n"
-		"</Dir>\n"
-		"<Value Name=\"GPON_SN\" Value=\"OUTSIDE00000\"/>\n"
-		"</Config_Information_File_8671>\n";
+	    "<Config_Information_File_8671>\n"
+	    "<Dir Name=\"HW_MIB_TABLE\">\n"
+	    "\t<Value Name=\"GPON_SN\" Value=\"ABCD12345678\"/>\n"
+	    "\t<Value Name=\"ELAN_MAC_ADDR\" Value=\"0a0b0c0d0e0f\"/>\n"
+	    "\t<Value Name=\"MAC_KEY\" Value=\"a1&#98;2&#x63;3\"/>\n"
+	    "\t<Value Name=\"LAN_SDS_MODE\" Value=\"3\"/>\n"
+	    "\t<Value Name=\"HW_HWVER\" Value=\"R &lt;1&gt;\"/>\n"
+	    "\t<Value Name=\"CWMP_ACS_URL\" Value=\"" /* long, not imported */
+	    "http://"
+	    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
+	    "/>\n"
+	    "</Dir>\n"
+	    "<Dir Name=\"MIB_TABLE\">\n"
+	    "\t<Value Name=\"GPON_PLOAM_PASSWD\" Value=\"plm\"/>\n"
+	    "\t<Value Name=\"LOID\" Value=\"new\"/>\n"
+	    "\t<Value Name=\"LOID_PASSWD\" Value=\"npw\"/>\n"
+	    "\t<Value Name=\"LOID_OLD\" Value=\"old\"/>\n"
+	    "\t<Value Name=\"LOID_PASSWD_OLD\" Value=\"opw\"/>\n"
+	    "\t<Value Name=\"OMCI_OLT_MODE\" Value=\"1\"/>\n"
+	    "\t<Value Name=\"OMCI_SW_VER1\" Value=\"S1\"/>\n"
+	    "\t<Value Name=\"OMCI_SW_VER2\" Value=\"S2\"/>\n"
+	    "\t<Value Name=\"OMCC_VER\" Value=\"160\"/>\n"
+	    "\t<Value Name=\"OMCI_LOGFILE\" Value=\"3\"/>\n"
+	    "\t<Value Name=\"OMCI_DBGLVL\" Value=\"2\"/>\n"
+	    "\t<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
+	    "\t<Value Name=\"VLAN_MANU_MODE\" Value=\"1\"/>\n"
+	    "\t<Value Name=\"VLAN_MANU_TAG_VID\" Value=\"100\"/>\n"
+	    "\t<Value Name=\"VLAN_MANU_TAG_PRI\" Value=\"3\"/>\n"
+	    "\t<Value Name=\"LAN_IP_ADDR\" Value=\"10.9.8.7\"/>\n"
+	    "\t<Value Name=\"LAN_SUBNET\" Value=\"255.255.0.0\"/>\n"
+	    "\t<Dir Name=\"WAN_CHAIN\">\n"
+	    "\t\t<Value Name=\"GPON_SN\" Value=\"CHAIN0000000\"/>\n"
+	    "\t</Dir>\n"
+	    "\t<Value Name=\"OMCI_VEIP_SLOT_ID\" Value=\"255\"/>\n"
+	    "</Dir>\n"
+	    "<Value Name=\"GPON_SN\" Value=\"OUTSIDE00000\"/>\n"
+	    "</Config_Information_File_8671>\n";
 	struct xmlvals x;
 	char err[200], buf[64];
 	const char *w;
@@ -1184,15 +1293,19 @@ static void test_import(void)
 	CHECK(strstr(w, "bad pass") == NULL);
 
 	/* vlan transparent; LOID chains */
-	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
-		       "<Value Name=\"VLAN_MANU_MODE\" Value=\"0\"/>\n</Dir>\n", err, sizeof(err)) == 0);
+	CHECK(xml_feed(&x,
+		       "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
+		       "<Value Name=\"VLAN_MANU_MODE\" Value=\"0\"/>\n</Dir>\n",
+		       err, sizeof(err)) == 0);
 	cfg_init(&c1);
 	import_warn(&x, &c1, &n);
 	CHECK(n == 1);
 	CHECK_STR(cfg_str(&c1, K("vlan.mode")), "transparent");
 	/* VLAN_CFG_TYPE 0: odi's own default stays */
-	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"0\"/>\n"
-		       "<Value Name=\"VLAN_MANU_MODE\" Value=\"0\"/>\n</Dir>\n", err, sizeof(err)) == 0);
+	CHECK(xml_feed(&x,
+		       "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"0\"/>\n"
+		       "<Value Name=\"VLAN_MANU_MODE\" Value=\"0\"/>\n</Dir>\n",
+		       err, sizeof(err)) == 0);
 	cfg_init(&c1);
 	import_warn(&x, &c1, &n);
 	CHECK(n == 0);
@@ -1205,8 +1318,8 @@ static void test_import(void)
 	CHECK(strstr(err, "bad XML entity in GPON_SN") != NULL);
 	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"GPON_SN\" Value=\"&#;\"/>\n",
 		       err, sizeof(err)) == -1);
-	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"GPON_SN\" Value=\"open\n",
-		       err, sizeof(err)) == -1);
+	CHECK(xml_feed(&x, "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"GPON_SN\" Value=\"open\n", err,
+		       sizeof(err)) == -1);
 	CHECK(strstr(err, "line 2") != NULL);
 
 	CHECK(mac_from_hex12("001122AABBCC", buf, sizeof(buf)) == 0);
@@ -1222,7 +1335,9 @@ static const char *rf_mtd, *rf_cmd;
 
 static long rf_read(void *ctx, const char *path, char *buf, unsigned long cap)
 {
-	const char *s = !strcmp(path, "/proc/mtd") ? rf_mtd : !strcmp(path, "/proc/cmdline") ? rf_cmd : NULL;
+	const char *s = !strcmp(path, "/proc/mtd")       ? rf_mtd
+			: !strcmp(path, "/proc/cmdline") ? rf_cmd
+							 : NULL;
 	size_t n;
 
 	(void)ctx;
@@ -1235,16 +1350,15 @@ static long rf_read(void *ctx, const char *path, char *buf, unsigned long cap)
 
 static void test_fw_banks(void)
 {
-	static const char mtd[] =
-		"dev:    size   erasesize  name\n"
-		"mtd0: 00040000 00001000 \"boot\"\n"
-		"mtd1: 00002000 00001000 \"env\"\n"
-		"mtd2: 00002000 00001000 \"env2\"\n"
-		"mtd3: 00100000 00001000 \"config\"\n"
-		"mtd4: 00300000 00001000 \"k0\"\n"
-		"mtd5: 00c00000 00001000 \"r0\"\n"
-		"mtd6: 00300000 00001000 \"k1\"\n"
-		"mtd7: 00c00000 00001000 \"r1\"\n";
+	static const char mtd[] = "dev:    size   erasesize  name\n"
+				  "mtd0: 00040000 00001000 \"boot\"\n"
+				  "mtd1: 00002000 00001000 \"env\"\n"
+				  "mtd2: 00002000 00001000 \"env2\"\n"
+				  "mtd3: 00100000 00001000 \"config\"\n"
+				  "mtd4: 00300000 00001000 \"k0\"\n"
+				  "mtd5: 00c00000 00001000 \"r0\"\n"
+				  "mtd6: 00300000 00001000 \"k1\"\n"
+				  "mtd7: 00c00000 00001000 \"r1\"\n";
 	struct hw_ro h = { 0 };
 	struct banks b;
 	char err[200];
@@ -1277,8 +1391,9 @@ static int omci_pid;
 
 static long net_read(void *ctx, const char *path, char *buf, unsigned long cap)
 {
-	const char *s = !strcmp(path, "/proc/net/tcp") ? net_tcp :
-			!strcmp(path, "/proc/net/tcp6") ? net_tcp6 : NULL;
+	const char *s = !strcmp(path, "/proc/net/tcp")    ? net_tcp
+			: !strcmp(path, "/proc/net/tcp6") ? net_tcp6
+							  : NULL;
 	size_t n;
 
 	(void)ctx;
@@ -1297,8 +1412,9 @@ static int net_pid(void *ctx, const char *comm)
 
 static void test_guard(void)
 {
-	static const char hdr[] = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "
-				  "retrnsmt   uid  timeout inode\n";
+	static const char hdr[] =
+	    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "
+	    "retrnsmt   uid  timeout inode\n";
 	static char tcp[512];
 	struct hw_ro h = { 0 };
 	struct gstate g;
@@ -1315,23 +1431,31 @@ static void test_guard(void)
 	g.port = 22;
 
 	/* dropbear: LISTEN (0A) on 0x16 */
-	snprintf(tcp, sizeof(tcp), "%s"
-		 "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0\n", hdr);
+	snprintf(
+	    tcp, sizeof(tcp),
+	    "%s"
+	    "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0\n",
+	    hdr);
 	net_tcp = tcp;
 	net_tcp6 = NULL;
 	omci_pid = 77;
 	guard_health(&h, &g, &x);
 	CHECK(x.ssh == 1 && x.omci == 1);
 	/* an established connection to 22 is not a listener; another port's listener isn't either */
-	snprintf(tcp, sizeof(tcp), "%s"
-		 "   0: 0101A8C0:0016 0201A8C0:C350 01 00000000:00000000 00:00000000 00000000     0\n"
-		 "   1: 00000000:0017 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0\n", hdr);
+	snprintf(
+	    tcp, sizeof(tcp),
+	    "%s"
+	    "   0: 0101A8C0:0016 0201A8C0:C350 01 00000000:00000000 00:00000000 00000000     0\n"
+	    "   1: 00000000:0017 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0\n",
+	    hdr);
 	omci_pid = 0;
 	guard_health(&h, &g, &x);
 	CHECK(x.ssh == 0 && x.omci == 0);
 	/* tcp6 only */
-	net_tcp6 = "  sl  local_address                         remote_address                        st\n"
-		   "   0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A\n";
+	net_tcp6 =
+	    "  sl  local_address                         remote_address                        st\n"
+	    "   0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 "
+	    "0A\n";
 	guard_health(&h, &g, &x);
 	CHECK(x.ssh == 1);
 	g.port = 2222;
@@ -1360,8 +1484,41 @@ static void test_guard(void)
 	x.ssh = x.daemon = 0;
 	x.init_done = 0;
 	CHECK(guard_decide(&g, &x, 0, 1180, why, sizeof(why)) == GA_REBOOT);
-	CHECK_STR(why, "not healthy after 180 s: odi init not finished, nothing listening on the SSH "
+	CHECK_STR(why,
+		  "not healthy after 180 s: odi init not finished, nothing listening on the SSH "
 		  "port, odi daemon not running");
+}
+
+/* The guard's state file round-trips. armed is monotonic seconds and may
+ * be negative (tests/guard.sh moves it back to fake elapsed time, and a
+ * young clock has small values); a corrupt one is clamped to +-2^62, so
+ * armed + timeout and now - armed cannot overflow. */
+static void test_guard_state(void)
+{
+	const char *t = getenv("TMPDIR");
+	struct gstate g, b;
+	char dir[256];
+
+	snprintf(dir, sizeof(dir), "%s/odi-guard-XXXXXX", t ? t : ".");
+	CHECK(mkdtemp(dir) != NULL);
+	setenv("ODI_RUN_DIR", dir, 1); /* P_GUARD is not cached yet */
+	memset(&g, 0, sizeof(g));
+	g.st = G_ARMED;
+	g.bank = 1;
+	g.timeout = 180;
+	g.port = 22;
+	g.armed = -1000;
+	CHECK(guard_save(&g) == 0);
+	CHECK(guard_load(&b) == 0);
+	CHECK(b.st == G_ARMED && b.bank == 1 && b.timeout == 180 && b.port == 22 && b.armed == -1000);
+	g.armed = LLONG_MAX;
+	CHECK(guard_save(&g) == 0);
+	CHECK(guard_load(&b) == 0 && b.armed == LLONG_MAX / 2);
+	g.armed = LLONG_MIN;
+	CHECK(guard_save(&g) == 0);
+	CHECK(guard_load(&b) == 0 && b.armed == LLONG_MIN / 2);
+	unlink(odi_path(P_GUARD));
+	rmdir(dir);
 }
 
 /* The run lock must not leak into programs odi starts: omci_app (started
@@ -1426,7 +1583,8 @@ static void test_storm_drift(void)
 	CHECK(storm_drift(&c1, &h->rt.ro) == 8);
 }
 
-#include "unit_snmp.c"
+/* The SNMP tests share CHECK and the counters: one translation unit. */
+#include "unit_snmp.c" /* NOLINT(bugprone-suspicious-include) */
 
 int main(void)
 {
@@ -1440,6 +1598,7 @@ int main(void)
 	test_rtdrv();
 	test_apply_storm();
 	test_env();
+	test_util();
 	test_atomic();
 	test_md5();
 	test_versions();
@@ -1449,6 +1608,7 @@ int main(void)
 	test_storm_drift();
 	test_guard();
 	test_lock_cloexec();
+	test_guard_state();
 	test_snmp();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
