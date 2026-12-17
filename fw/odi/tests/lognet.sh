@@ -67,13 +67,13 @@ boot_clock() { echo $((100000000 - $(date +%s) * 1000000)) >"$R/fake/clock"; }
 command -v python3 >/dev/null || { echo "lognet: python3 is needed" >&2; exit 1; }
 mkdir -p "$R/fake" "$T/cfg" "$T/run"
 python3 -I "$HERE/fakenet.py" --dir "$T/net" --name time.test=127.0.0.1 \
-	--name logs.test=127.0.0.1 >"$T/net.out" 2>&1 &
+	--name logs.test=127.0.0.1 --name traps.test=127.0.0.1 >"$T/net.out" 2>&1 &
 npid=$!
 i=0
 while [ ! -s "$T/net/ports" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
 port() { sed -n "s/^$1=//p" "$T/net/ports"; }
 P_ntp=$(port ntp) P_kod=$(port kod) P_silent=$(port silent) P_dns=$(port dns)
-P_syslog=$(port syslog)
+P_syslog=$(port syslog) P_trap=$(port trap)
 : "${P_ntp:?fakenet did not start}"
 
 # -- the first boot: kernel lines from before the daemon, a KoD server
@@ -205,6 +205,42 @@ has 'odi daemon: started' "$T/out"
 count 2 'odi daemon: started' "$T/out"
 stop_daemon
 if [ "$(wc -l <"$S")" -gt "$before" ]; then ok; else bad "nothing sent after the restart"; fi
+
+# -- SNMP traps to a receiver named by host name: resolved, then sent; a
+# name that does not resolve is logged once and gets nothing
+rm -rf "${T:?}/run" && mkdir -p "$T/run"
+cat >"$T/cfg/odi.toml" <<EOF
+[management]
+dns = ["127.0.0.1:$P_dns"]
+
+[snmp]
+enable = true
+community = "c0mm"
+listen = "127.0.0.1"
+port = 39163
+trap_receivers = ["traps.test:$P_trap"]
+EOF
+start_daemon
+sleep 1                         # traps.test resolved
+echo 2 >"$R/fake/pon_state"     # gponDown
+wait_for '63306d6d' "$T/net/trap.log" # a trap with community c0mm
+has 'traps.test ' "$T/net/dns.log"
+run 0 log
+lacks 'trapReceiver\|does not resolve' "$T/out"
+echo 5 >"$R/fake/pon_state"
+sleep 1
+run 0 set snmp.trap_receivers "nx.test:$P_trap"
+run 0 config apply
+sleep 1
+rm -f "$T/net/trap.log"
+echo 2 >"$R/fake/pon_state"
+sleep 1
+echo 5 >"$R/fake/pon_state"
+sleep 1
+if [ -e "$T/net/trap.log" ]; then bad "a trap went to nx.test"; else ok; fi
+run 0 log
+count 1 'trap receiver nx.test does not resolve (no such name)' "$T/out"
+stop_daemon
 
 # -- a server that never answers; no resolver for a name
 rm -rf "${T:?}/run" && mkdir -p "$T/run"
