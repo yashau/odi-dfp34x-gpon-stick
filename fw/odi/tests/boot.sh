@@ -821,6 +821,73 @@ if [ "$order" = "$want" ]; then ok; else bad "RG LAN interfaces: $order"; fi
 has 'RG LAN interface 0: 10.1.1.1/24, vlan 100, tagged on the host port' "$T/out"
 has 'RG LAN interface 2: 172.16.0.1/12, vlan 4009, untagged' "$T/out"
 
+# -- a live management.* apply replaces the RG LAN interfaces: it deletes
+# the ones init recorded, adds the new set in init's order with br0's MAC,
+# and records it; the confirm deadline and a rollback put the old set back
+# rg_seq: the RG LAN calls in $T/log as "del <idx>" and "add <ip> <vlan>"
+rg_seq() {
+	sed -n -e 's/^rg rtk_rg_interface_del /del /p' \
+		-e 's/^rg rtk_rg_lanInterface_add .*@c=\([0-9a-f]*\) .*@30=\([0-9a-f]*\) .*/add \1 \2/p' \
+		"$T/log" | tr '\n' ,
+}
+rg_is() { if [ "$(rg_seq)" = "$1" ]; then ok; else bad "$2: $(rg_seq)"; fi; }
+recorded() { if [ "$(tr '\n' , <"$T/run/rg-lan")" = "$1" ]; then ok; else bad "rg-lan: $(tr '\n' , <"$T/run/rg-lan")"; fi; }
+old_set='add 0a010101 00000064,add c0a86401 00000fa9,add ac100001 00000fa9,'
+recorded '0,1,2,'
+mkdir -p "$R/sys/class/net/br0"
+echo 02:00:00:00:00:01 >"$R/sys/class/net/br0/address"
+run 0 set management.address 10.1.2.1/24
+run 0 set management.extra_addresses 192.168.100.1/24
+: >"$T/log"
+run 0 config apply --confirm 5m
+rg_is 'del 0,del 1,del 2,add 0a010201 00000064,add c0a86401 00000fa9,' 'live apply'
+has '^rg rtk_rg_lanInterface_add @0=00000002 @4=02000000 @8=00010000 @c=0a010201 ' "$T/log"
+has 'RG LAN interface 2 deleted' "$T/out"
+has 'RG LAN interface 0: 10.1.2.1/24, vlan 100, tagged on the host port' "$T/out"
+lacks 'Todo' "$T/out"
+recorded '0,1,'
+: >"$T/log"
+run 0 config rollback
+rg_is "del 0,del 1,$old_set" 'rollback'
+recorded '0,1,2,'
+# the deadline: the daemon's rollback goes the same way
+run 0 set management.address 10.1.2.1/24
+run 0 set management.extra_addresses 192.168.100.1/24
+run 0 config apply --confirm 1m
+sed 's/^deadline=.*/deadline=1/' "$T/run/confirm" >"$T/c" && mv "$T/c" "$T/run/confirm"
+: >"$T/log"
+run 0 daemon --passes 5
+has 'rolling back' "$T/out"
+rg_is "del 0,del 1,$old_set" 'deadline rollback'
+recorded '0,1,2,'
+# management.gateway alone leaves RG alone
+run 0 set management.gateway 10.1.1.254
+: >"$T/log"
+run 0 config apply
+rg_is '' 'gateway only'
+run 0 unset management.gateway
+run 0 config apply
+# an add that fails mid-way: the rest are still added and recorded, the
+# apply fails and rolls back at once, which deletes them and adds the
+# old set again
+run 0 set management.address 10.1.3.1/24
+: >"$T/log"
+FAKE_RG_FAIL=rtk_rg_lanInterface_add@2 run 1 config apply --confirm 5m
+has 'rtk_rg_lanInterface_add 192.168.100.1/24 vlan 4009 failed: RT_ERR' "$T/out"
+has 'rolling back' "$T/out"
+rg_is "del 0,del 1,del 2,add 0a010301 00000064,add c0a86401 00000fa9,add ac100001 00000fa9,del 0,del 1,$old_set" 'failed add'
+recorded '2,3,4,'
+has 'address = "10.1.1.1/24"' "$T/run/applied.toml"
+absent "$T/run/confirm"
+# a delete that fails: that interface stays recorded, to be deleted next
+# time; the rollback deletes it and the ones added
+: >"$T/log"
+FAKE_RG_FAIL=rtk_rg_interface_del@1 run 1 config apply --confirm 5m
+has 'rtk_rg_interface_del 2 failed: RT_ERR' "$T/out"
+rg_is "del 2,del 3,del 4,add 0a010301 00000064,add c0a86401 00000fa9,add ac100001 00000fa9,del 2,del 0,del 1,del 2,$old_set" 'failed delete'
+recorded '3,4,5,'
+rm -rf "${R:?}/sys"
+
 # -- a failing RG call is reported, the rest still runs, init exits 1
 for call in rtk_rg_initParam_set rtk_rg_aclFilterAndQos_add rtk_rg_shareMeter_set rtk_rg_lanInterface_add rtk_rg_gatewayServicePortRegister_add; do
 	reboot

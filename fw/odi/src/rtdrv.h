@@ -104,6 +104,7 @@ enum rt_call {
 	RT_RG_GWSVC_ADD,
 	RT_RG_ACL_ADD,
 	RT_RG_METER_SET,
+	RT_RG_INTF_DEL,
 	RT_NCALLS
 };
 
@@ -280,6 +281,8 @@ int32_t rt_dec_rg_lan_idx(const uint8_t *buf);
 #define RT_RG_MAX_INTF 8
 void rt_enc_rg_intf_find(uint8_t *buf, int32_t idx);
 int32_t rt_dec_rg_intf_idx(const uint8_t *buf);
+/* rtk_rg_interface_del(idx): the index, 4 bytes, by setsockopt. */
+void rt_enc_rg_intf_del(uint8_t *buf, int32_t idx);
 /* rtk_rg_gatewayServicePortRegister_add: 12-byte struct (valid @0,
  * u16 port @4, type @8), then the index out @0xc. */
 void rt_enc_rg_gwsvc(uint8_t *buf, unsigned port, uint32_t type);

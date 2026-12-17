@@ -202,6 +202,14 @@ lacks 'management trap' "$T/out"
 FAKE_RG_ACL_GONE=1 "$ODI" daemon --passes 30 >"$T/out" 2>&1 </dev/null
 lacks '^rg ' "$T/log"
 lacks 'management trap' "$T/out"
+# nor a live management.* apply, or its rollback
+run 0 set management.address 10.0.5.1/24
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'debug: skip-rg: the RG LAN interfaces left alone' "$T/out"
+has 'mgmt 10.0.5.1/24' "$T/log"
+run 0 config rollback
+lacks '^rg ' "$T/log"
 rm -f "$D/skip-rg"
 
 

@@ -169,6 +169,7 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_rg_initParam_get/set` | get | 13218 / 13219 | 156 | [RG init](#rg-init-and-the-lan-interface) |
 | `rtk_rg_lanInterface_add(&conf, &idx)` | get | 13220 | 76 | the 72-byte `conf`, then the index in and out @0x48 ([RG init](#rg-init-and-the-lan-interface)) |
 | `rtk_rg_intfInfo_find(&info, &idx)` | get | 13235 | 396 | index in and out @0x188; a LAN interface's `conf` @0x24 |
+| `rtk_rg_interface_del(idx)` | set | 13219 | 4 | the index @0 ([RG init](#rg-init-and-the-lan-interface)) |
 | `rtk_rg_gatewayServicePortRegister_add(&svc, &idx)` | get | 13308 | 16 | valid @0, port (u16) @4, type @8, index out @0xc |
 | `rtk_port_adminEnable_get(port, &en)` | get | 11442 | 260 | port @0, enable @0x18 |
 | `rtk_port_adminEnable_set(port, en)` | set | 11439 | 260 | port @0, enable @0x18; the [host link drop](#host-link-drop) |
@@ -609,6 +610,24 @@ that is set, else untagged on 4009), then one for each of
 `startup` runs it: after `br0` gets `eth0.2`, its MAC and
 `dev_port_mapping`, before the address goes on `br0`.
 
+**`rtk_rg_interface_del`** (set 13219, 4 bytes: the index; the get side's
+13219 is `initParam_set`). `Init_RG_ELan` starts with libmib's
+`RG_Del_All_LAN_Interfaces` (2IY3 334f0), which deletes every index an
+earlier call wrote to `/var/rg_lan_inf_idx`, and writes the index of the
+interface it adds there. `odi` keeps the same list in
+`/var/run/odi/rg-lan`. `odi config apply` of `management.address`,
+`management.vlan` or `management.extra_addresses` deletes the interfaces
+in that list and adds the new set, in `odi init`'s order, with `br0`'s
+MAC, before it changes `br0`. These keys need `--confirm`, so a set that
+cuts off management is rolled back when the confirm runs out, and
+`odi config rollback` puts the old set back the same way. An add that
+fails does not stop the others; the apply then fails and rolls back at
+once, which deletes what was added and adds the old set again. An
+interface whose delete fails stays in the list, so the next change
+deletes it. `management.gateway` alone leaves RG alone. `br0`'s MAC
+(`identity.mac`) changes only at a boot, so the management trap stays as
+`odi init` added it.
+
 **`rtk_rg_gatewayServicePortRegister_add`** (get 13308: valid 1 @0, the
 port as a 16-bit number @4, type 1 @8, the index out @0xc), right after
 the LAN interface, as `startup`'s `RTK_RG_gatewayService_add`. Stock
@@ -657,9 +676,9 @@ the router needs a static ARP entry for the stick
 A call that fails is reported on the console with the SDK's code, the rest
 of `odi init` still runs, and it exits non-zero; if management is then
 unreachable, the boot is not healthy and counts towards [safe
-mode](#safe-mode). `odi config apply` of a `management.*` key changes
-`br0` at once but not the RG LAN interfaces, which keep the boot-time
-addresses until the next boot; `odi` says so when it applies.
+mode](#safe-mode). `odi config apply` of a `management.*` key replaces
+the RG LAN interfaces and changes `br0` at once (`rtk_rg_interface_del`
+above).
 
 **What `startup` does to RG after the LAN interface.** Up to `boa`,
 every other call that reaches RG, and why `odi` makes
@@ -1093,9 +1112,8 @@ How `odi` implements the model (decisions taken while building it):
   last meter (`deviceInfo_get`'s count − 1), sets the global
   `stormControlEnable` bytes with a read-modify-write, then each port's meter
   index and enable.
-- `management.*` sets `br0`'s VLAN and address at once. The RG LAN
-  interfaces `odi init` added keep the boot-time addresses until the next
-  boot; `odi` says so when it applies.
+- `management.*` replaces the RG LAN interfaces and sets `br0`'s VLAN and
+  address at once.
 
 The rendered `flash get` answers are exactly the keys listed in
 [the mib store](#the-vendor-mib-store-bypassed); anything else returns the
@@ -1135,9 +1153,9 @@ calls above. v1 = exposed in the first release.
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
 | `host.sds_mode` | `LAN_SDS_MODE`; `auto` is stock `boa`'s host search | `/proc/lan_sds/lan_sds_cfg`; `auto`: `odi daemon` with `rtk_port_link_get` | reboot + confirm | yes |
 | `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
-| `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0`; RG LAN interface at boot | live + confirm | yes |
-| `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>`; the RG LAN interface's VLAN at boot | live + confirm | yes |
-| `management.extra_addresses` | `LAN_IP_ADDR2`, `LAN_SUBNET2` (`LAN_ENABLE_IP2`) | untagged aliases `br0:0`..`br0:3`; an RG LAN interface each at boot | live + confirm | yes |
+| `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0`; the RG LAN interface | live + confirm | yes |
+| `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>`; the RG LAN interface's VLAN | live + confirm | yes |
+| `management.extra_addresses` | `LAN_IP_ADDR2`, `LAN_SUBNET2` (`LAN_ENABLE_IP2`) | untagged aliases `br0:0`..`br0:3`; an RG LAN interface each | live + confirm | yes |
 | `management.dns` | — | odi's DNS client, `/etc/resolv.conf` | live | yes |
 | `log.ring_kb`, `targets`, `format`, `level`, `hostname` | (`syslogd -C64`) | `odi daemon` | live | yes |
 | `ntp.servers`, `interval`, `step_ms` | `NTP_*` (stock never ran it on this image) | `odi daemon` | live | yes |
@@ -2324,9 +2342,10 @@ Settled by the coordinator (technical):
     `LAN_SDS_MODE` into `auto`: stock `boa` keeps searching from it.
 13. **SerDes modes 2, 5 and 6 stay `mode2`, `mode5`, `mode6`** until a stick
     shows what they do; forced 2.5G (4) is not offered (lockout risk).
-14. **The RG LAN interface is set at boot only.** `odi init` adds one per
-    management address; a live `management.*` change reaches `br0` at once
-    and RG at the next boot.
+14. **A live `management.*` change replaces the RG LAN interfaces** (owner).
+    `odi init` adds one per management address; `odi config apply` of
+    those keys deletes them and adds the new set inside the `--confirm`
+    window, so a set that cuts off management rolls back by itself.
 15. **Storm control covers the LAN and PON ports only.**
 16. **`odi system firmware install` takes only images built here, with no
     override.** An image without a valid manifest for this device is refused

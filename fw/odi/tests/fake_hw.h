@@ -29,6 +29,7 @@ struct fake {
 	int pon;        /* ONU state served; 0 = 5 (or $FAKE_PON) */
 	int port_down;  /* port 0 admin-disabled */
 	int rg_idx;     /* the next RG LAN interface index */
+	unsigned rg_calls[RT_NCALLS]; /* calls of each RG wrapper ($FAKE_RG_FAIL=<call>@<n>) */
 	int rg_acl;     /* RG ACLs added; the next one's index is rg_acl + 1 */
 	int acl_gone; /* 1: the trap at RG ACL index 0 is gone; 2: every ACL ($FAKE_RG_ACL_GONE) */
 	uint32_t meter_rate; /* every shared meter's rate; 0 = 1000 (or $FAKE_METER_RATE) */

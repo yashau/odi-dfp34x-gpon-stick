@@ -114,6 +114,13 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	/* rtk_rg_shareMeter_set(index, rate, ifg): setsockopt 13253, 12
 	 * bytes, the three arguments in order (2IY3 c956c) */
 	[RT_RG_METER_SET] = { "rtk_rg_shareMeter_set", 's', 13253, 12, 0 },
+	/* rtk_rg_interface_del(idx): the wrapper (2IY3 cad1c) stores idx at
+	 * the start of its buffer and calls setsockopt (the same GOT slot
+	 * as shareMeter_set's) with 13219 and length 4: a set, whose
+	 * number the get side gives initParam_set. libmib's
+	 * RG_Del_All_LAN_Interfaces (334f0) calls it for every index
+	 * Init_RG_ELan recorded in /var/rg_lan_inf_idx. */
+	[RT_RG_INTF_DEL] = { "rtk_rg_interface_del", 's', 13219, 4, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -906,6 +913,12 @@ void rt_enc_rg_intf_find(uint8_t *buf, int32_t idx)
 int32_t rt_dec_rg_intf_idx(const uint8_t *buf)
 {
 	return (int32_t)rt_be32(buf + 0x188);
+}
+
+void rt_enc_rg_intf_del(uint8_t *buf, int32_t idx)
+{
+	rt_enc(buf, RT_RG_INTF_DEL);
+	rt_put32(buf, (uint32_t)idx);
 }
 
 /* gatewayServicePortRegister_add: libmib RTK_RG_gatewayService_add

@@ -12,6 +12,7 @@
 
 #include "hw.h"
 
+struct cfg;
 struct cstate;
 struct gstate;
 
@@ -50,6 +51,15 @@ void rec_pon_reset(const struct hw *h, FILE *o);
  * unknown or the add failed. */
 int mgmt_trap_action(const char *path);
 int mgmt_trap_check(const struct hw *h, FILE *o);
+
+/* The RG LAN interfaces (boot.c): delete the ones recorded in the run
+ * directory, add one for c's management.address (on management.vlan)
+ * and one for each of management.extra_addresses with MAC macp (NULL:
+ * br0's), and record what is there now. odi init runs it, and so does
+ * odi config apply (and a rollback) of those keys. Lines start with
+ * pfx; returns the number of steps that failed. */
+int rg_lan_set(const struct hw *h, const struct cfg *c, const unsigned char *macp, const char *pfx,
+	       FILE *o);
 
 /* exec dropbear with the configured port and host key; returns only on
  * failure. */

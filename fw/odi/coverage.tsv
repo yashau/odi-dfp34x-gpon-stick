@@ -1354,12 +1354,12 @@ both	rtdrv	rtk_rate_stormControlPortEnable_set	a	switch.storm_control.broadcast,
 2iy3	rtdrv	rtk_rg_initParam_set	d	-	-	-	-	-	-	-	fixed: odi init sets stock Init_rg_api's factory values
 2iy3	rtdrv	rtk_rg_interfaceMibCounter_del	d	-	-	-	-	-	-	-	RG table plumbing
 2iy3	rtdrv	rtk_rg_interfaceMibCounter_get	c	-	-	-	-	-	-	-	state (duplicates direct calls)
-2iy3	rtdrv	rtk_rg_interface_del	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
+2iy3	rtdrv	rtk_rg_interface_del	a	management.address	-	-	-	-	-	-	deletes the RG LAN interfaces odi added, before a live management.* change adds the new set (stock RG_Del_All_LAN_Interfaces)
 2iy3	rtdrv	rtk_rg_intfInfo_find	a	management.address	-	-	-	-	-	-	odi probe reads each RG interface back to compare with stock
 2iy3	rtdrv	rtk_rg_l2MultiCastFlow_add	d	-	-	-	-	-	-	-	programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows
 2iy3	rtdrv	rtk_rg_l2tpClientInfoAfterDial_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_l2tpClientInfoBeforeDial_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
-2iy3	rtdrv	rtk_rg_lanInterface_add	a	management.address	-	-	-	-	-	-	RG LAN interface per management address at odi init; a live change reaches it at the next boot, and odi says so
+2iy3	rtdrv	rtk_rg_lanInterface_add	a	management.address	-	-	-	-	-	-	RG LAN interface per management address at odi init, replaced by a live management.* change
 2iy3	rtdrv	rtk_rg_macEntry_add	d	-	-	-	-	-	-	-	RG table plumbing
 2iy3	rtdrv	rtk_rg_macEntry_del	d	-	-	-	-	-	-	-	RG table plumbing
 2iy3	rtdrv	rtk_rg_macEntry_find	d	-	-	-	-	-	-	-	RG table plumbing
