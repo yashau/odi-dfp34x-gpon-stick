@@ -1,0 +1,222 @@
+#!/bin/sh
+# The debug build's persistent boot log (src/dbg.h), with odi-host (fake
+# backend) on a fake root and a fake config partition. With
+# ODI_DEBUG_BUILD=1 (make test-debug) the log must be written, numbered,
+# capped and rung; otherwise (a normal build) nothing of it may exist.
+# usage: sh tests/debug.sh ./odi-host
+set -u
+
+ODI=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+T=$(mktemp -d "${TMPDIR:-.}/odi-debug.XXXXXX") || exit 1
+R=$T/root
+D=$T/cfg/odi-debug
+cleanup() {
+	[ -f "$T/run/trial-guard" ] && sed -i 's/^state=armed$/state=committed/' "$T/run/trial-guard"
+	sleep 0.3
+	rm -rf "$T"
+}
+trap cleanup EXIT
+export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_LOG="$T/log" ODI_NO_TIMER=1
+export ODI_BAKED_KEYS="$T/baked_keys" ODI_FAKE_ROOT="$R" ODI_DEVLOG="$T/devlog" ODI_GUARD_TICK_MS=100
+fails=0 n=0
+
+ok() { n=$((n + 1)); }
+bad() { n=$((n + 1)); fails=$((fails + 1)); echo "FAIL: $*" >&2; }
+run() {
+	want=$1; shift
+	[ "$1" != init ] || rm -f "$ODI_CONFIG_DIR/odi.boots"
+	timeout 30 "$ODI" "$@" >"$T/out" 2>&1 </dev/null
+	rc=$?
+	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
+}
+has() { if grep -q -- "$1" "$2" 2>/dev/null; then ok; else bad "$2 lacks: $1"; cat "$2" >&2 2>/dev/null; fi; }
+lacks() { if grep -q -- "$1" "$2" 2>/dev/null; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
+exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
+absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
+le() { if [ "$1" -le "$2" ]; then ok; else bad "$3: $1 > $2"; fi; }
+size() { wc -c <"$1" | tr -d ' '; }
+total() { cat "$D"/* 2>/dev/null | wc -c | tr -d ' '; }
+# a fresh boot: RAM gone, empty fake log
+boot() {
+	[ -f "$T/run/trial-guard" ] && sed -i 's/^state=armed$/state=committed/' "$T/run/trial-guard"
+	rm -rf "${T:?}/run"
+	: >"$T/log"
+	mkdir -p "$T/run"
+}
+wait_reboot() {
+	i=0
+	while [ $i -lt 50 ]; do
+		grep -q '^reboot' "$T/log" && { ok; return; }
+		sleep 0.1
+		i=$((i + 1))
+	done
+	bad "the guard never rebooted"
+}
+
+mkdir -p "$R/proc/net" "$R/etc" "$T/cfg"
+cat >"$R/proc/mtd" <<'EOF'
+dev:    size   erasesize  name
+mtd1: 00000400 00001000 "env"
+mtd3: 0003c000 00001000 "config"
+mtd4: 00004000 00001000 "k0"
+mtd5: 00010000 00001000 "r0"
+mtd6: 00004000 00001000 "k1"
+mtd7: 00010000 00001000 "r1"
+EOF
+echo "console=ttyS0 root=31:5" >"$R/proc/cmdline"
+printf 'mib\n' >"$R/etc/omci_mib.cfg"
+printf 'opt\n' >"$R/etc/omci_custom_opt.conf"
+printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
+: >"$T/cfg/dropbear_ed25519_host_key"
+
+if [ "${ODI_DEBUG_BUILD:-}" != 1 ]; then
+	# -- a normal build: no debug log, no debug command, RG as always
+	boot
+	mkdir -p "$D" && : >"$D/skip-rg"
+	run 0 init
+	absent "$D/seq"
+	absent "$T/run/debug-boot"
+	lacks 'debug' "$T/out"
+	has 'insmod /lib/modules/pf_rg.ko' "$T/log"
+	has 'write /proc/rg/proc_to_pipe 1' "$T/log"
+	run 2 debug-log boot hello
+	echo "debug.sh (normal build): $n checks, $fails failed"
+	[ $fails -eq 0 ]
+	exit
+fi
+
+# -- before odi init decides: boot lines (rcS's) wait in RAM, snapshots
+# are refused
+boot
+run 0 debug-log boot "rcS: early"
+has '^\[ *[0-9]*\.[0-9][0-9][0-9]\] rcS: early$' "$T/run/debug-pending"
+run 1 debug-log snap x
+
+# -- boot 1: numbered, rcS's held lines first, odi init's lines stamped,
+# the ones before the mount kept, every step timed, the exit status, the
+# watchdog fed early
+run 0 init
+exists "$D/seq"
+has '^1$' "$D/seq"
+has '^1$' "$T/run/debug-boot"
+B1=$D/boot-1.log
+has '^\[ *[0-9]*\.[0-9][0-9][0-9]\] odi-debug: boot 1, odi ' "$B1"
+absent "$T/run/debug-pending"
+early=$(grep -n '\] rcS: early$' "$B1" | cut -d: -f1)
+first=$(grep -n '\] odi init: ' "$B1" | head -n 1 | cut -d: -f1)
+if [ -n "$early" ] && [ -n "$first" ] && [ "$early" -lt "$first" ]; then ok; else bad "rcS's line not ahead of odi init's ($early, $first)"; fi
+has '\] odi init: config partition$' "$B1"
+has '\] odi init:   debug: /proc/watchdog/watchdog_flag was unreadable; set to 1 now$' "$B1"
+has "debug: step 'config partition' took [0-9]* ms, 0 problem lines" "$B1"
+has "debug: step 'SSH' took [0-9]* ms" "$B1"
+has '\] odi init: done, 0 failures$' "$B1"
+has 'debug: odi init finished: init-done 0 (0 failures)' "$B1"
+# the flag is written right after the guard step, before the mount
+wd=$(grep -n 'write /proc/watchdog/watchdog_flag 1' "$T/log" | head -n 1 | cut -d: -f1)
+mt=$(grep -n '^mount ' "$T/log" | head -n 1 | cut -d: -f1)
+if [ -n "$wd" ] && [ -n "$mt" ] && [ "$wd" -lt "$mt" ]; then ok; else bad "watchdog flag not before the mount ($wd, $mt)"; fi
+has 'insmod /lib/modules/pf_rg.ko' "$T/log"
+
+# -- odi debug-log: text and stdin into boot-<n>.log (stamped), snapshots raw
+run 0 debug-log boot "rcS: odi init exit 0"
+has '^\[ *[0-9.]*\] rcS: odi init exit 0$' "$B1"
+printf 'line a\nline b\n' | "$ODI" debug-log boot >/dev/null 2>&1 && ok || bad "debug-log boot stdin"
+has '\] line b$' "$B1"
+printf '== snapshot\neth0 1 2\n' | "$ODI" debug-log snap >/dev/null 2>&1 && ok || bad "debug-log snap"
+has '^eth0 1 2$' "$D/snap-1.log"
+run 2 debug-log
+run 2 debug-log other
+
+# -- the snapshot cap: one boot's snap-<n>.log never passes DBG_SNAP_MAX
+# (24576), and says once that it dropped something
+head -c 6000 /dev/zero | tr '\0' 'x' >"$T/chunk"
+i=0
+while [ $i -lt 6 ]; do "$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1; i=$((i + 1)); done
+le "$(size "$D/snap-1.log")" 24576 "snap-1.log size"
+has 'debug: cap reached, 6000 bytes dropped' "$D/snap-1.log"
+
+# -- skip-rg: no /proc/rg writes and no pf_rg.ko, omcidrv still loaded
+boot
+: >"$D/skip-rg"
+run 0 init
+has 'debug: skip-rg: no /proc/rg writes, no pf_rg.ko' "$D/boot-2.log"
+lacks 'pf_rg.ko' "$T/log"
+lacks '/proc/rg/' "$T/log"
+has 'insmod /lib/modules/omcidrv.ko' "$T/log"
+rm -f "$D/skip-rg"
+
+# -- the ring: boots 1..6, only the last four stay; the total cap holds
+i=3
+while [ $i -le 6 ]; do
+	boot
+	run 0 init
+	printf 'snap %s\n' $i | "$ODI" debug-log snap >/dev/null 2>&1
+	i=$((i + 1))
+done
+has '^6$' "$D/seq"
+absent "$D/boot-1.log"
+absent "$D/snap-1.log"
+absent "$D/boot-2.log"
+exists "$D/boot-3.log"
+exists "$D/boot-6.log"
+exists "$D/snap-6.log"
+le "$(total)" 65536 "odi-debug total"
+
+# -- the total cap: other files under odi-debug count; a boot whose files
+# would pass 64 KiB in all gets the older boots dropped first, and an
+# append that would pass it is refused
+head -c 30000 /dev/zero >"$D/filler"
+boot
+run 0 init
+has '^7$' "$D/seq"
+absent "$D/boot-3.log"
+le "$(total)" 65536 "odi-debug total with a filler"
+head -c 20000 /dev/zero >"$D/filler2"
+i=0
+while [ $i -lt 6 ]; do "$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1; i=$((i + 1)); done
+le "$(total)" 65536 "odi-debug total after appends"
+rm -f "$D/filler" "$D/filler2"
+
+# -- the free-space margin: below 64 KiB free plus the line, nothing is
+# written; under 68 KiB at boot the log is off and the boot not numbered
+before=$(size "$D/boot-7.log")
+ODI_DEBUG_FREE=65600 "$ODI" debug-log boot "should not land" >/dev/null 2>&1
+lacks 'should not land' "$D/boot-7.log"
+if [ "$(size "$D/boot-7.log")" = "$before" ]; then ok; else bad "boot-7.log grew below the margin"; fi
+boot
+run 0 debug-log boot "rcS: held"
+ODI_DEBUG_FREE=66000 run 0 init
+has 'debug: no persistent log this boot' "$T/out"
+has '^7$' "$D/seq"
+has '^0$' "$T/run/debug-boot"
+absent "$T/run/debug-pending"
+absent "$D/boot-8.log"
+run 1 debug-log boot "no log this boot"
+absent "$T/run/debug-pending"
+# the config partition does not mount: no log either, nothing held
+boot
+run 0 debug-log boot "rcS: held"
+FAKE_MOUNT_FAIL=1 run 1 init
+has '^0$' "$T/run/debug-boot"
+absent "$T/run/debug-pending"
+has '^7$' "$D/seq"
+run 1 debug-log boot "no log this boot"
+
+# -- the reboot reason: the trial guard writes it before it reboots
+echo "console=ttyS0 root=31:7" >"$R/proc/cmdline"
+boot
+rm -f "$T/cfg/dropbear_ed25519_host_key"
+FAKE_RUN_RC=1 FAKE_OMCI=1 run 1 init
+wait_reboot
+has '^\[ *[0-9.]*\] reboot: trial guard: odi init exited with status 1 at up [0-9]*\.[0-9]* s$' "$D/boot-8.log"
+has "debug: step 'SSH' took [0-9]* ms, 1 problem line$" "$D/boot-8.log"
+: >"$T/cfg/dropbear_ed25519_host_key"
+# odi init dying half-way: the guard's line still lands
+boot
+FAKE_OMCI=1 FAKE_CRASH=1 run 139 init
+wait_reboot
+has 'reboot: trial guard: odi init died before finishing at up' "$D/boot-9.log"
+lacks 'odi init finished' "$D/boot-9.log"
+
+echo "debug.sh: $n checks, $fails failed"
+[ $fails -eq 0 ]

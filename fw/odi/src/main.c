@@ -19,6 +19,7 @@
 #include "cfg.h"
 #include "clock.h"
 #include "confirm.h"
+#include "dbg.h"
 #include "dns.h"
 #include "flash.h"
 #include "fw.h"
@@ -1081,6 +1082,10 @@ int main(int argc, char **argv)
 		rc = fw_print_version(ODI_VERSION, stdout);
 	else if (!strcmp(argv[1], "--version"))
 		rc = printf("odi %s\n", ODI_VERSION) < 0;
+#ifdef ODI_DEBUG
+	else if (!strcmp(argv[1], "debug-log"))
+		rc = cmd_debug_log(argc - 2, argv + 2);
+#endif
 	else
 		rc = usage();
 	hw_linux_close();

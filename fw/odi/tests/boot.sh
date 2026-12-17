@@ -144,7 +144,13 @@ run 0 init
 lacks 'imported' "$T/out"
 has 'MAC ageing 600 s' "$T/out"
 lacks 'dropbearkey' "$T/log"
-lacks 'watchdog_flag' "$T/log"
+# (a debug build sets the flag early on every boot, before the config is
+# read: tests/debug.sh; the watchdog step itself is still skipped)
+if [ "${ODI_DEBUG_BUILD:-}" = 1 ]; then
+	lacks 'odi init: watchdog' "$T/out"
+else
+	lacks 'watchdog_flag' "$T/log"
+fi
 
 # -- omci files: a DEBUG_MODE copy is kept, others follow the image
 printf 'mib v2\n' >"$R/etc/omci_mib.cfg"
