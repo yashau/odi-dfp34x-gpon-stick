@@ -602,8 +602,9 @@ The config partition also holds the stick's identity, and the old firmware
 erases it if its JFFS2 doesn't mount. So the log keeps to fixed limits: 64
 KiB under `odi-debug/` in all (12 KiB of boot log and 24 KiB of snapshots per
 boot), and nothing is written once the partition would have less than 64 KiB
-free. A log that reached its limit says `debug: cap reached` once and stops
-growing; one that was refused for space says so on the console.
+free. What a limit kept out is marked in the file with `debug: cap
+reached, <bytes> bytes dropped`; a boot that found too little free space
+keeps no log and says `debug: no persistent log this boot` on the console.
 
 ### Before the trial
 
