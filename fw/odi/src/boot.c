@@ -593,6 +593,134 @@ static int step_rg_gwsvc(const struct hw *h, FILE *o)
 	return fails != 0;
 }
 
+/* The management trap. In bridge mode pf_rg's omci_MaintainVlanTable
+ * (run on every bridge connection change, never in router mode) moves
+ * the LAN port's untagged ingress out of VLAN 4009, so br0's MAC is no
+ * longer a known L2 address there; on a Calix line the Dot1RateLimiter
+ * the OLT provisions becomes 0-kbps unknown-unicast and broadcast
+ * meters on that port, and every frame to the stick is dropped 3-8 s
+ * after O5. The 2C3 keeps management because its pf_rtk adds a static
+ * L2 entry for br0's MAC on the CPU port. odi adds one RG ACL instead:
+ * frames from the LAN port to br0's MAC go to the CPU, whatever the
+ * VLAN or the meter. Its weight is above stock's control-packet rules
+ * (400). Action 4 (trap to the protocol stack) by default; 2 is the
+ * plain trap. Which one reaches Linux only a stick can show, so the
+ * debug build reads it from <config dir>/odi-debug/trap-action: "2",
+ * "4" or "off". ARP to the stick is broadcast and still meets the
+ * meter: on such a line the router needs a static ARP entry
+ * (docs/calix-axos.md). */
+#define MGMT_TRAP_WEIGHT 500
+#define MGMT_TRAP_WALK 1024 /* RG ACL entries the daemon looks through */
+
+int mgmt_trap_action(const char *path)
+{
+	char s[16];
+	size_t n;
+	FILE *f;
+
+	if (!path || !(f = fopen(path, "r")))
+		return RT_ACL_TRAP_TO_PS;
+	n = fread(s, 1, sizeof(s) - 1, f);
+	fclose(f);
+	s[n] = 0;
+	s[strcspn(s, " \t\r\n")] = 0;
+	if (!strcmp(s, "2"))
+		return RT_ACL_TRAP;
+	if (!strcmp(s, "off"))
+		return -1;
+	return RT_ACL_TRAP_TO_PS;
+}
+
+static int trap_action(void)
+{
+#ifdef ODI_DEBUG
+	char p[512];
+
+	snprintf(p, sizeof(p), "%s/odi-debug/trap-action", odi_path(P_CFGDIR));
+	return mgmt_trap_action(p);
+#else
+	return mgmt_trap_action(NULL);
+#endif
+}
+
+static void trap_rule(struct rt_rg_acl *a, const unsigned char mac[6], int action)
+{
+	memset(a, 0, sizeof(*a));
+	a->fields_lo = RT_ACL_F_INGRESS_PORT | RT_ACL_F_DMAC;
+	a->weight = MGMT_TRAP_WEIGHT;
+	a->port_mask = RG_ACL_LAN;
+	memcpy(a->dmac, mac, 6);
+	memset(a->dmac_mask, 0xff, 6);
+	a->action = (uint32_t)action;
+}
+
+static int step_mgmt_trap(const struct hw *h, FILE *o, const unsigned char *macp)
+{
+	struct rt_rg_acl a;
+	unsigned char mac[6];
+	int act = trap_action();
+
+	if (act < 0) {
+		fprintf(o, "odi init:   management trap: off (odi-debug/trap-action)\n");
+		return 0;
+	}
+	if (dev_mac(h, macp, "/sys/class/net/br0/address", mac)) {
+		fprintf(o, "odi init:   br0's MAC unknown: management trap not added; failed\n");
+		return 1;
+	}
+	trap_rule(&a, mac, act);
+	if (acl_add(h, o, "management trap", &a))
+		return 1;
+	fprintf(o,
+		"odi init:   management trap: LAN port -> %02x:%02x:%02x:%02x:%02x:%02x to the "
+		"CPU (action %d)\n",
+		mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], act);
+	return 0;
+}
+
+/* Whether RG's ACL table holds the rule: a walk with
+ * rtk_rg_aclFilterAndQos_find, which answers the rule at the index
+ * asked or the next one, and an error past the last. */
+static int trap_present(const struct hw *h, const struct rt_rg_acl *want)
+{
+	const uint32_t f = RT_ACL_F_INGRESS_PORT | RT_ACL_F_DMAC;
+	uint8_t buf[RT_BUF_MAX];
+	struct rt_rg_acl a;
+	int32_t idx = 0, got;
+	int n;
+
+	for (n = 0; n < MGMT_TRAP_WALK; n++) {
+		rt_enc_rg_acl_find(buf, idx);
+		if (rt_do_get(&h->rt.ro, RT_RG_ACL_FIND, buf))
+			return 0;
+		if ((got = rt_dec_rg_acl_idx(buf)) < idx)
+			return 0;
+		rt_dec_rg_acl(buf, &a);
+		if ((a.fields_lo & f) == f && a.port_mask == want->port_mask &&
+		    !memcmp(a.dmac, want->dmac, 6) && a.action == want->action)
+			return 1;
+		idx = got + 1;
+	}
+	return 0;
+}
+
+int mgmt_trap_check(const struct hw *h, FILE *o)
+{
+	struct rt_rg_acl a;
+	unsigned char mac[6];
+	int act = trap_action();
+
+	if (act < 0)
+		return 0;
+	if (dev_mac(h, NULL, "/sys/class/net/br0/address", mac))
+		return -1;
+	trap_rule(&a, mac, act);
+	if (trap_present(h, &a))
+		return 0;
+	fprintf(o, "odi daemon: the management trap is gone from RG (OMCI?); adding it again\n");
+	return acl_add(h, o, "management trap", &a) ? -1 : 1;
+}
+
 static int init_steps(const struct hw *h, FILE *o)
 {
 	struct cfg *c = &ca;
@@ -679,6 +807,7 @@ static int init_steps(const struct hw *h, FILE *o)
 		fails += wproc(h, o, "/proc/rtl8686gmac/dev_port_mapping", "0 eth0.2");
 		fails += step_rg_lan(h, o, c, macp);
 		fails += step_rg_gwsvc(h, o);
+		fails += step_mgmt_trap(h, o, macp);
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
 	}
 	fails += wproc(h, o, "/proc/power_flag", "0");

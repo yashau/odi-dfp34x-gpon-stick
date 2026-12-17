@@ -19,8 +19,12 @@
  *   every 5 s   PON stall recovery: the ONU stuck in O2..O4 while
  *               omci_app runs -> restart omci_app, then re-activate the
  *               PON, the wait doubling (pon.recovery; events.h)
- *   every 10 s  storm control re-asserted if OMCI changed the port
- *               enables (switch.enforce_storm_control); the MAC table
+ *   every 10 s  the management trap (boot.c) added again if RG's ACL
+ *               table lost it; after 3 checks in a row that do not
+ *               find it, the daemon stops and says so
+ *   every 10 s  storm control re-asserted if OMCI changed a port
+ *               enable, meter index or meter rate
+ *               (switch.enforce_storm_control); the MAC table
  *               keys likewise (switch.enforce_mac_table: the 2C3's
  *               pf_rtk.ko writes the OLT's ageing and limit to the chip)
  *   every 60 s  fake-hwclock: the clock saved once a day (clock.h)
@@ -282,6 +286,24 @@ static void pass_recovery(const struct hw *h, struct dstate *d, const struct cst
 	rec_publish(d);
 }
 
+#define TRAP_READDS 3
+
+static void pass_trap(const struct hw *h, FILE *o)
+{
+	static int readds;
+	int r;
+
+	if (readds >= TRAP_READDS)
+		return;
+	if ((r = mgmt_trap_check(h, o)) == 0)
+		readds = 0;
+	else if (++readds == TRAP_READDS)
+		fprintf(o,
+			"odi daemon: the management trap did not stay after %d tries; no longer "
+			"checked\n",
+			TRAP_READDS);
+}
+
 static void pass_storm(const struct hw *h, FILE *o)
 {
 	int n;
@@ -289,7 +311,7 @@ static void pass_storm(const struct hw *h, FILE *o)
 	if (!cfg_int(&ca, K("switch.enforce_storm_control")))
 		return;
 	if ((n = storm_drift(&ca, &h->rt.ro)) > 0) {
-		fprintf(o, "odi daemon: %d storm-control enable%s changed (OMCI?); re-asserting\n",
+		fprintf(o, "odi daemon: %d storm-control setting%s changed (OMCI?); re-asserting\n",
 			n, n == 1 ? "" : "s");
 		apply_storm(&ca, &h->rt, o);
 	}
@@ -353,6 +375,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 			pass_recovery(h, d, &s, o);
 		}
 		if (n % 10 == 0) {
+			pass_trap(h, o);
 			pass_storm(h, o);
 			pass_l2(h, o);
 		}
