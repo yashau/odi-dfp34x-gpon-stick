@@ -28,6 +28,8 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * stock boot and an odi boot can be compared byte for byte. */
 	[RT_RG_INIT_GET] = { "rtk_rg_initParam_get", 'g', 13218, 156, 0 },
 	[RT_RG_INTF_FIND] = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
+	/* odi daemon: is the management trap still there (librtk d140c) */
+	[RT_RG_ACL_FIND] = { "rtk_rg_aclFilterAndQos_find", 'g', 13251, 424, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
 	[RT_PORT_ADMIN_GET] = { "rtk_port_adminEnable_get", 'g', 11442, 260, 0 },
 	/* MAC table: switch.aging, learning_limit(_action), flush_on_link_down.
@@ -895,6 +897,11 @@ void rt_enc_rg_gwsvc(uint8_t *buf, unsigned port, uint32_t type)
  * destination IPv6 0x10 @0xf6; action_type @0x154, qos_actions @0x158,
  * share meter @0x160, acl priority @0x163; acl_weight @0xc). The
  * index stock passes in is 0. */
+static uint16_t rt_be16(const uint8_t *p)
+{
+	return (uint16_t)(p[0] << 8 | p[1]);
+}
+
 void rt_enc_rg_acl(uint8_t *buf, const struct rt_rg_acl *a)
 {
 	rt_enc(buf, RT_RG_ACL_ADD);
@@ -918,6 +925,42 @@ void rt_enc_rg_acl(uint8_t *buf, const struct rt_rg_acl *a)
 	rt_put32(buf + 0x158, a->qos_actions);
 	buf[0x160] = a->share_meter;
 	buf[0x163] = a->priority;
+}
+
+void rt_enc_rg_acl_find(uint8_t *buf, int32_t idx)
+{
+	rt_enc(buf, RT_RG_ACL_FIND);
+	rt_put32(buf + RT_RG_ACL_IDX, (uint32_t)idx);
+}
+
+void rt_dec_rg_acl(const uint8_t *buf, struct rt_rg_acl *a)
+{
+	memset(a, 0, sizeof(*a));
+	a->fields_hi = rt_be32(buf + 0x00);
+	a->fields_lo = rt_be32(buf + 0x04);
+	a->weight = rt_be32(buf + 0x0c);
+	a->port_mask = rt_be32(buf + 0x10);
+	a->ethertype = rt_be32(buf + 0x34);
+	memcpy(a->dmac, buf + 0x6a, 6);
+	a->sport_lo = rt_be16(buf + 0xc0);
+	a->sport_hi = rt_be16(buf + 0xc2);
+	a->dport_lo = rt_be16(buf + 0xc4);
+	a->dport_hi = rt_be16(buf + 0xc6);
+	memcpy(a->dip6, buf + 0xf6, 16);
+	a->ipv4_tagif = rt_be16(buf + 0x10c);
+	a->ipv6_tagif = rt_be16(buf + 0x10e);
+	memcpy(a->dmac_mask, buf + 0x11a, 6);
+	a->ethertype_mask = rt_be32(buf + 0x124);
+	memcpy(a->dip6_mask, buf + 0x140, 16);
+	a->action = rt_be32(buf + 0x154);
+	a->qos_actions = rt_be32(buf + 0x158);
+	a->share_meter = buf[0x160];
+	a->priority = buf[0x163];
+}
+
+int32_t rt_dec_rg_acl_idx(const uint8_t *buf)
+{
+	return (int32_t)rt_be32(buf + RT_RG_ACL_IDX);
 }
 
 void rt_enc_rg_meter(uint8_t *buf, uint32_t idx, uint32_t rate, uint32_t ifg)
