@@ -47,6 +47,18 @@ python tools/stick-telnet-bridge.py run 'cat /proc/cmdline'
 python tools/stick-telnet-bridge.py quit
 ```
 
+After a Fiber Reset or a web-UI factory reset the bridge's session can be reset
+on its first command, which then blocks telnet until a reboot. In that state use
+[tools/stick-telnet-oneshot.py](../tools/stick-telnet-oneshot.py) instead: it
+logs in, runs one command and logs out cleanly each time, and uploads files to
+`/var/tmp` with netcat and an MD5 check. Don't log in while the stick is still
+booting: wait for ping, then about a minute more.
+
+```sh
+python tools/stick-telnet-oneshot.py run 'flash get DEVICE_TYPE'
+python tools/stick-telnet-oneshot.py push rootfs.bin tools/flash-inactive-bank.sh
+```
+
 The shell is root. `flash` and `mib` live in `/etc/scripts`, which is on the
 telnet shell's `PATH` but not on an SSH login's: use `export PATH=$PATH:/etc/scripts`.
 
