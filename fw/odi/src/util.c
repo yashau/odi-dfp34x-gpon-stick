@@ -326,3 +326,25 @@ void kmsg_line(int level, const char *fmt, ...)
 	}
 	close(fd);
 }
+
+static int hexval(char c)
+{
+	return c >= '0' && c <= '9'   ? c - '0'
+	       : c >= 'a' && c <= 'f' ? c - 'a' + 10
+	       : c >= 'A' && c <= 'F' ? c - 'A' + 10
+				      : -1;
+}
+
+int parse_mac(const char *s, unsigned char m[6])
+{
+	int k;
+
+	for (k = 0; k < 6; k++, s += 3) {
+		int hi = hexval(s[0]), lo = hi < 0 ? -1 : hexval(s[1]);
+
+		if (lo < 0 || s[2] != (k < 5 ? ':' : 0))
+			return -1;
+		m[k] = (unsigned char)(hi << 4 | lo);
+	}
+	return 0;
+}

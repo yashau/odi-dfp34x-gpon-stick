@@ -62,6 +62,15 @@ boot() {
 }
 # odi daemon "running": a live pid in the pid file
 daemon_up() { echo "$SLEEPER" >"$T/run/daemon.pid"; }
+# frames <line>...: what br0 receives (tests/fake_hw.c, frame_recv), one
+# "<host|other> <destination MAC>" per line; br0's MAC is the fake
+# kernel's, $BR0. No argument: nothing.
+BR0=00:e0:4c:86:70:01
+frames() {
+	mkdir -p "$R/fake"
+	: >"$R/fake/frames"
+	for f in "$@"; do printf '%s\n' "$f" >>"$R/fake/frames"; done
+}
 
 mkdir -p "$R/proc/net" "$R/etc" "$T/cfg"
 cat >"$R/proc/mtd" <<'EOF'
@@ -81,6 +90,8 @@ cat >"$R/proc/net/tcp" <<'EOF'
 EOF
 printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
 : >"$T/cfg/dropbear_ed25519_host_key"
+# the host's traffic reaches br0 unless a test says otherwise
+frames "host $BR0"
 sleep 600 &
 SLEEPER=$!
 
@@ -107,6 +118,7 @@ if [ "$(grep -n 'trial guard' "$T/out" | cut -d: -f1)" -lt \
 has '^timeout=180$' "$T/run/trial-guard"
 has '^0$' "$T/run/init-done"
 wait_state healthy
+has '^unicast=1$' "$T/run/trial-guard"
 lacks '^reboot' "$T/log"
 run 0 system firmware status
 has '^trial       yes: bank 1 runs once; a reboot returns to bank 0$' "$T/out"
@@ -140,7 +152,7 @@ has '^state=armed$' "$T/run/trial-guard"
 lacks '^reboot' "$T/log"
 run 0 system firmware status
 has '^guard       armed: reboots in 1[0-9][0-9] s unless healthy (timeout 180 s)$' "$T/out"
-has '^  health    init ok, ssh ok, daemon missing, omci_app ok, host link ok$' "$T/out"
+has '^  health    init ok, ssh ok, daemon missing, omci_app ok, host link ok, host unicast ok$' "$T/out"
 sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
 wait_state rebooting
 has '^why=not healthy after 180 s: odi daemon not running$' "$T/run/trial-guard"
@@ -155,7 +167,7 @@ FAKE_HOST_DOWN=1 FAKE_OMCI=1 run 0 init
 sleep 0.5
 has '^state=armed$' "$T/run/trial-guard"
 FAKE_HOST_DOWN=1 run 0 system firmware status
-has '^  health    init ok, ssh ok, daemon ok, omci_app ok, host link down (port down)$' "$T/out"
+has '^  health    init ok, ssh ok, daemon ok, omci_app ok, host link down (port down), host unicast ok$' "$T/out"
 sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
 wait_state rebooting
 has '^why=not healthy after 180 s: no host link (port down)$' "$T/run/trial-guard"
@@ -186,6 +198,79 @@ has '^state=armed$' "$T/run/trial-guard"
 lacks '^reboot' "$T/log"
 wait_state healthy
 lacks '^reboot' "$T/log"
+
+# -- the host link is up but no unicast frame to br0's own MAC arrives:
+# br0 sees only broadcasts and multicasts (link up, the host sends, but
+# nothing addressed to the stick reaches its IP stack). Rebooted at the
+# deadline.
+boot
+daemon_up
+frames "other ff:ff:ff:ff:ff:ff" "other 01:00:5e:00:00:01" "other ff:ff:ff:ff:ff:ff"
+FAKE_OMCI=1 run 0 init
+sleep 0.5
+has '^state=armed$' "$T/run/trial-guard"
+has '^unicast=0$' "$T/run/trial-guard"
+run 0 system firmware status
+has '^  health    init ok, ssh ok, daemon ok, omci_app ok, host link ok, host unicast none yet$' "$T/out"
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+has '^why=not healthy after 180 s: no unicast to br0 (link up, 3 other frames)$' "$T/run/trial-guard"
+has '^reboot' "$T/log"
+# unicast, but to another MAC (a bridge port's, as when eth0.2 and br0
+# differ): it doesn't count either
+boot
+daemon_up
+frames "host 02:00:00:00:00:99"
+FAKE_OMCI=1 run 0 init
+sleep 0.5
+has '^state=armed$' "$T/run/trial-guard"
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+has '^why=not healthy after 180 s: no unicast to br0 (link up, 1 other frame)$' "$T/run/trial-guard"
+# br0 can't be read at all; and both the link and the unicast missing
+boot
+daemon_up
+FAKE_FRAME_FAIL=1 FAKE_OMCI=1 run 0 init
+sleep 0.5
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+has '^why=not healthy after 180 s: no unicast to br0 (link up, br0 unreadable: No such device)$' "$T/run/trial-guard"
+boot
+daemon_up
+frames
+FAKE_HOST_DOWN=1 FAKE_OMCI=1 run 0 init
+sleep 0.5
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+has '^why=not healthy after 180 s: no host link (port down), no unicast to br0 (link down, 0 other frames)$' "$T/run/trial-guard"
+
+# -- unicast to br0's MAC in the window, after other traffic: armed until
+# it arrives, healthy once it does
+boot
+daemon_up
+frames "other ff:ff:ff:ff:ff:ff"
+FAKE_OMCI=1 run 0 init
+sleep 0.5
+has '^state=armed$' "$T/run/trial-guard"
+printf 'host %s\n' "$BR0" >>"$R/fake/frames"
+wait_state healthy
+has '^unicast=1$' "$T/run/trial-guard"
+lacks '^reboot' "$T/log"
+
+# -- unicast to br0's MAC only after the window closed: too late, rolled back
+boot
+daemon_up
+frames
+FAKE_OMCI=1 run 0 init
+sleep 0.5
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+printf 'host %s\n' "$BR0" >>"$R/fake/frames"
+sleep 0.5
+has '^state=rebooting$' "$T/run/trial-guard"
+has '^unicast=0$' "$T/run/trial-guard"
+has '^why=not healthy after 180 s: no unicast to br0 (link up, 0 other frames)$' "$T/run/trial-guard"
+frames "host $BR0"
 
 # -- omci_app required by default; system.trial_omci = false drops it
 boot
@@ -240,7 +325,7 @@ wait_state committed
 sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
 sleep 0.5
 lacks '^reboot' "$T/log"
-rm -r "$R/fake"
+rm "$R/fake/sw_commit"
 
 # -- bank 1 committed (after the commit's reboot): no trial, no guard
 boot

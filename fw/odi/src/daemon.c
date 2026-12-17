@@ -514,7 +514,7 @@ static void pass_health(const struct hw *h, long long now)
 		return;
 	memset(&g, 0, sizeof(g));
 	g.port = (int)cfg_int(&ca, K("ssh.port"));
-	guard_health(&ro, &g, &x);
+	guard_health(&ro, &g, NULL, &x);
 	if (!x.ssh)
 		return;
 	health_done = 1;

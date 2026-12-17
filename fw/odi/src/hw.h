@@ -60,6 +60,14 @@ struct hw {
 	long long (*clock_now)(void *ctx);
 	int (*clock_step)(void *ctx, long long delta_us);
 	int (*clock_slew)(void *ctx, long long delta_us);
+	/* The next frame received on ifname, without waiting: an AF_PACKET
+	 * socket for every protocol, bound to ifname on the first call
+	 * (ifname NULL closes it). Its first cap bytes go to buf, and *host
+	 * says whether the kernel took it as addressed to this host
+	 * (PACKET_HOST). The bytes in buf, 0 when none is pending, or
+	 * -errno. */
+	long (*frame_recv)(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap,
+			   int *host);
 };
 
 /* The read-only part, for `odi probe` and `odi show`. */

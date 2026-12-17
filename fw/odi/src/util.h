@@ -64,6 +64,8 @@ long long str_num(const char *s, long long lo, long long hi);
 /* One /proc/mtd line, `mtd<n>: <size> <erasesize> "<name>"` (sizes in
  * hex): 0 with *idx, *size and *name (at the opening quote) set, or -1. */
 int mtd_line(const char *line, int *idx, unsigned long *size, const char **name);
+/* "00:11:22:aa:bb:cc" (nothing after it) into m: 0, or -1. */
+int parse_mac(const char *s, unsigned char m[6]);
 long long mono_now(void);
 long long mono_ms(void);
 

@@ -6,9 +6,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <net/ethernet.h>
 #include <net/if.h>
 #include <net/route.h>
 #include <netinet/in.h>
+#include <netpacket/packet.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -652,6 +654,52 @@ static int lx_clock_slew(void *ctx, long long delta_us)
 	return adjtime(&tv, NULL) < 0 ? -errno : 0;
 }
 
+static int frame_fd = -1;
+
+static long lx_frame_recv(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap,
+			  int *host)
+{
+	struct sockaddr_ll a;
+	socklen_t al = sizeof(a);
+	ssize_t n;
+
+	(void)ctx;
+	*host = 0;
+	if (!ifname) {
+		if (frame_fd >= 0)
+			close(frame_fd);
+		frame_fd = -1;
+		return 0;
+	}
+	if (frame_fd < 0) {
+		/* Protocol 0 until bound: no frame from another interface is
+		 * queued in between. A small receive buffer: only the first
+		 * frame to this host matters, the rest are dropped. */
+		int rcv = 2048, e;
+
+		memset(&a, 0, sizeof(a));
+		a.sll_family = AF_PACKET;
+		a.sll_protocol = htons(ETH_P_ALL);
+		if (!(a.sll_ifindex = (int)if_nametoindex(ifname)))
+			return -errno;
+		if ((frame_fd = socket(AF_PACKET, SOCK_RAW | SOCK_CLOEXEC, 0)) < 0)
+			return -errno;
+		setsockopt(frame_fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof(rcv));
+		if (bind(frame_fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
+			e = errno;
+			close(frame_fd);
+			frame_fd = -1;
+			return -e;
+		}
+	}
+	memset(&a, 0, sizeof(a));
+	n = recvfrom(frame_fd, buf, cap, MSG_DONTWAIT, (struct sockaddr *)&a, &al);
+	if (n < 0)
+		return errno == EAGAIN ? 0 : -errno; /* EWOULDBLOCK is EAGAIN on Linux */
+	*host = a.sll_pkttype == PACKET_HOST;
+	return (long)n;
+}
+
 struct hw *hw_linux(void)
 {
 	static struct hw h;
@@ -679,6 +727,7 @@ struct hw *hw_linux(void)
 	h.clock_now = lx_clock_now;
 	h.clock_step = lx_clock_step;
 	h.clock_slew = lx_clock_slew;
+	h.frame_recv = lx_frame_recv;
 	return &h;
 }
 
