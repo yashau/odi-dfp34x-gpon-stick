@@ -291,11 +291,10 @@ static void pass_recovery(const struct hw *h, struct dstate *d, const struct cst
 static void pass_trap(const struct hw *h, FILE *o)
 {
 	static int readds;
-	int r;
 
 	if (readds >= TRAP_READDS)
 		return;
-	if ((r = mgmt_trap_check(h, o)) == 0)
+	if (mgmt_trap_check(h, o) == 0)
 		readds = 0;
 	else if (++readds == TRAP_READDS)
 		fprintf(o,

@@ -2123,6 +2123,8 @@ static void test_mgmt_trap(void)
 	};
 
 	CHECK(o != NULL);
+	if (!o)
+		return;
 	CHECK(mgmt_trap_action(NULL) == RT_ACL_TRAP_TO_PS);
 	snprintf(dir, sizeof(dir), "%s/odi-trap-XXXXXX", t ? t : ".");
 	CHECK(mkdtemp(dir) != NULL);
@@ -2130,6 +2132,8 @@ static void test_mgmt_trap(void)
 	CHECK(mgmt_trap_action(p) == RT_ACL_TRAP_TO_PS); /* no file */
 	for (i = 0; i < (int)(sizeof(files) / sizeof(files[0])); i++) {
 		CHECK((f = fopen(p, "w")) != NULL);
+		if (!f)
+			continue;
 		fputs(files[i].text, f);
 		fclose(f);
 		CHECK(mgmt_trap_action(p) == files[i].want);
