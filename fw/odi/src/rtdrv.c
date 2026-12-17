@@ -853,6 +853,14 @@ int rt_host_link(const struct rtio *io, char *why, size_t cap)
 	return v == RT_SDS_LINK_UP;
 }
 
+int rt_walk_next(int32_t got, int32_t *idx)
+{
+	if (got == INT32_MAX)
+		return 0;
+	*idx = got + 1;
+	return 1;
+}
+
 const char *rt_strerr(int rc, char *buf, unsigned cap)
 {
 	if (!rc)

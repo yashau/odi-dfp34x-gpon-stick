@@ -2300,6 +2300,7 @@ static void test_mgmt_trap(void)
 			fclose(po);
 			CHECK(pb && strstr(pb, "rg-acl 2147483647 ") != NULL);
 			CHECK(pb && !strstr(pb, "rg-acl -2147483648 "));
+			CHECK(pb && !strstr(pb, "rg-acl none"));
 			free(pb);
 		}
 	}
@@ -2307,6 +2308,42 @@ static void test_mgmt_trap(void)
 	setenv("FAKE_RG_FAIL", "rtk_rg_aclFilterAndQos_add", 1);
 	CHECK(mgmt_trap_check(h, o) == -1);
 	unsetenv("FAKE_RG_FAIL");
+	fake_reset();
+	/* RG storm and interface finds that answer the last possible index:
+	 * `odi probe bridge`'s walks and `odi probe`'s interface walk print
+	 * that entry once and stop (no index + 1 overflow or wrap) */
+	fake_reset();
+	fake.find_last = 1;
+	{
+		struct hw_ro ro = hw_readonly(h);
+		char *pb = NULL;
+		size_t pn = 0;
+		FILE *po = open_memstream(&pb, &pn);
+		const char *p1;
+
+		CHECK(po != NULL);
+		if (po) {
+			probe_bridge(&ro, po);
+			fclose(po);
+			p1 = pb ? strstr(pb, "\nrg-storm 2147483647 ") : NULL;
+			CHECK(p1 != NULL && !strstr(p1 + 1, "\nrg-storm "));
+			p1 = pb ? strstr(pb, "\nrg-intf 2147483647 ") : NULL;
+			CHECK(p1 != NULL && !strstr(p1 + 1, "\nrg-intf "));
+			CHECK(pb && !strstr(pb, "-2147483648"));
+			free(pb);
+		}
+		pb = NULL;
+		pn = 0;
+		po = open_memstream(&pb, &pn);
+		CHECK(po != NULL);
+		if (po) {
+			(void)probe_run(&ro, 0, po);
+			fclose(po);
+			p1 = pb ? strstr(pb, "value index=2147483647 as a LAN interface") : NULL;
+			CHECK(p1 != NULL && !strstr(p1 + 1, "value index="));
+			free(pb);
+		}
+	}
 	fake_reset();
 	fclose(o);
 }
