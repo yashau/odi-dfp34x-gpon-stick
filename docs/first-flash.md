@@ -319,6 +319,13 @@ the trial bank (the one written) and the committed bank (the running one).
 
 **Ask the owner** before this: the internet drops for a few minutes.
 
+**On a Calix line**, first add a static ARP entry on the router for the
+stick's management address and br0's MAC (the identity MAC):
+`/ip arp add address=<ip> mac-address=<mac> interface=sfp1` on a MikroTik.
+Calix's rate limiter becomes a 0-kbps broadcast meter on the LAN port, which
+drops the router's ARP requests, so without the entry management is lost once
+the PON comes up ([calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
+
 ```sh
 old reboot
 ```
@@ -412,7 +419,8 @@ output to a file (names in brackets). Mask identities before sending.
    into /var/config/odi.toml`. Lines marked `(Todo)` are known gaps, not
    failures. The `odi init: RG and OMCI driver` and `odi init: management`
    steps show no `failed` line, and the management step names `RG LAN
-   interface 0:` with the management address. The `odi init: laser pins`
+   interface 0:` with the management address and has a `management trap:
+   LAN port -> <br0's MAC> to the CPU (action 4)` line. The `odi init: laser pins`
    step has no `CRIT:` line under it (decision 17 in custom-firmware.md).
 
 2. Status [`status.txt`]:

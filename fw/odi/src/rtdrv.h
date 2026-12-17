@@ -56,6 +56,7 @@ enum rt_call {
 	RT_DEVINFO,
 	RT_RG_INIT_GET,
 	RT_RG_INTF_FIND,
+	RT_RG_ACL_FIND,
 	RT_PORT_ADMIN_GET,
 	RT_L2_AGING_GET,
 	RT_L2_LIMIT_GET,
@@ -312,6 +313,12 @@ struct rt_rg_acl {
 };
 #define RT_RG_ACL_IDX 0x1a0
 void rt_enc_rg_acl(uint8_t *buf, const struct rt_rg_acl *a);
+/* rtk_rg_aclFilterAndQos_find: the rule at index idx or the next valid
+ * one after it; the index it found comes back @0x1a0 (diag's `rg get
+ * acl-filter entry` compares it with the one it asked for). */
+void rt_enc_rg_acl_find(uint8_t *buf, int32_t idx);
+void rt_dec_rg_acl(const uint8_t *buf, struct rt_rg_acl *a);
+int32_t rt_dec_rg_acl_idx(const uint8_t *buf);
 void rt_enc_rg_meter(uint8_t *buf, uint32_t idx, uint32_t rate, uint32_t ifg);
 
 /* Decoders. */

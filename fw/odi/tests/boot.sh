@@ -142,16 +142,21 @@ acl_pd="$a @4=00000009 @c=00000190 @10=00000005 @34=00008863 @124=0000ffff $q7"
 acl_ps="$a @0=000000c0 @4=00000009 @c=00000190 @10=00000005 @34=00008864 @124=0000ffff $q7"
 acl_cpu="$a @4=00000009 @c=00000190 @10=00000008 @34=00000806 @124=0000ffff $q7"
 acls="$acl_me,$acl_bc,$acl_dhcp,set 13253 len 12,rg rtk_rg_shareMeter_set 14 80 1,$a $d6 $acl_6c $qm,$a $d6 $acl_6s $qm,$a $d6 $acl_6c $q7,$a $d6 $acl_6s $q7,$acl_sn,$acl_all,$acl_pd,$acl_ps,$acl_cpu"
+# the management trap: LAN port (0x1) and br0's MAC (0x80) -> trap to
+# the protocol stack (4), weight 500, after the gateway service ports
+rg_trap="$a @4=00000081 @c=000001f4 @10=00000001 @68=000002aa @6c=bbccdd01 @118=0000ffff @11c=ffffffff @154=00000004"
 has "^$rg_init\$" "$T/log"
 has "^$rg_lan\$" "$T/log"
+has "^$rg_trap\$" "$T/log"
+has 'management trap: LAN port -> 02:aa:bb:cc:dd:01 to the CPU (action 4)' "$T/out"
 has 'RG LAN interface 0: 192.168.1.1/24, vlan 4009, untagged on the host port' "$T/out"
 # stock's order: flood2CPU, initParam_set, port range, proc_to_pipe,
 # storm control, the ACLs (the meter before the DHCPv6 ones), omcidrv,
 # pf_rg; then br0, dev_port_mapping, the LAN interface, the gateway
-# service ports, the address
+# service ports, the management trap, the address
 order=$(grep -E '^(write /proc/rg/|rg |set 12727 |set 13253 |insmod |bridge |write /proc/rtl8686gmac|mgmt )' "$T/log" |
 	sed 's/^set 12727 .*/storm/; s/^mgmt .*/mgmt/' | uniq | tr '\n' ,)
-want="write /proc/rg/layer2LookupMissFlood2CPU 1,$rg_init,write /proc/rg/port_range_used_by_ps 10000 12000,write /proc/rg/proc_to_pipe 1,storm,$acls,insmod /lib/modules/omcidrv.ko,insmod /lib/modules/pf_rg.ko,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01,write /proc/rtl8686gmac/dev_port_mapping 0 eth0.2,$rg_lan,$rg_dns,$rg_ntp,mgmt,"
+want="write /proc/rg/layer2LookupMissFlood2CPU 1,$rg_init,write /proc/rg/port_range_used_by_ps 10000 12000,write /proc/rg/proc_to_pipe 1,storm,$acls,insmod /lib/modules/omcidrv.ko,insmod /lib/modules/pf_rg.ko,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01,write /proc/rtl8686gmac/dev_port_mapping 0 eth0.2,$rg_lan,$rg_dns,$rg_ntp,$rg_trap,mgmt,"
 if [ "$order" = "$want" ]; then ok; else bad "RG order: $order"; fi
 has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p pl&m -l user1 .*-iot_vid 100 ' "$T/log"
 has 'omci_app started' "$T/out"
@@ -385,8 +390,18 @@ run 0 init
 run 0 daemon --passes 10
 has 'odi daemon: started' "$T/out"
 has 'odi daemon: stopped' "$T/out"
-lacks 'omci_restart\|set ' "$T/log"
+lacks 'omci_restart\|set \|^rg ' "$T/log"
 absent "$T/run/daemon.pid"
+# the management trap gone from RG (OMCI): added again with br0's MAC
+# (the fake kernel's); a table that never shows it: 3 tries, then quiet
+: >"$T/log"
+FAKE_RG_ACL_GONE=1 run 0 daemon --passes 10
+has 'management trap is gone from RG' "$T/out"
+has "^$a @4=00000081 @c=000001f4 @10=00000001 @68=000000e0 @6c=4c867001 @118=0000ffff @11c=ffffffff @154=00000004\$" "$T/log"
+: >"$T/log"
+FAKE_RG_ACL_GONE=1 run 0 daemon --passes 60
+if [ "$(grep -c '^rg rtk_rg_aclFilterAndQos_add' "$T/log")" = 3 ]; then ok; else bad "want 3 trap re-adds"; fi
+has 'management trap did not stay after 3 tries; no longer checked' "$T/out"
 # signal without sync: CDR reset every 2 s, logged once per episode
 FAKE_NOSYNC=1 run 0 daemon --passes 4
 has 'resetting the SerDes CDR' "$T/out"
@@ -417,7 +432,18 @@ run 0 set switch.enforce_storm_control true
 run 0 config apply
 : >"$T/log"
 FAKE_STORM_OFF=1 run 0 daemon --passes 10
-has '6 storm-control enables changed' "$T/out"
+has '6 storm-control settings changed' "$T/out"
+has 'set 12729 len 64' "$T/log"
+# ... and when OMCI moved a port's meter index or changed the meter's
+# rate (Calix: 0 kbps), not only the enables (the fake also reads
+# multicast on for lan and pon, which odi leaves off: 2 more)
+: >"$T/log"
+FAKE_STORM_IDX=5 run 0 daemon --passes 10
+has '8 storm-control settings changed' "$T/out"
+has 'set 12725 len 64' "$T/log"
+: >"$T/log"
+FAKE_METER_RATE=0 run 0 daemon --passes 10
+has '3 storm-control settings changed' "$T/out"
 has 'set 12729 len 64' "$T/log"
 # MAC table keys re-asserted when OMCI changed them (the fake reads 300 s)
 run 0 set switch.aging 600
