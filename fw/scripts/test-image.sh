@@ -80,6 +80,35 @@ for no in /bin/boa /bin/diag /bin/configd /home/httpd /lib/libmib.so; do
 	if [ -f "$tree" ] && awk '{ print $2 }' "$tree" | grep -qx "$no"; then fail "lacks $no"; else pass "lacks $no"; fi
 done
 
+# The debug image (ODI_DEBUG=1) has fw/image/debug over fw/image/root; the
+# normal one has none of it. Either refuses the other flavour's odi.
+X=$D/x
+rm -rf "$X" && unsquashfs -n -d "$X" "$D/rootfs.bin" etc > /dev/null 2>&1 || true
+if [ "${ODI_DEBUG:-}" = 1 ]; then
+	if [ -x "$X/etc/odi/debug.sh" ] && cmp -s "$X/etc/init.d/rcS" "$FW/image/debug/etc/init.d/rcS" &&
+		cmp -s "$X/etc/inittab" "$FW/image/debug/etc/inittab"; then
+		pass "debug image: debug.sh, the debug rcS and inittab"
+	else
+		fail "debug image: debug.sh, the debug rcS and inittab"
+	fi
+	other='' want="is a debug build; this is a normal image"
+else
+	if [ ! -e "$X/etc/odi/debug.sh" ] && cmp -s "$X/etc/init.d/rcS" "$FW/image/root/etc/init.d/rcS" &&
+		cmp -s "$X/etc/inittab" "$FW/image/root/etc/inittab"; then
+		pass "normal image: no debug.sh, the normal rcS and inittab"
+	else
+		fail "normal image: no debug.sh, the normal rcS and inittab"
+	fi
+	other=1 want="is not a debug build (ODI_DEBUG=1 fw/build.sh)"
+fi
+if ODI_DEBUG=$other sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/flavour.log" 2>&1; then
+	fail "the other flavour's odi rejected"
+elif grep -qF "$want" "$D/flavour.log"; then
+	pass "the other flavour's odi rejected"
+else
+	cat "$D/flavour.log" >&2; fail "the other flavour's odi rejected (for the right reason)"
+fi
+
 # Reproducible: a second assembly, later and under another umask, gives the
 # same bytes.
 sleep 2

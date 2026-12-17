@@ -226,6 +226,38 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
 	case RT_MACFORCE_ST_GET: rt_put32(b + 0x18, getenv("FAKE_FORCED") ? 1 : 0); break;
 	case RT_PORT_LINK_GET: rt_put32(b + 4, getenv("FAKE_HOST_DOWN") ? 0 : 1); break;
+	/* the bridge capture: LAN and CPU in VLAN 1 untagged, 4009 tagged;
+	 * br0's MAC learnt in VLAN 1 only; two RG storm entries on meter 30,
+	 * the finds fail past the last one (the RG ACLs: fk_acl_find) */
+	case RT_RG_PVID_GET: rt_put32(b + 4, 1); break;
+	case RT_VLAN_PORT_GET:
+		rt_put32(b + 0x10, 0x9);
+		rt_put32(b + 0x14, rt_be32(b) == 1 ? 0x9 : 0);
+		break;
+	case RT_VLAN_FID_GET: rt_put32(b + 8, 0); break;
+	case RT_VLAN_EN_GET: rt_put32(b + 0x2c, 1); break;
+	case RT_RG_CVLAN_GET:
+		rt_put32(b + 4, 1);
+		rt_put32(b + 8, 0x9);
+		rt_put32(b + 12, rt_be32(b) == 1 ? 0x9 : 0);
+		break;
+	case RT_L2_ADDR_GET:
+		if (rt_be32(b + 0x140) != 1)
+			return -ENOENT;
+		rt_put32(b + 0x16c, 37);
+		break;
+	case RT_RG_STORM_FIND:
+		if (rt_be32(b + 0x10) >= 2)
+			return -ENOENT;
+		rt_put32(b, 1);
+		rt_put32(b + 4, rt_be32(b + 0x10) ? RT_PORT_CPU : RT_PORT_LAN);
+		rt_put32(b + 8, 3);
+		rt_put32(b + 0xc, 30);
+		break;
+	case RT_RG_METER_GET:
+		rt_put32(b + 4, 2000);
+		rt_put32(b + 8, 1);
+		break;
 	case RT_MACFORCE_GET: /* 1000 full, tx/rx pause on, link down, nway on */
 		rt_put32(b + 0xcc, 2);
 		rt_put32(b + 0xd0, 1);

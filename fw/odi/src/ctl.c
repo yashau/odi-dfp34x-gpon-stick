@@ -19,6 +19,7 @@
 #include "apply.h"
 #include "clock.h"
 #include "confirm.h"
+#include "dbg.h"
 #include "hw.h"
 #include "safe.h"
 #include "util.h"
@@ -229,6 +230,11 @@ int run_actions(const struct cstate *s, unsigned act, FILE *o)
 	if (act & CA_REBOOT) {
 		fprintf(o, "rebooting\n");
 		fflush(o);
+#ifdef ODI_DEBUG
+		dbg_reboot(act & (CA_RESTORE_APPLIED | CA_RESTORE_STARTUP)
+			       ? "config apply --confirm: rolling back"
+			       : "config apply: a reboot-class change");
+#endif
 		sys_reboot(odi_hw());
 	}
 	return bad ? 1 : 0;

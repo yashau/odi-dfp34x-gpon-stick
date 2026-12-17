@@ -65,7 +65,25 @@ WARN_CLANG = -Wno-c11-extensions -Wcast-align -Wcomma -Wconditional-uninitialize
 	-Wassign-enum -Wextra-semi-stmt -Wtautological-constant-in-range-compare \
 	-Wimplicit-int-float-conversion -Wformat-type-confusion
 is_clang = $(shell $(1) --version 2>/dev/null | grep -q clang && echo y)
-warn = $(WARN_COMMON) $(if $(call is_clang,$(1)),$(WARN_CLANG),$(WARN_GCC))
+warn = $(WARN_COMMON) $(if $(call is_clang,$(1)),$(WARN_CLANG),$(WARN_GCC)) $(DBG_DEF)
+
+# DEBUG=1: the debug build (src/dbg.h): -DODI_DEBUG and src/dbg.c in every
+# build this make runs. A normal build has neither, so its odi is the same
+# bytes whether or not the debug code exists. test and lint also cover the
+# debug build (test-debug, lint-debug).
+#
+# FLAVOUR_STAMP holds the flavour the build outputs were made with and
+# changes only when the flavour does, so that switching between DEBUG=1
+# and a normal make rebuilds them rather than reusing the other's.
+DEBUG ?=
+DBG_DEF = $(if $(filter 1,$(DEBUG)),-DODI_DEBUG)
+DBG_SRC = $(if $(filter 1,$(DEBUG)),src/dbg.c)
+FLAVOUR = $(if $(filter 1,$(DEBUG)),debug,normal)
+FLAVOUR_STAMP ?= build/flavour
+ifneq ($(FLAVOUR_STAMP),)
+$(shell mkdir -p $(dir $(FLAVOUR_STAMP)) && { [ "$$(cat $(FLAVOUR_STAMP) 2>/dev/null)" = $(FLAVOUR) ] || \
+	echo $(FLAVOUR) > $(FLAVOUR_STAMP); })
+endif
 
 # Host test builds: optimised enough for _FORTIFY_SOURCE, every UBSan
 # finding fatal.
@@ -88,7 +106,7 @@ LIB = src/toml.c src/reg.c src/cfg.c src/rtdrv.c src/omci.c src/ubootenv.c src/c
       src/confirm.c src/apply.c src/util.c src/show.c src/import.c src/flash.c \
       src/md5.c src/fw.c src/boot.c src/daemon.c src/guard.c src/clock.c src/log.c \
       src/logd.c src/dns.c src/sntp.c src/safe.c src/backup.c src/snmp_ber.c src/snmp_mib.c \
-      src/snmp_agent.c src/events.c src/metrics.c src/reference.c
+      src/snmp_agent.c src/events.c src/metrics.c src/reference.c $(DBG_SRC)
 HDR = $(wildcard src/*.h)
 ODI_SRC = $(LIB) src/main.c src/hw_linux.c
 HOST_SRC = $(ODI_SRC) tests/fake_hw.c
@@ -103,21 +121,21 @@ B = build
 
 all: odi
 
-odi: $(ODI_SRC) $(HDR)
+odi: $(ODI_SRC) $(HDR) $(FLAVOUR_STAMP)
 	$(CC) $(CFLAGS) $(call warn,$(CC)) $(LDFLAGS) -o $@ $(ODI_SRC) -lm
 
 # ---- host tests ----
 
 # odi with the fake backend, for the CLI tests.
-odi-host: $(HOST_SRC) $(TEST_HDR)
+odi-host: $(HOST_SRC) $(TEST_HDR) $(FLAVOUR_STAMP)
 	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) $(FAKE) -o $@ $(HOST_SRC) -lm
 
-unit: $(UNIT_SRC) $(TEST_HDR)
+unit: $(UNIT_SRC) $(TEST_HDR) $(FLAVOUR_STAMP)
 	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) $(FAKE) -o $@ $(UNIT_SRC) -lm
 
 # The fuzz harnesses built with fuzz/replay.c instead of libFuzzer, to
 # replay the seed corpora (reproducers of fixed bugs included).
-FUZZ_DEPS = fuzz/fuzz.h $(LIB) src/hw_linux.c src/main.c tests/fake_hw.c $(TEST_HDR)
+FUZZ_DEPS = fuzz/fuzz.h $(LIB) src/hw_linux.c src/main.c tests/fake_hw.c $(TEST_HDR) $(FLAVOUR_STAMP)
 FUZZ_LIB = $(LIB) src/hw_linux.c tests/fake_hw.c
 $(B)/replay/fuzz_%: fuzz/fuzz_%.c fuzz/replay.c $(FUZZ_DEPS)
 	@mkdir -p $(B)/replay
@@ -130,21 +148,32 @@ fuzz-replay: $(FUZZERS:%=$(B)/replay/fuzz_%)
 		echo "fuzz-replay: $$f: $$(ls fuzz/corpus/$$f | wc -l) inputs ok"; done
 
 # The shell suites, each run as `sh <suite> <odi-host>` by every variant.
-SUITES = tests/cli.sh tests/boot.sh tests/guard.sh tests/lognet.sh
-run_suites = set -e; for t in $(SUITES); do $(1) sh $$t $(2); done
+# tests/debug.sh checks the debug log in a debug build (ODI_DEBUG_BUILD=1)
+# and its absence in a normal one.
+SUITES = tests/cli.sh tests/boot.sh tests/guard.sh tests/lognet.sh tests/debug.sh
+run_suites = set -e; for t in $(SUITES); do ODI_DEBUG_BUILD=$(DEBUG) $(1) sh $$t $(2); done
 
 test: unit odi-host odi fuzz-replay
 	./unit
 	@$(call run_suites,,./odi-host)
 	sh tests/coverage.sh ./odi-host
+	@$(if $(filter 1,$(DEBUG)),,$(MAKE) --no-print-directory test-debug)
+
+# Every suite again on the debug build (DEBUG=1) of odi-host.
+$(B)/debug/odi-host: $(HOST_SRC) src/dbg.c $(TEST_HDR)
+	@mkdir -p $(B)/debug
+	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) -DODI_DEBUG $(FAKE) -o $@ \
+		$(filter-out src/dbg.c,$(HOST_SRC)) src/dbg.c -lm
+test-debug: $(B)/debug/odi-host
+	@set -e; for t in $(SUITES); do ODI_DEBUG_BUILD=1 sh $$t $(B)/debug/odi-host; done
 
 # The same suites built another way into $(B)/<variant>/: the variant's
 # unit and odi-host. RUN wraps every program the suites start.
 define suite
-$(B)/$(1)/unit: $(UNIT_SRC) $(TEST_HDR)
+$(B)/$(1)/unit: $(UNIT_SRC) $(TEST_HDR) $(FLAVOUR_STAMP)
 	@mkdir -p $(B)/$(1)
 	$(2) $(3) $(call warn,$(2)) $(FAKE) -o $$@ $(UNIT_SRC) -lm
-$(B)/$(1)/odi-host: $(HOST_SRC) $(TEST_HDR)
+$(B)/$(1)/odi-host: $(HOST_SRC) $(TEST_HDR) $(FLAVOUR_STAMP)
 	@mkdir -p $(B)/$(1)
 	$(2) $(3) $(call warn,$(2)) $(FAKE) -o $$@ $(HOST_SRC) -lm
 endef
@@ -234,7 +263,7 @@ scan-objs:
 
 CPPCHECK_FLAGS = --enable=all --inconclusive --check-level=exhaustive --error-exitcode=1 \
 	--std=c99 --platform=unix64 --library=posix --inline-suppr --quiet \
-	--suppressions-list=cppcheck.supp -D_GNU_SOURCE -I src -I tests
+	--suppressions-list=cppcheck.supp -D_GNU_SOURCE $(DBG_DEF) -I src -I tests
 # A fresh build dir per run (it holds the whole-program data that
 # unusedFunction needs): a cached result for an unchanged file would leave
 # that file's suppressions unmatched, and cppcheck reports those.
@@ -256,7 +285,10 @@ format:
 format-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
 
-lint: analyze tidy scan cppcheck
+lint: analyze tidy scan cppcheck $(if $(filter 1,$(DEBUG)),,lint-debug)
+# The same analysers over the debug build (its own build directory).
+lint-debug:
+	$(MAKE) --no-print-directory DEBUG=1 B=$(B)/debug FLAVOUR_STAMP= analyze tidy scan cppcheck
 
 # ---- fuzzing ----
 #
@@ -311,5 +343,5 @@ check: lint sanitize fuzz-ci cov
 clean:
 	rm -rf odi odi-host unit $(B)
 
-.PHONY: all test test-clang test-msan test-valgrind sanitize cov analyze tidy scan scan-objs cppcheck \
+.PHONY: all test test-debug lint-debug test-clang test-msan test-valgrind sanitize cov analyze tidy scan scan-objs cppcheck \
 	format format-check lint fuzz-build fuzz-ci fuzz fuzz-replay fuzz-run afl check clean

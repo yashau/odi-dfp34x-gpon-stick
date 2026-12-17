@@ -55,6 +55,9 @@
 #include "dns.h"
 #include "events.h"
 #include "guard.h"
+#ifdef ODI_DEBUG
+#include "dbg.h"
+#endif
 #include "logd.h"
 #include "metrics.h"
 #include "omci.h"
@@ -292,15 +295,35 @@ static void pass_trap(const struct hw *h, FILE *o)
 {
 	static int readds;
 
+	int r;
+
 	if (readds >= TRAP_READDS)
 		return;
-	if (mgmt_trap_check(h, o) == 0)
+#ifdef ODI_DEBUG
+	/* skip-rg: odi init added no trap (boot.c) */
+	if (dbg_skip_rg())
+		return;
+#endif
+	r = mgmt_trap_check(h, o);
+	if (r == 0) {
 		readds = 0;
-	else if (++readds == TRAP_READDS)
+		return;
+	}
+#ifdef ODI_DEBUG
+	dbg_note("daemon: the management trap is gone from RG; %s",
+		 r > 0 ? "added again" : "not added again");
+#endif
+	if (++readds == TRAP_READDS) {
 		fprintf(o,
 			"odi daemon: the management trap did not stay after %d tries; no longer "
 			"checked\n",
 			TRAP_READDS);
+#ifdef ODI_DEBUG
+		dbg_note("daemon: the management trap did not stay after %d tries; no longer "
+			 "checked",
+			 TRAP_READDS);
+#endif
+	}
 }
 
 static void pass_storm(const struct hw *h, FILE *o)

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "boot.h"
+#include "dbg.h"
 #include "omci.h"
 #include "util.h"
 
@@ -604,8 +605,16 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		 * changes only at a boot, so the management trap stays. */
 		if (!cfg_key_equal(from, to, K("management.address")) ||
 		    !cfg_key_equal(from, to, K("management.vlan")) ||
-		    !cfg_key_equal(from, to, K("management.extra_addresses")))
-			bad += rg_lan_set(hw, to, NULL, "  ", out) != 0;
+		    !cfg_key_equal(from, to, K("management.extra_addresses"))) {
+#ifdef ODI_DEBUG
+			/* skip-rg: odi init made no RG calls (boot.c) */
+			if (dbg_skip_rg())
+				fprintf(out,
+					"  debug: skip-rg: the RG LAN interfaces left alone\n");
+			else
+#endif
+				bad += rg_lan_set(hw, to, NULL, "  ", out) != 0;
+		}
 		bad += apply_mgmt(from, to, hw, out) != 0;
 	}
 	if (HAS(BK_OMCI))
