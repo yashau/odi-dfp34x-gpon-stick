@@ -6,6 +6,7 @@
   silent   never answers
   dns      answers A queries for the --name host=ip pairs, NXDOMAIN else
   syslog   appends each datagram as a line to DIR/syslog.log
+  trap     appends each datagram, in hex, as a line to DIR/trap.log
 
 The ports go to DIR/ports as name=port lines once all are bound. Each
 NTP or DNS query is logged to DIR/ntp.log or DIR/dns.log. Exits on
@@ -75,7 +76,7 @@ def main():
     os.makedirs(a.dir, exist_ok=True)
     sel = selectors.DefaultSelector()
     ports = {}
-    for kind in ("ntp", "kod", "silent", "dns", "syslog"):
+    for kind in ("ntp", "kod", "silent", "dns", "syslog", "trap"):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.bind(("127.0.0.1", 0))
         ports[kind] = s.getsockname()[1]
@@ -106,6 +107,9 @@ def main():
             elif kind == "syslog":
                 with open(os.path.join(a.dir, "syslog.log"), "ab") as f:
                     f.write(data + b"\n")
+            elif kind == "trap":
+                with open(os.path.join(a.dir, "trap.log"), "a") as f:
+                    f.write(data.hex() + "\n")
 
 
 if __name__ == "__main__":
