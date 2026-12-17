@@ -94,6 +94,7 @@ enum rt_call {
 	RT_MACFORCE_ST_SET,
 	RT_GPIO_DATA_SET,
 	RT_L2_LMISS_SET,
+	RT_PON_LED_SET,
 	/* RG calls that change state. librtk issues every rtk_rg_* call as
 	 * a getsockopt, so these are 'r': rt_do_rg() makes them through the
 	 * read-write transport, and rt_do_get() refuses them, so `odi
@@ -232,6 +233,7 @@ void rt_enc_l2_limact_set(uint8_t *buf, int port, int action);
 void rt_enc_l2_flush_set(uint8_t *buf, int enable);
 void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value);
 void rt_enc_l2_lmiss_set(uint8_t *buf, int port, int type, int action);
+void rt_enc_pon_led_set(uint8_t *buf, uint32_t type);
 
 /* rtk_rg_initParams_t, 156 bytes (libmib Init_rg_api, 2IY3 3714c..):
  * word 0 holds big-endian bitfields, then five VLAN ids, then 33

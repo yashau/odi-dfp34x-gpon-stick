@@ -884,10 +884,11 @@ static void test_rtdrv(void)
 	for (k = 0; k < RT_NCALLS; k++) {
 		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
 		/* verified from both sticks' binaries: the MAC table calls and
-		 * the host link, the lookup-miss write */
+		 * the host link, the lookup-miss and PON LED writes */
 		CHECK(rt_calls[k].verified == (k >= RT_L2_AGING_GET && k <= RT_L2_FLUSH_GET) +
 						  (k >= RT_L2_AGING_SET && k <= RT_L2_FLUSH_SET) +
-						  (k == RT_PORT_LINK_GET) + (k == RT_L2_LMISS_SET));
+						  (k == RT_PORT_LINK_GET) + (k == RT_L2_LMISS_SET) +
+						  (k == RT_PON_LED_SET));
 	}
 
 	memset(b, 0xee, sizeof(b));
@@ -958,6 +959,13 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_L2_LMISS_SET, { 0x34, 2 }, { 0x3c, 0 }, { 0x40, 0 });
 	rt_enc_l2_lmiss_set(b, 7, 4, 2);
 	BUF_IS(b, RT_L2_LMISS_SET, { 0x34, 7 }, { 0x3c, 4 }, { 0x40, 2 });
+	CHECK(rt_calls[RT_PON_LED_SET].opt == 13719 && rt_calls[RT_PON_LED_SET].len == 12 &&
+	      rt_calls[RT_PON_LED_SET].dir == 's');
+	memset(b, 0xee, sizeof(b));
+	rt_enc_pon_led_set(b, 0);
+	BUF_IS(b, RT_PON_LED_SET, { 0, 0 });
+	rt_enc_pon_led_set(b, 5);
+	BUF_IS(b, RT_PON_LED_SET, { 0, 5 });
 	test_rtdrv_rg();
 	memset(b, 0, sizeof(b));
 	rt_put32(b + 0x38, 3000);
@@ -1376,33 +1384,39 @@ static void test_versions(void)
 {
 	static const char *const env[2] = { "V9.1", "V9.2" };
 	static const char *const env0[2] = { "0", "0" };
+	static const char *const env1[2] = { "V9.1", NULL };
 	struct omci_vers v;
 	char err[200];
 
 	cfg_init(&c1);
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V9.1");
 	CHECK_STR(v.sw[1], "V9.2");
 	CHECK(v.omcc == 0x80);
-	/* chk_swver.sh: 0 means "the image's /etc/version" */
-	omci_versions(&c1, env0, "R1", &v);
-	CHECK_STR(v.sw[0], "R1");
-	CHECK_STR(v.sw[1], "R1");
-	omci_versions(&c1, NULL, NULL, &v);
-	CHECK_STR(v.sw[0], "");
+	/* both 0 (chk_swver.sh's case), one 0, unset or unreadable: stock
+	 * 2IY3's version, never 0 and never odi's */
+	omci_versions(&c1, env0, &v);
+	CHECK_STR(v.sw[0], "V1.1.4-250620");
+	CHECK_STR(v.sw[1], "V1.1.4-250620");
+	omci_versions(&c1, env1, &v);
+	CHECK_STR(v.sw[0], "V9.1");
+	CHECK_STR(v.sw[1], "V1.1.4-250620");
+	omci_versions(&c1, NULL, &v);
+	CHECK_STR(v.sw[0], "V1.1.4-250620");
+	CHECK_STR(v.sw[1], "V1.1.4-250620");
 
 	set1(&c1, "omci.olt_mode", "huawei", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V1R007C00S001");
 	CHECK_STR(v.sw[1], "V1R007C00S001");
 	CHECK(v.omcc == 0x86);
 	set1(&c1, "omci.olt_mode", "zte", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V1.7.1");
 	CHECK_STR(v.sw[1], "V1.7.1");
 	CHECK(v.omcc == 0xa0);
 	set1(&c1, "omci.olt_mode", "custom", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V1.7.1");
 	CHECK(v.omcc == 0x80);
 
@@ -1410,12 +1424,12 @@ static void test_versions(void)
 	set1(&c1, "omci.olt_mode", "huawei", err, sizeof(err));
 	CHECK(set2(&c1, "omci.sw_version", "A1", "") == 0);
 	set1(&c1, "omci.omcc_version", "160", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "A1");
 	CHECK_STR(v.sw[1], "V1R007C00S001");
 	CHECK(v.omcc == 160);
 	set1(&c1, "omci.olt_mode", "generic", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "A1");
 	CHECK_STR(v.sw[1], "V9.2");
 }
@@ -1428,7 +1442,7 @@ static const char *fget(const char *key, const struct cfg *c, const struct xmlva
 	struct omci_vers v;
 	static const char *const env[2] = { "V9.1", "V9.2" };
 
-	omci_versions(c, env, "R1", &v);
+	omci_versions(c, env, &v);
 	if (flash_get(key, c, &v, x, out, sizeof(out)))
 		return "(fail)";
 	return out;

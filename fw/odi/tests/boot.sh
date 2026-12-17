@@ -160,6 +160,10 @@ has 'done, 0 failures' "$T/out"
 # both cleared, after omci_app starts (boot.c)
 order=$(grep -n 'omci_restart\|gpio pin' "$T/log" | cut -d: -f2- | sed 's/^omci_restart .*/omci/' | tr '\n' ,)
 if [ "$order" = "omci,gpio pin 0 databit 0,gpio pin 13 databit 0," ]; then ok; else bad "laser pins: $order"; fi
+# stock startup's PON LED spec (startPON): once, stock's value 0 in the
+# 12-byte buffer (opt 13719), after omci_app and just before the pins
+order=$(grep 'omci_restart\|set 13719\|pon led\|gpio pin 0' "$T/log" | sed 's/^omci_restart .*/omci/' | tr '\n' ,)
+if [ "$order" = "omci,set 13719 len 12,pon led buf 00000000 00000000 00000000,gpio pin 0 databit 0," ]; then ok; else bad "PON LED: $order"; fi
 # stock startup's unknown IPv4 multicast flood: PON, then LAN, type
 # ip-mcast (0), action forward (0), after the laser pins
 order=$(grep 'gpio pin\|lookup-miss' "$T/log" | tr '\n' ,)
@@ -354,13 +358,14 @@ if [ "$(wc -l <"$T/out")" = 16 ]; then ok; else bad "flash all: $(wc -l <"$T/out
 has '^PORT_REMAPPING=00,01,00,00$' "$T/out"
 run 0 flash get HW_HWVER
 has '^HW_HWVER=RTL960x$' "$T/out"
-# generic mode: versions from the U-Boot env, /etc/version for the unset one
+# generic mode: versions from the U-Boot env; the unset one is stock
+# 2IY3's version, not the image's /etc/version (V2.0.0-odi here)
 run 0 set omci.olt_mode generic
 run 0 config apply --yes
 fl get OMCI_SW_VER1
 has '^OMCI_SW_VER1=V1$' "$T/out"
 fl get OMCI_SW_VER2
-has '^OMCI_SW_VER2=V2.0.0-odi$' "$T/out"
+has '^OMCI_SW_VER2=V1.1.4-250620$' "$T/out"
 
 # -- odi import: into the pending config, for review
 run 0 set identity.gpon_sn ABCD12345678
@@ -807,6 +812,18 @@ FAKE_GPIO_FAIL=1 run 1 init
 has 'CRIT: rtk_gpio_databit_set pin 0' "$T/out"
 has 'CRIT: rtk_gpio_databit_set pin 13' "$T/out"
 has 'write /dev/kmsg <2>odi: rtk_gpio_databit_set pin 13' "$T/log"
+
+# -- a PON LED spec write that fails is logged and counted; the laser
+# pins still follow, as in stock (with a serial, so omci_app starts and
+# the LED write is the only failure)
+reboot
+printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
+FAKE_LED_FAIL=1 run 1 init
+has 'omci_app started' "$T/out"
+has 'rtk_pon_led_SpecType_set 0 failed: RT_ERR 0x3' "$T/out"
+has 'done, 1 failure$' "$T/out"
+has 'gpio pin 13 databit 0' "$T/log"
+rm -f "$T/cfg/odi.toml"
 
 echo "boot: $n checks, $fails failed"
 [ "$fails" = 0 ]

@@ -338,6 +338,13 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 		if (getenv("FAKE_GPIO_FAIL"))
 			return 3; /* an RT_ERR code */
 	}
+	if (k == RT_PON_LED_SET) {
+		/* the whole 12-byte buffer, so the tests see every byte */
+		logf_("pon led buf %08x %08x %08x", rt_be32((const uint8_t *)buf),
+		      rt_be32((const uint8_t *)buf + 4), rt_be32((const uint8_t *)buf + 8));
+		if (getenv("FAKE_LED_FAIL"))
+			return 3; /* an RT_ERR code */
+	}
 	if (k == RT_RG_METER_SET) { /* the RG meter: $FAKE_RG_FAIL as an 'r' call */
 		const uint8_t *m = buf;
 

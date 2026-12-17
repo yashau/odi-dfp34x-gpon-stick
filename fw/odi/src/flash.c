@@ -183,9 +183,7 @@ static void prepare(struct answers *a)
 	static struct envpair ep;
 	struct hw_ro ro = hw_readonly(odi_hw());
 	const char *env[2] = { NULL, NULL };
-	char ver[32], e[160];
-	const char *etc = NULL;
-	long n;
+	char e[160];
 
 	if (a->loaded)
 		return;
@@ -196,12 +194,7 @@ static void prepare(struct answers *a)
 		env[0] = env_get(&ep.e[ep.pick], "sw_version0");
 		env[1] = env_get(&ep.e[ep.pick], "sw_version1");
 	}
-	if ((n = ro.read_file(ro.ctx, "/etc/version", ver, sizeof(ver) - 1)) > 0) {
-		ver[n] = 0;
-		ver[strcspn(ver, " \r\n")] = 0;
-		etc = ver;
-	}
-	omci_versions(&ca, env, etc, &a->v);
+	omci_versions(&ca, env, &a->v);
 	memset(&a->x, 0, sizeof(a->x));
 	if (xml_read_file(odi_path(P_XML_HS), &a->x, e, sizeof(e)) < 0)
 		memset(&a->x, 0, sizeof(a->x));
