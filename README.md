@@ -40,6 +40,7 @@ tools/dropbear/build-rootfs.sh 2IY3: rootfs assembly for build-ssh-firmware.sh
 tools/check-shell.sh           sh -n and shellcheck on every shell script
 fw/                            2IY3 custom firmware: toolchain, BusyBox, dropbear builds (fw/README.md)
 tools/stick-telnet-bridge.py   2IY3: hold the single telnet session and run commands through it
+tools/stick-telnet-oneshot.py  2IY3: one clean telnet login per command, and nc uploads (when the bridge's session gets reset)
 tools/stick-nc.py              2IY3: partition dumps and uploads with netcat over the telnet bridge
 stick/rc41                     2IY3: starts dropbear at boot (/etc/init.d/rc41)
 tools/padded-md5.py            expected MD5 of an image padded to its partition size
