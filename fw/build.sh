@@ -9,7 +9,8 @@
 #   fw/build.sh image     only make sure the builder image exists
 #   fw/build.sh tag       print the builder image's tag (a hash of fw/build/)
 #   fw/build.sh vars      print the build's version, commit and timestamp
-#                         (ODI_VERSION, ODI_COMMIT, SOURCE_DATE_EPOCH)
+#                         (ODI_VERSION, ODI_COMMIT, SOURCE_DATE_EPOCH;
+#                         the version is fw/VERSION+g<commit>, see below)
 #
 # Needs Docker. The first image build compiles the cross toolchain (15-25
 # minutes); the image is tagged with a hash of everything in fw/build/, so it
@@ -38,7 +39,23 @@ ensure_image() {
 # Reproducible: the version, the commit and every embedded timestamp
 # (BusyBox's banner, the image and its manifest) come from the commit, not the
 # clock. Values already in the environment are kept.
-ODI_VERSION=${ODI_VERSION:-$(git -C "$FW" describe --always --dirty 2>/dev/null || echo dev)}
+#
+# The version is fw/VERSION (semver, bumped by hand) plus the commit:
+# 0.1.0+g<12 hex digits>, with .dirty appended for uncommitted changes, or
+# 0.1.0+unknown outside a git checkout. ODI_VERSION_FROM tells the tests
+# which form to expect (env: given by the caller, any form).
+BASE=$(cat "$FW/VERSION")
+echo "$BASE" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || { echo "fw/VERSION is not x.y.z: $BASE" >&2; exit 1; }
+if [ -n "${ODI_VERSION:-}" ]; then
+	ODI_VERSION_FROM="env"
+elif head=$(git -C "$FW" rev-parse --verify -q HEAD 2>/dev/null); then
+	ODI_VERSION_FROM="git"
+	ODI_VERSION=$BASE+g$(echo "$head" | cut -c1-12)
+	case $(git -C "$FW" describe --always --dirty) in *-dirty) ODI_VERSION=$ODI_VERSION.dirty ;; esac
+else
+	ODI_VERSION_FROM="nogit"
+	ODI_VERSION=$BASE+unknown
+fi
 ODI_COMMIT=${ODI_COMMIT:-$(git -C "$FW" rev-parse HEAD 2>/dev/null || echo 0000000000000000000000000000000000000000)}
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$FW" log -1 --format=%ct 2>/dev/null || echo 0)}
 
@@ -57,7 +74,7 @@ esac
 ensure_image
 mkdir -p "$FW/out" "$FW/dl"
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp \
-	-e ODI_VERSION="$ODI_VERSION" -e ODI_COMMIT="$ODI_COMMIT" -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+	-e ODI_VERSION="$ODI_VERSION" -e ODI_VERSION_FROM="$ODI_VERSION_FROM" -e ODI_COMMIT="$ODI_COMMIT" -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
 	-v "$FW:/repo/fw:ro" -v "$FW/out:/out" -v "$FW/dl:/dl" \
 	"$IMAGE" sh -euc '
 		S=/repo/fw/scripts
