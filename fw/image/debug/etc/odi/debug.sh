@@ -10,7 +10,7 @@
 #                    - every 1 s, reads the GPON state (odi debug-probe
 #                      state); a change of O-state goes into boot-<n>.log
 #                      and starts a fast window: a snapshot every 1 s for
-#                      60 s into fast-<n>.log (counters, LAN and CPU MIB
+#                      30 s into fast-<n>.log (counters, LAN and CPU MIB
 #                      counters, the daemon's management-trap lines, what
 #                      changed, /proc/omci, new kernel lines);
 #                    - outside fast windows, a snapshot into snap-<n>.log
@@ -26,8 +26,8 @@
 #                    saying it starts, then exec
 #
 # Every append goes through `odi debug-log`, which fsyncs it and keeps
-# the caps (64 KiB in all; per boot 16 KiB of regular snapshots and
-# 32 KiB of fast ones: fw/odi/src/dbg.h) and the 64 KiB
+# the caps (64 KiB in all; per boot 16 KiB of boot log, 16 KiB of regular
+# snapshots and 16 KiB of fast ones: fw/odi/src/dbg.h) and the 64 KiB
 # free-space margin. The DEBUG_* variables below exist for the host test
 # (fw/scripts/test-debug.sh).
 export PATH="${DEBUG_PATH:-/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts}"
@@ -42,7 +42,7 @@ FAST=${DEBUG_FAST:-10}
 SLOW=${DEBUG_SLOW:-60}
 END=${DEBUG_END:-1800}
 TICK=${DEBUG_TICK:-1}         # s between GPON state reads
-WINDOW=${DEBUG_WINDOW:-60}    # s of 1 s snapshots after an O-state change
+WINDOW=${DEBUG_WINDOW:-30}    # s of 1 s snapshots after an O-state change
 OMCI="devMode wanInfo veip l2 uniQos macFilter"
 MARGIN_KB=64                  # free space gzip must leave (odi keeps its own)
 

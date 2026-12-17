@@ -210,20 +210,21 @@ lacks '^kmsg \[1.000000\] kernel line 1$' "$S2"
 has '^kmsg \[2.000000\] kernel line 2$' "$S2"
 c=$(grep -c '^kmsg \[2.000000\] kernel line 2$' "$S2")
 if [ "$c" = 1 ]; then ok; else bad "kernel line 2 logged $c times, want 1"; fi
-# the PON state: once at the start, then each change, which starts 60 s
+# the PON state: once at the start, then each change, which starts 30 s
 # of 1 s snapshots; no regular ones meanwhile
 has '\] pon: pon O1 initial sd=1 sync=1 alarms=SD rx=-20.00dBm$' "$D/boot-2.log"
-has '\] pon: O1 -> O5: pon O5 operation sd=1 sync=1 alarms=SD rx=-20.00dBm; 1 s snapshots for 60 s$' "$D/boot-2.log"
+has '\] pon: O1 -> O5: pon O5 operation sd=1 sync=1 alarms=SD rx=-20.00dBm; 1 s snapshots for 30 s$' "$D/boot-2.log"
 c=$(grep -c '\] pon: ' "$D/boot-2.log")
 if [ "$c" = 2 ]; then ok; else bad "$c pon lines, want 2"; fi
 has '^== \[250.00\] fast +0 s$' "$F2"
 has '^== \[251.00\] fast +1 s$' "$F2"
-has '^== \[310.00\] fast +60 s$' "$F2"
+has '^== \[280.00\] fast +30 s$' "$F2"
 c=$(grep -c '^== \[' "$F2")
-if [ "$c" = 61 ]; then ok; else bad "$c fast snapshots, want 61"; fi
+if [ "$c" = 31 ]; then ok; else bad "$c fast snapshots, want 31"; fi
 has '^== \[240.00\] snapshot$' "$S2"
-lacks '^== \[300.00\] snapshot$' "$S2"
-has '^== \[311.00\] snapshot$' "$S2"
+c=$(awk '/^== \[/ { t = $2; gsub(/[][]/, "", t); if (t + 0 > 240 && t + 0 < 300) n++ } END { print n + 0 }' "$S2")
+if [ "$c" = 0 ]; then ok; else bad "$c regular snapshots between 240 and 300 s, want 0"; fi
+has '^== \[300.00\] snapshot$' "$S2"
 has '^pon O5 operation ' "$F2"
 has '^net eth0 789/987 d2/4 br0 10/20 d0/0$' "$F2"
 has '^mib cpu inU=' "$F2"
@@ -244,13 +245,13 @@ if [ "$c" = 3 ]; then ok; else bad "$c trap-gone lines in the fast window, want 
 has '^daemon .*management trap did not stay after 3 tries' "$F2"
 has '^rg-intf 0 vlan=4009 ports=0x19 ' "$F2"
 c=$(grep -c '^mib lan .* tpD=11$' "$F2")
-if [ "$c" = 61 ]; then ok; else bad "port counters in $c fast snapshots, want 61"; fi
+if [ "$c" = 31 ]; then ok; else bad "port counters in $c fast snapshots, want 31"; fi
 lacks '^mib pon ' "$F2"
 # the port counters in the regular snapshots every 60 s, with the RSS
 c=$(grep -c '^mib pon ' "$S2") r=$(grep -c '^rss kB ' "$S2")
 if [ "$c" = "$r" ]; then ok; else bad "port counters in $c regular snapshots, RSS in $r"; fi
 c=$(grep -c '^-- omci devMode:$' "$F2")
-if [ "$c" = 16 ]; then ok; else bad "/proc/omci read $c times, want 16"; fi
+if [ "$c" = 13 ]; then ok; else bad "/proc/omci read $c times, want 13"; fi
 has '^devMode: bridge$' "$F2"
 has '^veip: 1$' "$F2"
 lacks '^-- omci wanInfo:$' "$F2"

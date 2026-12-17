@@ -65,6 +65,7 @@ enum rt_call {
 	RT_MACFORCE_GET,
 	RT_MACFORCE_ST_GET,
 	RT_PORT_LINK_GET,
+	RT_REG_GET,
 	/* the bridge-mode capture (odi probe, the debug image's fast window) */
 	RT_RG_PVID_GET,
 	RT_VLAN_PORT_GET,
@@ -95,6 +96,7 @@ enum rt_call {
 	RT_GPIO_DATA_SET,
 	RT_L2_LMISS_SET,
 	RT_PON_LED_SET,
+	RT_REG_SET,
 	/* RG calls that change state. librtk issues every rtk_rg_* call as
 	 * a getsockopt, so these are 'r': rt_do_rg() makes them through the
 	 * read-write transport, and rt_do_get() refuses them, so `odi
@@ -224,6 +226,17 @@ void rt_enc_macforce_st_set(uint8_t *buf, int port, int enable);
 void rt_enc_port_admin_get(uint8_t *buf, int port);
 void rt_enc_port_admin_set(uint8_t *buf, int port, int enable);
 void rt_enc_port_link_get(uint8_t *buf, int port);
+/* A switch register, as diag's `register get/set <address>` reaches it:
+ * librtk adds the switch core base (0xbb000000) to the address diag
+ * prints. Stock boa's host SerDes search reads RT_SDS_LINK_REG (the host
+ * link is up when it holds RT_SDS_LINK_UP) and writes RT_SDS_FIBER_VAL
+ * to RT_SDS_FIBER_REG with LAN_SDS_MODE 1. */
+#define RT_SDS_LINK_REG 0xbb021a78u
+#define RT_SDS_LINK_UP 0x111u
+#define RT_SDS_FIBER_REG 0xbb021808u
+#define RT_SDS_FIBER_VAL 0x70e0u
+void rt_enc_reg_get(uint8_t *buf, uint32_t addr);
+void rt_enc_reg_set(uint8_t *buf, uint32_t addr, uint32_t value);
 /* rtk_gpon_activate(initState): 0 = O1, what stock boa passes. */
 enum { RT_GPON_INIT_O1 = 0 };
 void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state);
@@ -352,6 +365,7 @@ uint32_t rt_dec_devinfo_meters(const uint8_t *buf);
 uint32_t rt_dec_port_admin(const uint8_t *buf);
 /* 1 link up, 0 down */
 uint32_t rt_dec_port_link(const uint8_t *buf);
+uint32_t rt_dec_reg(const uint8_t *buf);
 uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf);
 uint32_t rt_dec_l2_aging(const uint8_t *buf); /* 0.1 s units */
 uint32_t rt_dec_l2_limit(const uint8_t *buf);

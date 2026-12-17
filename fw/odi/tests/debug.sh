@@ -130,7 +130,7 @@ run 2 debug-log
 run 2 debug-log other
 
 # -- the snapshot caps: one boot's snap-<n>.log never passes DBG_SNAP_MAX
-# (16384), its fast-<n>.log never DBG_FAST_MAX (32768); each says that it
+# (16384), its fast-<n>.log never DBG_FAST_MAX (16384); each says that it
 # dropped something
 head -c 6000 /dev/zero | tr '\0' 'x' >"$T/chunk"
 i=0
@@ -141,9 +141,9 @@ while [ $i -lt 6 ]; do
 done
 le "$(size "$D/snap-1.log")" 16384 "snap-1.log size"
 has 'debug: cap reached, 6000 bytes dropped' "$D/snap-1.log"
-le "$(size "$D/fast-1.log")" 32768 "fast-1.log size"
+le "$(size "$D/fast-1.log")" 16384 "fast-1.log size"
 has 'debug: cap reached, 6000 bytes dropped' "$D/fast-1.log"
-if [ "$(size "$D/fast-1.log")" -gt 24000 ]; then ok; else bad "fast-1.log capped below 24000 bytes"; fi
+if [ "$(size "$D/fast-1.log")" -gt 12000 ]; then ok; else bad "fast-1.log capped below 12000 bytes"; fi
 
 # -- odi debug-probe: the PON state on one line; storm control, its meters
 # and the MIB counters of the LAN, PON and CPU ports
@@ -245,6 +245,35 @@ i=0
 while [ $i -lt 6 ]; do "$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1; i=$((i + 1)); done
 le "$(total)" 65536 "odi-debug total after appends"
 rm -f "$D/filler" "$D/filler2"
+
+# -- boot-<n>.log keeps its share of the total: snapshots that would eat
+# into the room boot-<n>.log has left under DBG_BOOT_MAX are refused, so
+# the daemon's host link lines still land once snapshots used the rest
+t=$(total)
+share=$((16384 - $(size "$D/boot-7.log")))
+# room for the boot log's share and 3000 bytes more
+head -c $((65536 - t - share - 3000)) /dev/zero >"$D/filler"
+# snapshots that would take all but a few hundred bytes of it, under
+# their own caps: refused
+head -c 8000 /dev/zero | tr '\0' 'z' >"$T/big"
+"$ODI" debug-log snap <"$T/big" >/dev/null 2>&1
+head -c $((share + 3000 - 8000 - 500)) /dev/zero | tr '\0' 'z' >"$T/big"
+"$ODI" debug-log fast <"$T/big" >/dev/null 2>&1
+lacks '^zzzz' "$D/snap-7.log"
+lacks '^zzzz' "$D/fast-7.log"
+# the 3000 bytes beyond the share are the snapshots' to use
+head -c 49 /dev/zero | tr '\0' 'y' >"$T/small"
+echo >>"$T/small"
+i=0
+while [ $i -lt 70 ]; do
+	"$ODI" debug-log snap <"$T/small" >/dev/null 2>&1
+	i=$((i + 1))
+done
+has '^yyyy' "$D/snap-7.log"
+"$ODI" debug-log boot "daemon: host link up in LAN_SDS_MODE 7" >/dev/null 2>&1
+has 'daemon: host link up in LAN_SDS_MODE 7' "$D/boot-7.log"
+le "$(total)" 65536 "odi-debug total with the boot share"
+rm -f "$D/filler"
 
 # -- the free-space margin: below 64 KiB free plus the line, nothing is
 # written; under 68 KiB at boot the log is off and the boot not numbered

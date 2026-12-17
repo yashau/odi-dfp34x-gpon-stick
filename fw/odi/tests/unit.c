@@ -256,8 +256,9 @@ static void test_validators(void)
 	CHECK(chk_ssh_key("ssh-ed25519 AAAAC3Nz!aC1lZDI1NTE5AAAA", m, sizeof(m)) != 0);
 	CHECK(sds_mode_value("1000base-x") == 1 && sds_mode_value("sgmii-mac") == 3 &&
 	      sds_mode_value("sgmii-force") == 7 && sds_mode_value("hsgmii") == -1);
-	/* 4 (forced 2.5G) only inside auto; auto boots in 3; 2, 5, 6 neutral */
-	CHECK(sds_mode_value("2500-force") == -1 && sds_mode_value("auto") == 3 &&
+	/* 4 (forced 2.5G) only inside auto; auto boots in 0, what stock
+	 * 2IY3's runlansds.sh writes before boa searches; 2, 5, 6 neutral */
+	CHECK(sds_mode_value("2500-force") == -1 && sds_mode_value("auto") == 0 &&
 	      sds_mode_value("mode4") == -1 && sds_mode_value("mode2") == 2 &&
 	      sds_mode_value("mode5") == 5);
 	CHECK(sds_auto_cycle[0] == 1 && sds_auto_cycle[1] == 3 && sds_auto_cycle[2] == 4 &&
@@ -1122,6 +1123,21 @@ static void test_apply_port(void)
 	CHECK(rt_dec_port_link(buf) == 1);
 	CHECK(rt_calls[RT_PORT_LINK_GET].opt == 11419 && rt_calls[RT_PORT_LINK_GET].dir == 'g' &&
 	      rt_calls[RT_PORT_LINK_GET].len == 260);
+	/* the host SerDes status register (boa's sfp_port_linkstatus_get):
+	 * rtusr_reg_address_get, the address at 0, the value at 4 */
+	memset(buf, 0xee, RT_BUF_MAX);
+	rt_enc_reg_get(buf, RT_SDS_LINK_REG);
+	BUF_IS(buf, RT_REG_GET, { 0, 0xbb021a78u });
+	rt_put32(buf + 4, RT_SDS_LINK_UP);
+	CHECK(rt_dec_reg(buf) == 0x111);
+	CHECK(rt_calls[RT_REG_GET].opt == 12822 && rt_calls[RT_REG_GET].dir == 'g' &&
+	      rt_calls[RT_REG_GET].len == 8);
+	/* and boa's write with LAN_SDS_MODE 1 */
+	memset(buf, 0xee, RT_BUF_MAX);
+	rt_enc_reg_set(buf, RT_SDS_FIBER_REG, RT_SDS_FIBER_VAL);
+	BUF_IS(buf, RT_REG_SET, { 0, 0xbb021808u }, { 4, 0x70e0 });
+	CHECK(rt_calls[RT_REG_SET].opt == 12819 && rt_calls[RT_REG_SET].dir == 's' &&
+	      rt_calls[RT_REG_SET].len == 8);
 
 	/* all auto: force off, nothing else */
 	fake_reset();
@@ -1697,6 +1713,12 @@ static void test_import(void)
 	CHECK(strstr(w, "ELAN_MAC_ADDR is not 12 hex digits") != NULL);
 	CHECK(strstr(w, "a1b2c3") == NULL);
 	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "auto"); /* the default */
+	/* 0, what the 2IY3 holds: stock writes it and boa searches */
+	strcpy(x.v[X_SDS_MODE], "0");
+	cfg_init(&c1);
+	w = import_warn(&x, &c1, &n);
+	CHECK(strstr(w, "LAN_SDS_MODE") == NULL);
+	CHECK_STR(cfg_str(&c1, K("host.sds_mode")), "auto");
 	CHECK_STR(cfg_str(&c1, K("vlan.mode")), cfg_str(cfg_defaults(), K("vlan.mode")));
 	CHECK_STR(cfg_str(&c1, K("identity.mac")), "auto");
 	CHECK_STR(cfg_str(&c1, K("identity.mac_key")), "auto");

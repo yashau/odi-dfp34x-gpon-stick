@@ -106,10 +106,12 @@ has 'sds_mode = "auto"' "$T/cfg/odi.toml"
 has 'olt_mode = "huawei"' "$T/cfg/odi.toml"
 has 'mode = "pvid"' "$T/cfg/odi.toml"
 absent "$T/run/config-unmounted"
-has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
+# auto boots in 0, what stock 2IY3's runlansds.sh writes (its
+# LAN_SDS_MODE); boa's search then takes over (odi daemon)
+has 'write /proc/lan_sds/lan_sds_cfg 0' "$T/log"
 # stock runlansds.sh: sfp_app 1 right after the SerDes mode
 order=$(grep 'write /proc/lan_sds/' "$T/log" | tr '\n' ,)
-if [ "$order" = "write /proc/lan_sds/lan_sds_cfg 3,write /proc/lan_sds/sfp_app 1," ]; then ok; else bad "lan_sds writes: $order"; fi
+if [ "$order" = "write /proc/lan_sds/lan_sds_cfg 0,write /proc/lan_sds/sfp_app 1," ]; then ok; else bad "lan_sds writes: $order"; fi
 has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 has 'insmod /lib/modules/pf_rg.ko' "$T/log"
@@ -323,7 +325,7 @@ run 0 init
 has 'startup config restored' "$T/out"
 same "$T/cfg/odi.toml" "$T/prev"
 lacks '^reboot' "$T/log"
-has 'write /proc/lan_sds/lan_sds_cfg 3' "$T/log"
+has 'write /proc/lan_sds/lan_sds_cfg 0' "$T/log"
 lacks 'lan_sds_cfg 1' "$T/log"
 
 # -- odi sshd
@@ -468,23 +470,89 @@ run 0 unset switch.enforce_mac_table
 run 0 unset switch.aging
 printf '3000 1\n' >"$T/run/l2-chip"
 run 0 config apply
-# host.sds_mode = auto (the default): after 20 s without host link, the
-# next LAN_SDS_MODE in stock boa's order (boots in 3, so 4, 7, 1); nothing
-# for a fixed mode or while the link is up
+# host.sds_mode = auto (the default): stock boa's host SerDes search
+# (2IY3 boa 40bff4..40c334). Every 21 s while there is no host link (the
+# daemon's clock: 2 s a pass here), the next of 1, 3, 4, 7; 1 comes with
+# the register write 0x021808 = 0x70e0. A host link is the port link and
+# the SerDes status register (0x021a78, read twice, the second read
+# decides) at 0x111. Nothing for a fixed mode or while the link is up.
+# $FAKE_SDS_SEQ has one letter a register read, so two a check.
 mkdir -p "$T/auto"
 printf '[host]\nsds_mode = "sgmii-mac"\n' >"$T/auto/odi.toml"
 export ODI_CONFIG_DIR="$T/auto" ODI_RUN_DIR="$T/auto/run"
-: >"$T/log"
-FAKE_HOST_DOWN=1 run 0 daemon --passes 70
+sds() {
+	rm -rf "${T:?}/auto/run"
+	: >"$T/log"
+	run 0 daemon --passes "$1"
+}
+steps() { grep -o 'lan_sds_cfg [0-9]' "$T/log" | tr -d '\n'; }
+FAKE_HOST_DOWN=1 sds 70
 lacks 'lan_sds_cfg' "$T/log"
+lacks 'reg get' "$T/log"
 : >"$T/auto/odi.toml"
-rm -rf "${T:?}/auto/run"
-run 0 daemon --passes 70
+sds 70
 lacks 'lan_sds_cfg' "$T/log"
-FAKE_HOST_DOWN=1 run 0 daemon --passes 70
-has 'no host link for 20 s: LAN_SDS_MODE 4' "$T/out"
-if [ "$(grep -o 'lan_sds_cfg [0-9]' "$T/log" | tr -d '\n')" = \
-	"lan_sds_cfg 4lan_sds_cfg 7lan_sds_cfg 1" ]; then ok; else bad "auto order"; cat "$T/log" >&2; fi
+has 'host link up in LAN_SDS_MODE 0' "$T/out"
+FAKE_HOST_DOWN=1 sds 70
+has 'no host link in LAN_SDS_MODE 0 (port down): LAN_SDS_MODE 1' "$T/out"
+has 'no host link in LAN_SDS_MODE 3 (port down): LAN_SDS_MODE 4' "$T/out"
+if [ "$(steps)" = "lan_sds_cfg 1lan_sds_cfg 3lan_sds_cfg 4" ]; then ok; else bad "auto order"; cat "$T/log" >&2; fi
+if [ "$(grep -c 'reg set 0xbb021808 0x000070e0' "$T/log")" = 1 ]; then ok; else bad "one 0x021808 write"; fi
+# the full cycle wraps: 7, then 1 again
+FAKE_HOST_DOWN=1 sds 110
+if [ "$(steps)" = "lan_sds_cfg 1lan_sds_cfg 3lan_sds_cfg 4lan_sds_cfg 7lan_sds_cfg 1" ]; then ok; else bad "auto wrap"; cat "$T/log" >&2; fi
+# the port says up but the SerDes status register is not 0x111: no host
+# link, as boa's sfp_port_linkstatus_get; read twice a check
+FAKE_SDS_SEQ=d sds 24
+if [ "$(grep -c 'reg get 0xbb021a78' "$T/log")" = 2 ]; then ok; else bad "two register reads"; cat "$T/log" >&2; fi
+has 'no host link in LAN_SDS_MODE 0 (port up, SerDes status 0x00000000): LAN_SDS_MODE 1' "$T/out"
+# only the second read counts: a latched down in the first is not
+FAKE_SDS_SEQ='du' sds 24
+has 'host link up in LAN_SDS_MODE 0' "$T/out"
+lacks 'lan_sds_cfg' "$T/log"
+# 0x111 at the next check: up, in the mode it stepped to
+FAKE_SDS_SEQ=dddu sds 46
+has 'host link up in LAN_SDS_MODE 1' "$T/out"
+# the link appears after the second step: the search stops there, for
+# good (an AN mode is not re-checked while the port stays up)
+FAKE_PORT_SEQ=ddu sds 200
+has 'host link up in LAN_SDS_MODE 3' "$T/out"
+if [ "$(steps)" = "lan_sds_cfg 1lan_sds_cfg 3" ]; then ok; else bad "search stops on link"; cat "$T/log" >&2; fi
+lacks 'set 11439' "$T/log"
+# the port links only once boa's 0x021808 write is made (with mode 1):
+# up in 1, and the search stays there
+FAKE_PORT_NEEDS_FIBER_REG=1 sds 200
+has 'host link up in LAN_SDS_MODE 1' "$T/out"
+if [ "$(steps)" = "lan_sds_cfg 1" ]; then ok; else bad "fibre write links"; cat "$T/log" >&2; fi
+# linked in a forced mode (4 or 7), boa re-checks every 21 s: a SerDes
+# that goes down there is no host link, and the search goes on
+FAKE_SDS_SEQ=dddddddduuuudd sds 134
+has 'host link up in LAN_SDS_MODE 7' "$T/out"
+has 'host link down in LAN_SDS_MODE 7 (port up, SerDes status 0x00000000)' "$T/out"
+has 'no host link in LAN_SDS_MODE 7 (port up, SerDes status 0x00000000): LAN_SDS_MODE 1' "$T/out"
+# linked, then the SerDes goes down while the port stays up: boa turns
+# port 0 off and on, once 61 s have passed since the last such check
+FAKE_SDS_SEQ=uudd sds 64
+has 'host link up in LAN_SDS_MODE 0' "$T/out"
+has 'SerDes status 0x00000000: port 0 off and on' "$T/out"
+if [ "$(grep -c 'set 11439 len 260' "$T/log")" = 2 ]; then ok; else bad "one port flap"; cat "$T/log" >&2; fi
+# an established link that drops: the search starts over at 1
+FAKE_PORT_SEQ=uud sds 46
+has 'host link lost in LAN_SDS_MODE 0' "$T/out"
+has 'no host link in LAN_SDS_MODE 0 (port down): LAN_SDS_MODE 1' "$T/out"
+# a register read that fails: not linked, as boa (its diag leaves no
+# 0x00000111 to compare); said once, then every 30th in a row
+FAKE_REG_FAIL=1 sds 70
+has 'the SerDes status register read failed (1 in a row)' "$T/out"
+lacks 'failed (2 in a row)' "$T/out"
+has 'no host link in LAN_SDS_MODE 0 (port up, SerDes status unreadable): LAN_SDS_MODE 1' "$T/out"
+lacks 'host link up' "$T/out"
+# rtk_port_link_get that fails: no host link, as boa's "Link Down return
+# err", and the search steps; never a silent pass
+FAKE_LINK_FAIL=1 sds 70
+has 'rtk_port_link_get failed (1 in a row)' "$T/out"
+has 'no host link in LAN_SDS_MODE 0 (port unreadable): LAN_SDS_MODE 1' "$T/out"
+if [ "$(steps)" = "lan_sds_cfg 1lan_sds_cfg 3lan_sds_cfg 4" ]; then ok; else bad "steps on a failed read"; cat "$T/log" >&2; fi
 export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run"
 # a --confirm deadline is the daemon's job: it rolls back
 run 0 set management.address 10.0.3.1/24

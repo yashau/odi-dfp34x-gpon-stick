@@ -310,9 +310,11 @@ has ' -p \*\*\* ' "$T/out"
 lacks 's3cret' "$T/out"
 
 # -- ssh keys: baked ones first, then the config's
-echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBakedBakedBakedBaked baked' >"$T/baked_keys"
+printf '# baked\n\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBakedBakedBakedBaked baked\n' >"$T/baked_keys"
 run 0 set ssh.authorized_keys 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIConfigConfigConfig cfg'
 run 0 config apply --confirm 1m
+# the count has the baked keys too (a comment or blank line is no key)
+has '2 authorized keys written (1 baked, 1 from ssh.authorized_keys)' "$T/out"
 run 0 config confirm
 has 'baked$' "$T/run/authorized_keys"
 has 'cfg$' "$T/run/authorized_keys"

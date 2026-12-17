@@ -28,9 +28,13 @@
 #define DBG_DIR "odi-debug"
 #define DBG_TOTAL_MAX 65536u /* everything under odi-debug */
 #define DBG_FREE_MIN 65536u  /* free space the partition always keeps */
-#define DBG_BOOT_MAX 8192u   /* one boot's boot-<n>.log */
-#define DBG_SNAP_MAX 16384u  /* one boot's snap-<n>.log (every 5 s, then 60 s) */
-#define DBG_FAST_MAX 32768u  /* one boot's fast-<n>.log (1 s after an O-state change) */
+/* boot-<n>.log holds odi init, the PON state changes, the daemon's host
+ * SerDes search and the reboot reason: what it may still grow by under
+ * its cap is kept free of snapshots (dbg_append), so they cannot starve
+ * it. A fast window (1 s snapshots, 30 s) is about 16 KiB. */
+#define DBG_BOOT_MAX 16384u /* one boot's boot-<n>.log */
+#define DBG_SNAP_MAX 16384u /* one boot's snap-<n>.log (every 10 s, then 60 s) */
+#define DBG_FAST_MAX 16384u /* one boot's fast-<n>.log (1 s after an O-state change) */
 #define DBG_RING 4           /* boots kept, this one included */
 #define DBG_RESERVE 160u     /* room kept in each cap for the "cap reached" line */
 #define DBG_PENDING_MAX 2048u /* boot lines held in RAM before dbg_open() */

@@ -192,7 +192,7 @@ int dbg_append(int kind, const char *data, size_t len)
 	char name[32], p[320], m[DBG_RESERVE];
 	static const char *const kname[] = { "boot", "snap", "fast" };
 	static const unsigned long caps[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX };
-	unsigned long cap = caps[kind], size, total, limit;
+	unsigned long cap = caps[kind], size, total, limit, room, keep = 0;
 	unsigned n = this_boot();
 	struct stat st;
 	long long t;
@@ -202,12 +202,22 @@ int dbg_append(int kind, const char *data, size_t len)
 		errno = ENOENT;
 		return -1;
 	}
+	if (kind != DBG_BOOT) {
+		/* boot-<n>.log's share: what it may still grow by under its
+		 * own cap is not the snapshots' to take */
+		snprintf(name, sizeof(name), "boot-%u.log", n);
+		dpath(p, sizeof(p), name);
+		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
+		keep = size < DBG_BOOT_MAX ? DBG_BOOT_MAX - size : 0;
+	}
 	snprintf(name, sizeof(name), "%s-%u.log", kname[kind], n);
 	dpath(p, sizeof(p), name);
 	size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
 	total = total_size(NULL);
-	/* the most this file may grow to, by its own cap and the total's */
-	limit = total >= DBG_TOTAL_MAX ? size : size + (DBG_TOTAL_MAX - total);
+	/* the most this file may grow to, by its own cap and the total's
+	 * less the boot log's share */
+	room = total >= DBG_TOTAL_MAX ? 0 : DBG_TOTAL_MAX - total;
+	limit = size + (room > keep ? room - keep : 0);
 	if (limit > cap)
 		limit = cap;
 	/* never below the margin: stock's own files need the room, and a
