@@ -550,6 +550,113 @@ back to the old one ([after committing](#go-back-after-committing)) and
 restore from there. If the backed-up kernels differ, report before writing
 anything. The config partition is never restored by hand: ask the owner.
 
+## Debug image
+
+When a trial boot fails without a console (no network, then a reboot back to
+the old bank), the normal image leaves nothing behind: its log was in RAM.
+The debug image is the same firmware plus a boot log on the config partition,
+which the old firmware still mounts after the fallback. Use it only when you
+were asked to, for trial boots: never keep it (no `--commit`).
+
+### Build it
+
+As in [stage 4](#4-build-the-image), with `ODI_DEBUG=1`:
+
+```sh
+cd $REPO
+ODI_DEBUG=1 fw/build-image.sh ~/first-flash/backup/rN.bin ~/.ssh/id_ed25519.pub ~/first-flash/rootfs-debug.bin \
+  2>&1 | tee ~/first-flash/build-debug.log | tail -11
+```
+
+Its version is `<fw/VERSION>-debug+g<commit>` (`odi --version`, the
+manifest). The build refuses to mix flavours: a debug image with a normal
+`odi`, or the other way round. Without `ODI_DEBUG` the build is the normal
+image, byte for byte. Write and boot it as in stages 5 and 6.
+
+### What it does differently
+
+- `odi init` sets `/proc/watchdog/watchdog_flag` to 1 right after starting
+  the trial guard, instead of last, so that the guard's timeout, not the
+  hardware watchdog, ends a trial that goes wrong.
+- `odi init`'s output, `rcS`'s stages, each start of `odi daemon` and
+  `odi sshd` by `init`, and a shutdown through `init` go to
+  `/var/config/odi-debug/boot-<n>.log`, each line stamped with the uptime
+  (`[    12.345]`) and synced to flash as it is written. Every `odi init` step
+  gets a line with its duration and how many problem lines it printed.
+- Before odi reboots the stick (the trial guard, a config apply), it writes
+  `reboot: <reason> at up <s> s` there. **A log that ends without a
+  `reboot:` line ended in a watchdog reset, a kernel panic or a power cut.**
+- `/etc/odi/debug.sh snap` appends a snapshot to
+  `/var/config/odi-debug/snap-<n>.log` every 5 s for the first 180 s of
+  uptime, then every 60 s until 30 minutes: the counters of `eth0`,
+  `eth0.2`, `br0`, `nas0` and `pon0` from `/proc/net/dev`, the
+  `/proc/watchdog` values, the pids of `odi`, `omci_app` and `dropbear`,
+  links, addresses, neighbours, `brctl show` and odi's `/proc/rg` settings
+  whenever they change, `ifconfig -a` at the start and at 180 s, and the new
+  kernel log lines.
+- `<n>` counts boots of the debug image (`/var/config/odi-debug/seq`). The
+  files of up to the last 4 boots are kept; at each boot the previous
+  boots' files are gzipped (`boot-<n>.log.gz`).
+
+The config partition also holds the stick's identity, and the old firmware
+erases it if its JFFS2 doesn't mount. So the log keeps to fixed limits: 64
+KiB under `odi-debug/` in all (12 KiB of boot log and 24 KiB of snapshots per
+boot), and nothing is written once the partition would have less than 64 KiB
+free. A log that reached its limit says `debug: cap reached` once and stops
+growing; one that was refused for space says so on the console.
+
+### Before the trial
+
+From the old firmware, remove what an earlier trial left on the config
+partition, so that this boot starts like a first one: `odi.toml` is imported
+again from the stock settings, and the unhealthy-boot count
+(`odi.boots`, [safe mode](custom-firmware.md#safe-mode)) starts at 0:
+
+```sh
+old 'rm -f /var/config/odi.boots /var/config/odi.toml; ls /var/config'
+```
+
+Keep `odi-debug/` if it is there: the boot numbers carry on, and the ring
+drops the oldest boots by itself.
+
+**Without RG** (only when asked to): `odi init` then leaves `pf_rg.ko` and
+every `/proc/rg` setting alone and loads only `omcidrv.ko`, to tell whether
+RG is what breaks the boot. Switch it on from the old firmware before the
+trial, and off again afterwards:
+
+```sh
+old 'mkdir -p /var/config/odi-debug; echo x > /var/config/odi-debug/skip-rg'   # on
+old 'rm -f /var/config/odi-debug/skip-rg'                                      # off
+```
+
+`boot-<n>.log` says `debug: skip-rg` when it was used.
+
+### Read the logs after a fallback
+
+Back on the old firmware, list them, and read the current boot's plain files
+directly:
+
+```sh
+old 'cat /var/config/odi-debug/seq; ls -l /var/config/odi-debug'
+old 'cat /var/config/odi-debug/boot-<n>.log' > boot-<n>.log
+old 'cat /var/config/odi-debug/snap-<n>.log' > snap-<n>.log
+```
+
+The stock BusyBox has no `gunzip`, so copy the `.gz` files off and unpack
+them on your machine. SSH firmware: `old 'cat <file>' > <file>` is binary
+safe. Stock firmware (the telnet bridge isn't):
+
+```sh
+python3 $REPO/tools/stick-nc.py pull debug-logs /var/config/odi-debug/boot-<n>.log.gz \
+  /var/config/odi-debug/snap-<n>.log.gz
+gunzip debug-logs/*.gz
+```
+
+Send back every `boot-*` and `snap-*` file with the rest (they hold the
+stick's addresses but no identities; mask any MAC in them). Leave the files
+on the stick; when the owner no longer needs them,
+`old 'rm -rf /var/config/odi-debug'` removes them all.
+
 ## What to send back
 
 One message (or archive) with, identities masked:

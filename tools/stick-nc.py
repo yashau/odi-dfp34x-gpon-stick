@@ -2,9 +2,11 @@
 
     python tools/stick-nc.py dump <outdir> <name>:<mtd-number>:<size-hex> ...
     python tools/stick-nc.py push <file> ...          # into /var/tmp on the stick
+    python tools/stick-nc.py pull <outdir> <stick path> ...
 
 `dump` reads /dev/mtdblockN (sizes from /proc/mtd) and compares the md5 with
-md5sum on the stick. `push` copies files into /var/tmp (a RAM disk: the stick
+md5sum on the stick. `pull` copies files off the stick the same way (binary
+safe: the debug image's gzipped logs, docs/first-flash.md). `push` copies files into /var/tmp (a RAM disk: the stick
 has only ~2 MB free) and checks the md5. Needs tools/stick-telnet-bridge.py
 serving. STICK (default 10.0.2.1) selects the target. Example, full backup:
 
@@ -46,6 +48,33 @@ def dump(outdir, specs):
         stick("killall nc 2>/dev/null; true")
 
 
+def pull(outdir, paths):
+    os.makedirs(outdir, exist_ok=True)
+    for path in paths:
+        # stock BusyBox has no wc or stat: the size is ls -l's fifth column
+        fields = stick("ls -l %s" % path).split()
+        if len(fields) < 5 or not fields[4].isdigit():
+            print("%s: not found on the stick" % path)
+            continue
+        size = int(fields[4])
+        stick("(nc -l -p %d < %s >/dev/null 2>&1 &)" % (PORT, path))
+        time.sleep(1.5)
+        s = socket.create_connection((HOST, PORT), timeout=15)
+        s.settimeout(30)
+        buf = bytearray()
+        while len(buf) < size:
+            c = s.recv(65536)
+            if not c:
+                break
+            buf += c
+        s.close()
+        data = bytes(buf[:size])
+        open(os.path.join(outdir, os.path.basename(path)), "wb").write(data)
+        ok = hashlib.md5(data).hexdigest() in stick("md5sum %s" % path)
+        print("%s: %d bytes %s" % (path, len(data), "OK" if ok else "MISMATCH"))
+        stick("killall nc 2>/dev/null; true")
+
+
 def push(files):
     for f in files:
         name = os.path.basename(f)
@@ -68,5 +97,7 @@ if __name__ == "__main__":
         dump(sys.argv[2], sys.argv[3:])
     elif len(sys.argv) >= 3 and sys.argv[1] == "push":
         push(sys.argv[2:])
+    elif len(sys.argv) >= 4 and sys.argv[1] == "pull":
+        pull(sys.argv[2], sys.argv[3:])
     else:
         sys.exit(__doc__)
