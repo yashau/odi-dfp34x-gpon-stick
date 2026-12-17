@@ -74,6 +74,9 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * Verified: both sticks' librtk.so agree, and both sticks' stock
 	 * binaries issue it (2IY3 diag via startup, 2C3 startup itself). */
 	[RT_L2_LMISS_SET] = { "rtk_l2_portLookupMissAction_set", 's', 10832, 516, 1 },
+	/* stock startup's PON LED spec write (boot.c). Verified: both
+	 * sticks' librtk.so agree, and both sticks' startup call it. */
+	[RT_PON_LED_SET] = { "rtk_pon_led_SpecType_set", 's', 13719, 12, 1 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -744,4 +747,14 @@ void rt_enc_l2_lmiss_set(uint8_t *buf, int port, int type, int action)
 	rt_put32(buf + 0x34, (uint32_t)port);
 	rt_put32(buf + 0x3c, (uint32_t)type);
 	rt_put32(buf + 0x40, (uint32_t)action);
+}
+
+/* pon_led_SpecType_set: buffer sp+0x20, 12 bytes; type stored at
+ * 0x20(sp) (2IY3 c4670) -> 0. The 2C3's wrapper (c17e4) is instruction
+ * for instruction the same. Stock leaves bytes 4-11 as stack garbage;
+ * rt_enc zeroes them. */
+void rt_enc_pon_led_set(uint8_t *buf, uint32_t type)
+{
+	rt_enc(buf, RT_PON_LED_SET);
+	rt_put32(buf + 0, type);
 }

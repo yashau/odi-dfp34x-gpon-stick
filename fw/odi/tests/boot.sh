@@ -120,6 +120,10 @@ has 'done, 0 failures' "$T/out"
 # both cleared, after omci_app starts (boot.c)
 order=$(grep -n 'omci_restart\|gpio pin' "$T/log" | cut -d: -f2- | sed 's/^omci_restart .*/omci/' | tr '\n' ,)
 if [ "$order" = "omci,gpio pin 0 databit 0,gpio pin 13 databit 0," ]; then ok; else bad "laser pins: $order"; fi
+# stock startup's PON LED spec (startPON): once, stock's value 0 in the
+# 12-byte buffer (opt 13719), after omci_app and just before the pins
+order=$(grep 'omci_restart\|set 13719\|pon led\|gpio pin 0' "$T/log" | sed 's/^omci_restart .*/omci/' | tr '\n' ,)
+if [ "$order" = "omci,set 13719 len 12,pon led buf 00000000 00000000 00000000,gpio pin 0 databit 0," ]; then ok; else bad "PON LED: $order"; fi
 # stock startup's unknown IPv4 multicast flood: PON, then LAN, type
 # ip-mcast (0), action forward (0), after the laser pins
 order=$(grep 'gpio pin\|lookup-miss' "$T/log" | tr '\n' ,)
@@ -734,6 +738,14 @@ FAKE_GPIO_FAIL=1 run 1 init
 has 'CRIT: rtk_gpio_databit_set pin 0' "$T/out"
 has 'CRIT: rtk_gpio_databit_set pin 13' "$T/out"
 has 'write /dev/kmsg <2>odi: rtk_gpio_databit_set pin 13' "$T/log"
+
+# -- a PON LED spec write that fails is logged and counted; the laser
+# pins still follow, as in stock
+reboot
+FAKE_LED_FAIL=1 run 1 init
+has 'rtk_pon_led_SpecType_set 0 failed: RT_ERR 0x3' "$T/out"
+has 'done, 1 failure$' "$T/out"
+has 'gpio pin 13 databit 0' "$T/log"
 
 echo "boot: $n checks, $fails failed"
 [ "$fails" = 0 ]

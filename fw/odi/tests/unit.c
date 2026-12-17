@@ -680,10 +680,11 @@ static void test_rtdrv(void)
 	for (k = 0; k < RT_NCALLS; k++) {
 		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
 		/* verified from both sticks' binaries: the MAC table calls and
-		 * the host link, the lookup-miss write */
+		 * the host link, the lookup-miss and PON LED writes */
 		CHECK(rt_calls[k].verified == (k >= RT_L2_AGING_GET && k <= RT_L2_FLUSH_GET) +
 						  (k >= RT_L2_AGING_SET && k <= RT_L2_FLUSH_SET) +
-						  (k == RT_PORT_LINK_GET) + (k == RT_L2_LMISS_SET));
+						  (k == RT_PORT_LINK_GET) + (k == RT_L2_LMISS_SET) +
+						  (k == RT_PON_LED_SET));
 	}
 
 	memset(b, 0xee, sizeof(b));
@@ -754,6 +755,13 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_L2_LMISS_SET, { 0x34, 2 }, { 0x3c, 0 }, { 0x40, 0 });
 	rt_enc_l2_lmiss_set(b, 7, 4, 2);
 	BUF_IS(b, RT_L2_LMISS_SET, { 0x34, 7 }, { 0x3c, 4 }, { 0x40, 2 });
+	CHECK(rt_calls[RT_PON_LED_SET].opt == 13719 && rt_calls[RT_PON_LED_SET].len == 12 &&
+	      rt_calls[RT_PON_LED_SET].dir == 's');
+	memset(b, 0xee, sizeof(b));
+	rt_enc_pon_led_set(b, 0);
+	BUF_IS(b, RT_PON_LED_SET, { 0, 0 });
+	rt_enc_pon_led_set(b, 5);
+	BUF_IS(b, RT_PON_LED_SET, { 0, 5 });
 	memset(b, 0, sizeof(b));
 	rt_put32(b + 0x38, 3000);
 	rt_put32(b + 0x2c, 64);

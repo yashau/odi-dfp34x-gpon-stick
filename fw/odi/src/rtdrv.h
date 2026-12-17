@@ -84,6 +84,7 @@ enum rt_call {
 	RT_MACFORCE_ST_SET,
 	RT_GPIO_DATA_SET,
 	RT_L2_LMISS_SET,
+	RT_PON_LED_SET,
 	RT_NCALLS
 };
 
@@ -213,6 +214,7 @@ void rt_enc_l2_limact_set(uint8_t *buf, int port, int action);
 void rt_enc_l2_flush_set(uint8_t *buf, int enable);
 void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value);
 void rt_enc_l2_lmiss_set(uint8_t *buf, int port, int type, int action);
+void rt_enc_pon_led_set(uint8_t *buf, uint32_t type);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);

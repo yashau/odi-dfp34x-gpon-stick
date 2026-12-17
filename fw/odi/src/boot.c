@@ -228,6 +228,33 @@ static int step_guard(const struct hw *h, FILE *o)
 	return 0;
 }
 
+/* Stock startup's PON LED spec, the step just before the laser pins on
+ * both sticks: main calls startPON (2IY3 402c98, 2C3 402f70) right
+ * after startDaemon, and startPON (2IY3 4019bc, 2C3 402b00) does
+ * mib_get(PON_LED_SPEC) and rtk_pon_led_SpecType_set(value) (2IY3
+ * 401a44, 2C3 402bc0). PON_LED_SPEC (MIB id 806) defaults to 0 in both
+ * sticks' configd key table, and neither image's default XML overrides
+ * it, so 0 is stock's value; odi offers no key for it. The chip's PON
+ * LED outputs may be wired to SFP pins (LOS), so the write is made as
+ * stock makes it. Stock prints a failure and carries on; odi logs it
+ * and counts it for the trial guard, as for any step. */
+#define PON_LED_SPEC_STOCK 0
+
+static int step_pon_led(const struct hw *h, FILE *o)
+{
+	uint8_t buf[RT_BUF_MAX];
+	char e[48];
+	int rc;
+
+	STEP(o, "PON LED");
+	rt_enc_pon_led_set(buf, PON_LED_SPEC_STOCK);
+	if (!(rc = rt_do_set(&h->rt, RT_PON_LED_SET, buf)))
+		return 0;
+	fprintf(o, "odi init:   rtk_pon_led_SpecType_set %d failed: %s\n", PON_LED_SPEC_STOCK,
+		rt_strerr(rc, e, sizeof(e)));
+	return 1;
+}
+
 /* Stock startup's two laser pin writes, made the same way, at the same
  * point, on both sticks (docs/custom-firmware.md decision 17). After
  * startELan succeeds, /bin/startup (run from rc32, once omci_app is up)
@@ -397,6 +424,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	} else {
 		fprintf(o, "odi init:   omci_app started\n");
 	}
+	fails += step_pon_led(h, o);
 	fails += step_laser_pins(h, o);
 	fails += step_lookup_miss(h, o);
 
