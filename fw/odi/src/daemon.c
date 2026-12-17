@@ -210,51 +210,41 @@ static void sds_ok(FILE *o, int *n, const char *what)
 	*n = 0;
 }
 
-/* rtk_port_link_get on the host port, as libmib's
- * rtk_port_get_lan_phyStatus (bbf0) makes it for LAN port 0
- * (PORT_REMAPPING's first byte, 0): 1 up, 0 down, -1 the call failed. */
+/* The host port's link (rt_host_port): 1 up, 0 down, -1 the call
+ * failed, which is logged. */
 static int sds_port(const struct hw *h, struct dstate *d, FILE *o)
 {
-	uint8_t b[RT_BUF_MAX];
-	int rc;
+	int up = 0, rc;
 
-	rt_enc_port_link_get(b, RT_PORT_LAN);
-	if ((rc = rt_do_get(&h->rt.ro, RT_PORT_LINK_GET, b))) {
+	if ((rc = rt_host_port(&h->rt.ro, &up))) {
 		sds_fail(o, &d->sds_port_err, "rtk_port_link_get", rc);
 		return -1;
 	}
 	sds_ok(o, &d->sds_port_err, "rtk_port_link_get");
-	return rt_dec_port_link(b) != 0;
+	return up;
 }
 
-/* boa's sfp_port_linkstatus_get (2IY3 40b2c4): it reads the SerDes
- * status register twice and goes by the second read (the first clears
- * a latched state); linked when it holds 0x111. 1 linked, 0 not, -1 the
- * read failed, which boa counts as not linked (a failed diag leaves no
- * 0x00000111 to compare). *v is the value, 0 on a failure. */
+/* The SerDes status register (rt_host_sds): 1 linked (0x111), 0 not,
+ * -1 the read failed, which is logged and which boa counts as not
+ * linked (a failed diag leaves no 0x00000111 to compare). *v is the
+ * value, 0 on a failure. */
 static int sds_reg(const struct hw *h, struct dstate *d, FILE *o, uint32_t *v)
 {
-	uint8_t b[RT_BUF_MAX];
-	int k, rc = 0;
+	int rc;
 
-	*v = 0;
-	for (k = 0; k < 2 && !rc; k++) {
-		rt_enc_reg_get(b, RT_SDS_LINK_REG);
-		rc = rt_do_get(&h->rt.ro, RT_REG_GET, b);
-	}
-	if (rc) {
+	if ((rc = rt_host_sds(&h->rt.ro, v))) {
 		sds_fail(o, &d->sds_reg_err, "the SerDes status register read", rc);
 		return -1;
 	}
 	sds_ok(o, &d->sds_reg_err, "the SerDes status register read");
-	*v = rt_dec_reg(b);
 	return *v == RT_SDS_LINK_UP;
 }
 
 /* boa's two-part host link check: the port link and the SerDes status
  * register, both read, as boa reads both. A port link read that fails
  * counts as no link, as boa's "Link Down return err". Says what it saw
- * into why. */
+ * into why. rt_host_link (the trial guard's check) is the same reads
+ * and the same words, without the failure log. */
 static int sds_linked(const struct hw *h, struct dstate *d, FILE *o, char *why, size_t cap)
 {
 	uint32_t v;

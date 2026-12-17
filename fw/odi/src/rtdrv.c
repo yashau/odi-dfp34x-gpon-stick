@@ -806,6 +806,53 @@ int rt_storm_en_get(const struct rtio *io, uint8_t en[RT_STORM_NTYPES])
 	return rc;
 }
 
+int rt_host_port(const struct rtio *io, int *up)
+{
+	uint8_t b[RT_BUF_MAX];
+	int rc;
+
+	rt_enc_port_link_get(b, RT_PORT_LAN);
+	if (!(rc = rt_do_get(io, RT_PORT_LINK_GET, b)))
+		*up = rt_dec_port_link(b) != 0;
+	return rc;
+}
+
+int rt_host_sds(const struct rtio *io, uint32_t *v)
+{
+	uint8_t b[RT_BUF_MAX];
+	int k, rc = 0;
+
+	*v = 0;
+	for (k = 0; k < 2 && !rc; k++) {
+		rt_enc_reg_get(b, RT_SDS_LINK_REG);
+		rc = rt_do_get(io, RT_REG_GET, b);
+	}
+	if (!rc)
+		*v = rt_dec_reg(b);
+	return rc;
+}
+
+int rt_host_link(const struct rtio *io, char *why, size_t cap)
+{
+	uint32_t v;
+	int up = 0;
+
+	if (rt_host_port(io, &up)) {
+		snprintf(why, cap, "port unreadable");
+		return 0;
+	}
+	if (!up) {
+		snprintf(why, cap, "port down");
+		return 0;
+	}
+	if (rt_host_sds(io, &v)) {
+		snprintf(why, cap, "port up, SerDes status unreadable");
+		return 0;
+	}
+	snprintf(why, cap, "port up, SerDes status 0x%08x", (unsigned)v);
+	return v == RT_SDS_LINK_UP;
+}
+
 const char *rt_strerr(int rc, char *buf, unsigned cap)
 {
 	if (!rc)
