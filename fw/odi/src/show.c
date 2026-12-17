@@ -836,19 +836,23 @@ static const char *u32s(int rc, uint32_t v, char *s, size_t cap)
 	return s;
 }
 
-/* br0's MAC from sysfs: 0 and m set, or -1. */
+/* br0's MAC from sysfs ("aa:bb:cc:dd:ee:ff"): 0 and m set, or -1. */
 static int br0_mac(const struct hw_ro *h, uint8_t m[6])
 {
-	char t[32];
-	unsigned v[6];
-	long n = read_text(h, "/sys/class/net/br0/address", t, sizeof(t));
+	char t[32], *end;
+	const char *p = t;
+	unsigned long v;
 	int k;
 
-	if (n <= 0 || sscanf(t, "%2x:%2x:%2x:%2x:%2x:%2x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) !=
-			  6) /* NOLINT(cert-err34-c): %2x of hex digits cannot overflow */
+	if (read_text(h, "/sys/class/net/br0/address", t, sizeof(t)) != 17)
 		return -1;
-	for (k = 0; k < 6; k++)
-		m[k] = (uint8_t)v[k];
+	for (k = 0; k < 6; k++, p = end + 1) {
+		errno = 0;
+		v = strtoul(p, &end, 16);
+		if (errno || end != p + 2 || v > 0xff || *end != (k < 5 ? ':' : 0))
+			return -1;
+		m[k] = (uint8_t)v;
+	}
 	return 0;
 }
 
