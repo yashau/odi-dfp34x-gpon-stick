@@ -297,8 +297,13 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0x16c, 37);
 		break;
 	case RT_RG_STORM_FIND:
-		if (rt_be32(b + 0x10) >= 2)
+		if (fake.find_last) {
+			if ((int32_t)rt_be32(b + 0x10) < 0)
+				return -ENOENT;
+			rt_put32(b + 0x10, (uint32_t)INT32_MAX);
+		} else if (rt_be32(b + 0x10) >= 2) {
 			return -ENOENT;
+		}
 		rt_put32(b, 1);
 		rt_put32(b + 4, rt_be32(b + 0x10) ? RT_PORT_CPU : RT_PORT_LAN);
 		rt_put32(b + 8, 3);
@@ -328,7 +333,9 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		static const uint8_t mac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
 		uint8_t *l = b + RT_RG_INTF_LANCONF;
 
-		if ((int32_t)rt_be32(b + 0x188) > 0)
+		if ((int32_t)rt_be32(b + 0x188) > 0 && !fake.find_last)
+			return 0x1003;
+		if ((int32_t)rt_be32(b + 0x188) < 0)
 			return 0x1003;
 		rt_put32(l, 2);
 		memcpy(l + 0x04, mac, 6);
@@ -339,7 +346,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(l + 0x30, 4009);
 		rt_put32(l + 0x38, 0xffffffff);
 		rt_put32(l + 0x3c, 1500);
-		rt_put32(b + 0x188, 0);
+		rt_put32(b + 0x188, fake.find_last ? (uint32_t)INT32_MAX : 0);
 		break;
 	}
 	default: break;

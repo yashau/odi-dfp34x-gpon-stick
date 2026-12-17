@@ -785,9 +785,8 @@ static int trap_present(const struct hw *h, const struct rt_rg_acl *want)
 		if ((a.fields_lo & f) == f && a.port_mask == want->port_mask &&
 		    !memcmp(a.dmac, want->dmac, 6) && a.action == want->action)
 			return 1;
-		if (got == INT32_MAX) /* the last index there can be */
+		if (!rt_walk_next(got, &idx))
 			return 0;
-		idx = got + 1;
 	}
 	return 0;
 }

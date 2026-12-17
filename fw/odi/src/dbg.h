@@ -6,11 +6,12 @@
  *
  * Everything goes to <config dir>/odi-debug/ (/var/config/odi-debug on
  * the stick: the config partition both banks mount, so stock can read it
- * after a rollback). Each boot gets a number n (odi-debug/seq) and three
+ * after a rollback). Each boot gets a number n (odi-debug/seq) and four
  * files, boot-<n>.log (odi init's output, rcS and inittab stages, PON
  * state changes, reboot reasons), snap-<n>.log (the snapshots
- * /etc/odi/debug.sh takes at its regular pace) and fast-<n>.log (its 1 s
- * snapshots after a PON state change).
+ * /etc/odi/debug.sh takes at its regular pace), fast-<n>.log (its 1 s
+ * snapshots after a PON state change) and link-<n>.log (its regular
+ * snapshots once the host link is up, with the kernel's network path).
  * Every append is fsynced and stays inside the caps below; nothing is
  * written once the partition would have less than DBG_FREE_MIN free.
  *
@@ -35,11 +36,16 @@
 #define DBG_BOOT_MAX 16384u /* one boot's boot-<n>.log */
 #define DBG_SNAP_MAX 16384u /* one boot's snap-<n>.log (every 10 s, then 60 s) */
 #define DBG_FAST_MAX 16384u /* one boot's fast-<n>.log (1 s after an O-state change) */
+/* link-<n>.log holds the snapshots after the host link came up: like the
+ * boot log's, what it may still grow by under its cap is kept free of
+ * snap and fast appends, so the snapshots before the link (and the fast
+ * windows) are the ones refused when the total runs short. */
+#define DBG_LINK_MAX 16384u /* one boot's link-<n>.log */
 #define DBG_RING 4           /* boots kept, this one included */
 #define DBG_RESERVE 160u     /* room kept in each cap for the "cap reached" line */
 #define DBG_PENDING_MAX 2048u /* boot lines held in RAM before dbg_open() */
 
-enum { DBG_BOOT, DBG_SNAP, DBG_FAST };
+enum { DBG_BOOT, DBG_SNAP, DBG_FAST, DBG_LINK };
 
 /* After the config partition mounted: number this boot, drop the boots
  * that fall out of the ring, and write the lines odi init printed before
@@ -73,13 +79,15 @@ int dbg_append(int kind, const char *data, size_t len);
 int dbg_skip_rg(void);
 
 /* `odi debug-probe state|switch`: read-only RTDRV gets for debug.sh.
- * state: one line, "pon O<n> sd=.. sync=.. alarms=.. rx=..dBm".
+ * state: two lines, "pon O<n> sd=.. sync=.. alarms=.. rx=..dBm" and
+ * "host up|down (<what the reads saw>)" (rt_host_link, the trial
+ * guard's check).
  * switch: storm control (global enables, per port type enable/meter),
  * the meters those use, and the port MIB counters of the LAN, PON and
  * CPU ports. */
 int cmd_debug_probe(int argc, char **argv);
 
-/* `odi debug-log boot|snap|fast [text...]`: the text, or stdin (at most 8 KiB),
+/* `odi debug-log boot|snap|fast|link [text...]`: the text, or stdin (at most 8 KiB),
  * appended; boot lines get the uptime in front. Before odi init has
  * decided, boot lines go to debug-pending. 0, 1 when there is no log
  * this boot (or a snapshot before odi init decided), 2 on bad usage. */

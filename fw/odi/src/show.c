@@ -776,9 +776,8 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 			got, l.ip_version, l.gmac[0], l.gmac[1], l.gmac[2], l.gmac[3], l.gmac[4],
 			l.gmac[5], a, m, l.port_mask, l.untag_mask, l.vlan, l.vlan_pri_enable,
 			l.vlan_pri, l.mtu, l.ivl);
-		if (got < p || got >= RT_RG_MAX_INTF)
+		if (got < p || got >= RT_RG_MAX_INTF || !rt_walk_next(got, &p))
 			break;
-		p = got + 1;
 	}
 	rc = env_load(h, &ep);
 	fprintf(out, "U-Boot environment (/proc/mtd \"env\", \"env2\"):\n");
@@ -866,9 +865,10 @@ static void rg_acls(const struct hw_ro *h, FILE *out)
 	uint8_t b[RT_BUF_MAX];
 	struct rt_rg_acl a;
 	int32_t idx = 0, got;
-	int n, rc = 0;
+	int n, rc = 0, last = 0;
 
-	for (n = 0; n < 64; n++) {
+	/* n counts the entries printed, the last one too */
+	for (n = 0; n < 64 && !last; n++) {
 		rt_enc_rg_acl_find(b, idx);
 		if ((rc = rt_do_get(&h->rt, RT_RG_ACL_FIND, b)))
 			break;
@@ -882,9 +882,7 @@ static void rg_acls(const struct hw_ro *h, FILE *out)
 			got, a.weight, a.fields_hi, a.fields_lo, a.port_mask, a.ethertype,
 			a.dmac[0], a.dmac[1], a.dmac[2], a.dmac[3], a.dmac[4], a.dmac[5], a.action,
 			a.qos_actions, a.share_meter, fnv32(b, RT_RG_ACL_IDX));
-		if (got == INT32_MAX) /* the last index there can be */
-			break;
-		idx = got + 1;
+		last = !rt_walk_next(got, &idx);
 	}
 	if (!n)
 		fprintf(out, "rg-acl none (%s)\n", rc ? rterr(rc) : "-");
@@ -955,22 +953,22 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 	}
 	/* RG storm control, then the share meters it names */
 	{
-		uint32_t idx = 0, got;
-		int n;
+		int32_t idx = 0, got;
+		int n, last = 0;
 
 		rc = 0;
-		for (n = 0; n < 64; n++) {
-			if ((rc = get_at(h, RT_RG_STORM_FIND, b, 0x10, idx)))
+		for (n = 0; n < 64 && !last; n++) {
+			if ((rc = get_at(h, RT_RG_STORM_FIND, b, 0x10, (uint32_t)idx)))
 				break;
-			if ((got = rt_be32(b + 0x10)) < idx)
+			if ((got = (int32_t)rt_be32(b + 0x10)) < idx)
 				break;
-			fprintf(out, "rg-storm %u valid=%u port=%u type=%u meter=%u\n", got,
+			fprintf(out, "rg-storm %d valid=%u port=%u type=%u meter=%u\n", got,
 				rt_be32(b), rt_be32(b + 4), rt_be32(b + 8), rt_be32(b + 0xc));
 			for (j = 0; j < nm && meters[j] != rt_be32(b + 0xc); j++)
 				;
 			if (j == nm)
 				meters[nm++] = rt_be32(b + 0xc);
-			idx = got + 1;
+			last = !rt_walk_next(got, &idx);
 		}
 		if (!n)
 			fprintf(out, "rg-storm none (%s)\n", rc ? rterr(rc) : "-");
@@ -985,10 +983,10 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 	/* the RG interfaces as LAN interfaces (#50's decoders) */
 	{
 		int32_t idx = 0, got;
-		int n;
+		int n, last = 0;
 
 		rc = 0;
-		for (n = 0; n < RT_RG_MAX_INTF; n++) {
+		for (n = 0; n < RT_RG_MAX_INTF && !last; n++) {
 			struct rt_rg_lan l;
 			char a[16], m[16];
 
@@ -1003,7 +1001,7 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 			fprintf(out,
 				"rg-intf %d vlan=%u ports=0x%x untag=0x%x ivl=%u ip=%s/%s mtu=%u\n",
 				got, l.vlan, l.port_mask, l.untag_mask, l.ivl, a, m, l.mtu);
-			idx = got + 1;
+			last = !rt_walk_next(got, &idx);
 		}
 		if (!n)
 			fprintf(out, "rg-intf none (%s)\n", rc ? rterr(rc) : "-");

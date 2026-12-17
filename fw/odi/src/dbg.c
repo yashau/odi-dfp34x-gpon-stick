@@ -64,14 +64,15 @@ static unsigned this_boot(void)
 	return n;
 }
 
-/* boot-<n>.log, snap-<n>.log, fast-<n>.log (1), the same with .gz (2):
- * *n set; 0 for any other name. */
+/* boot-<n>.log, snap-<n>.log, fast-<n>.log, link-<n>.log (1), the same
+ * with .gz (2): *n set; 0 for any other name. */
 static int ring_name(const char *name, unsigned *n)
 {
 	const char *p = name + 5;
 	unsigned long v = 0;
 
-	if (strncmp(name, "boot-", 5) && strncmp(name, "snap-", 5) && strncmp(name, "fast-", 5))
+	if (strncmp(name, "boot-", 5) && strncmp(name, "snap-", 5) && strncmp(name, "fast-", 5) &&
+	    strncmp(name, "link-", 5))
 		return 0;
 	if (*p < '0' || *p > '9')
 		return 0;
@@ -144,12 +145,12 @@ static unsigned long long free_bytes(void)
 
 static void drop_boot(unsigned n)
 {
-	static const char *const kind[] = { "boot", "snap", "fast" };
+	static const char *const kind[] = { "boot", "snap", "fast", "link" };
 	static const char *const ext[] = { "", ".gz" };
 	char name[32], p[320];
 	unsigned k;
 
-	for (k = 0; k < 6; k++) {
+	for (k = 0; k < 8; k++) {
 		snprintf(name, sizeof(name), "%s-%u.log%s", kind[k / 2], n, ext[k % 2]);
 		dpath(p, sizeof(p), name);
 		unlink(p);
@@ -190,8 +191,8 @@ static int append_raw(const char *path, const char *data, size_t len)
 int dbg_append(int kind, const char *data, size_t len)
 {
 	char name[32], p[320], m[DBG_RESERVE];
-	static const char *const kname[] = { "boot", "snap", "fast" };
-	static const unsigned long caps[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX };
+	static const char *const kname[] = { "boot", "snap", "fast", "link" };
+	static const unsigned long caps[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX, DBG_LINK_MAX };
 	unsigned long cap = caps[kind], size, total, limit, room, keep = 0;
 	unsigned n = this_boot();
 	struct stat st;
@@ -209,6 +210,14 @@ int dbg_append(int kind, const char *data, size_t len)
 		dpath(p, sizeof(p), name);
 		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
 		keep = size < DBG_BOOT_MAX ? DBG_BOOT_MAX - size : 0;
+	}
+	if (kind == DBG_SNAP || kind == DBG_FAST) {
+		/* and link-<n>.log's: the state after the host link came up
+		 * is not the earlier snapshots' to crowd out */
+		snprintf(name, sizeof(name), "link-%u.log", n);
+		dpath(p, sizeof(p), name);
+		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
+		keep += size < DBG_LINK_MAX ? DBG_LINK_MAX - size : 0;
 	}
 	snprintf(name, sizeof(name), "%s-%u.log", kname[kind], n);
 	dpath(p, sizeof(p), name);
@@ -346,7 +355,8 @@ int dbg_open(void)
 	if (atomic_write(p, b, (size_t)k) < 0)
 		return -1;
 	/* The ring: the last DBG_RING boots, this one included, and room for
-	 * this one's two files under the total. At most a ring's worth of
+	 * this one's boot log, link log and a snapshot log's worth under the
+	 * total (snap and fast share whatever else is left). At most a ring's worth of
 	 * rounds plus one per boot number left over (an unlink that fails
 	 * must not spin). */
 	for (k = 0; k < 64; k++) {
@@ -354,7 +364,7 @@ int dbg_open(void)
 
 		if (!old || old >= n ||
 		    (old + DBG_RING > n &&
-		     t + DBG_BOOT_MAX + DBG_SNAP_MAX + DBG_FAST_MAX <= DBG_TOTAL_MAX))
+		     t + DBG_BOOT_MAX + DBG_LINK_MAX + DBG_SNAP_MAX <= DBG_TOTAL_MAX))
 			break;
 		drop_boot(old);
 	}
@@ -445,15 +455,17 @@ int cmd_debug_log(int argc, char **argv)
 	int kind, k, i, state, bad = 0;
 
 	if (argc < 1)
-		return err1("usage: odi debug-log boot|snap|fast [text...]") + 1;
+		return err1("usage: odi debug-log boot|snap|fast|link [text...]") + 1;
 	if (!strcmp(argv[0], "boot"))
 		kind = DBG_BOOT;
 	else if (!strcmp(argv[0], "snap"))
 		kind = DBG_SNAP;
 	else if (!strcmp(argv[0], "fast"))
 		kind = DBG_FAST;
+	else if (!strcmp(argv[0], "link"))
+		kind = DBG_LINK;
 	else
-		return err1("usage: odi debug-log boot|snap|fast [text...]") + 1;
+		return err1("usage: odi debug-log boot|snap|fast|link [text...]") + 1;
 	state = boot_state(&b);
 	if (state == 0 || (state < 0 && kind != DBG_BOOT))
 		return err1("debug-log: no debug log this boot");
@@ -500,8 +512,9 @@ static void probe_state(const struct rtio *rt)
 {
 	uint32_t st, mode, sd, sync, a;
 	uint8_t raw[24];
+	char why[64];
 	double v;
-	int t, any = 0, rc;
+	int t, any = 0, rc, up;
 
 	if ((rc = rt_pon_status(rt, &st)))
 		printf("pon ?(%s)", rterr(rc));
@@ -521,6 +534,8 @@ static void probe_state(const struct rtio *rt)
 		printf(" rx=?\n");
 	else
 		printf(" rx=%.2fdBm\n", v);
+	up = rt_host_link(rt, why, sizeof(why));
+	printf("host %s (%s)\n", up ? "up" : "down", why);
 }
 
 /* Storm control, the meters it uses and the ports' MIB counters. */
