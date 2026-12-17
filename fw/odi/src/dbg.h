@@ -26,8 +26,8 @@
 #define DBG_DIR "odi-debug"
 #define DBG_TOTAL_MAX 65536u /* everything under odi-debug */
 #define DBG_FREE_MIN 65536u  /* free space the partition always keeps */
-#define DBG_BOOT_MAX 12288u  /* one boot's boot-<n>.log */
-#define DBG_SNAP_MAX 24576u  /* one boot's snap-<n>.log */
+#define DBG_BOOT_MAX 8192u   /* one boot's boot-<n>.log */
+#define DBG_SNAP_MAX 32768u  /* one boot's snap-<n>.log */
 #define DBG_RING 4           /* boots kept, this one included */
 #define DBG_RESERVE 160u     /* room kept in each cap for the "cap reached" line */
 #define DBG_PENDING_MAX 2048u /* boot lines held in RAM before dbg_open() */

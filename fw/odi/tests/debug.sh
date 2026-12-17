@@ -128,11 +128,11 @@ run 2 debug-log
 run 2 debug-log other
 
 # -- the snapshot cap: one boot's snap-<n>.log never passes DBG_SNAP_MAX
-# (24576), and says once that it dropped something
+# (32768), and says once that it dropped something
 head -c 6000 /dev/zero | tr '\0' 'x' >"$T/chunk"
 i=0
 while [ $i -lt 6 ]; do "$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1; i=$((i + 1)); done
-le "$(size "$D/snap-1.log")" 24576 "snap-1.log size"
+le "$(size "$D/snap-1.log")" 32768 "snap-1.log size"
 has 'debug: cap reached, 6000 bytes dropped' "$D/snap-1.log"
 
 # -- skip-rg: no /proc/rg writes and no pf_rg.ko, omcidrv still loaded

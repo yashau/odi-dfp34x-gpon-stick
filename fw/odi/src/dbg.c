@@ -76,7 +76,11 @@ static int ring_name(const char *name, unsigned *n)
 	return 1;
 }
 
-/* Bytes in regular files under odi-debug; the oldest ring boot in *old. */
+/* Bytes in regular files under odi-debug. With old (the ring, at boot):
+ * the oldest ring boot in *old, and the earlier boots' plain logs counted
+ * at a quarter of their size, as debug.sh is about to gzip them (text
+ * this regular packs well under that); dbg_append's own total keeps the
+ * true sizes. */
 static unsigned long total_size(unsigned *old)
 {
 	char d[256];
@@ -94,9 +98,15 @@ static unsigned long total_size(unsigned *old)
 	while ((e = readdir(dir))) {
 		if (fstatat(dirfd(dir), e->d_name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
 			continue;
+		if (old && ring_name(e->d_name, &n)) {
+			size_t l = strlen(e->d_name);
+
+			t += (unsigned long)st.st_size / (strcmp(e->d_name + l - 4, ".log") ? 1 : 4);
+			if (!*old || n < *old)
+				*old = n;
+			continue;
+		}
 		t += (unsigned long)st.st_size;
-		if (old && ring_name(e->d_name, &n) && (!*old || n < *old))
-			*old = n;
 	}
 	closedir(dir);
 	return t;

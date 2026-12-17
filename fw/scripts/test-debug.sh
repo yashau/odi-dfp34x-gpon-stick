@@ -197,7 +197,7 @@ c=$(grep -c '^kmsg \[2.000000\] kernel line 2$' "$S2")
 if [ "$c" = 1 ]; then ok; else bad "kernel line 2 logged $c times, want 1"; fi
 # the cap holds, and says so once
 size=$(wc -c < "$S2")
-if [ "$size" -le 24576 ]; then ok; else bad "snap-2.log is $size bytes, cap 24576"; fi
+if [ "$size" -le 32768 ]; then ok; else bad "snap-2.log is $size bytes, cap 32768"; fi
 if grep -q '^== \[1800.00\] snapshot$' "$S2"; then
 	has '\] debug.sh: snapshots end$' "$D/boot-2.log"
 else

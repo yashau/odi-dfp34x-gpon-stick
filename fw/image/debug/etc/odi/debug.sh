@@ -18,7 +18,7 @@
 #                    saying it starts, then exec
 #
 # Every append goes through `odi debug-log`, which fsyncs it and keeps
-# the caps (64 KiB in all, 24 KiB of snapshots per boot) and the 64 KiB
+# the caps (64 KiB in all, 32 KiB of snapshots per boot) and the 64 KiB
 # free-space margin. The DEBUG_* variables below exist for the host test
 # (fw/scripts/test-debug.sh).
 export PATH="${DEBUG_PATH:-/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts}"
