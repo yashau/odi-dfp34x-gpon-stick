@@ -455,7 +455,7 @@ both	proc	/proc/yaffs	d	-	-	-	-	-	-	-	not used (JFFS2)
 2iy3	proc	/proc/rg/proc_to_pipe	d	-	-	-	-	-	-	-	fixed: odi init writes 1
 2iy3	proc	/proc/rg/igmpSnooping	d	-	-	-	-	-	-	-	IPTV not supported (owner); single host port
 2iy3	proc	/proc/rg/mcast_protocol	d	-	-	-	-	-	-	-	IPTV not supported (owner); single host port
-2iy3	proc	/proc/rg/assign_igmp_priority	d	-	-	-	-	-	-	-	IPTV not supported (owner); single host port
+2iy3	proc	/proc/rg/assign_igmp_priority	d	-	-	-	-	-	-	-	stock Init_rg_api writes 7 (IGMP priority); IPTV not supported (owner); single host port
 2iy3	proc	/proc/rg/ivlMulticastSupport	d	-	-	-	-	-	-	-	written by eponoamd only: EPON
 2iy3	proc	/proc/rg/keep_ps_eth	d	-	-	-	-	-	-	-	loopback daemon internals (port keep); part of loop_detect if implemented
 2iy3	proc	/proc/rg/gpon_pppoe_status	d	-	-	-	-	-	-	-	PPPoE: router
@@ -1300,9 +1300,9 @@ both	rtdrv	rtk_rate_stormControlPortEnable_set	a	switch.storm_control.broadcast,
 2iy3	rtdrv	rtk_rg_accessWanLimitCategory_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_accessWanLimit_get	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_accessWanLimit_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
-2iy3	rtdrv	rtk_rg_aclFilterAndQos_add	d	-	-	-	-	-	-	-	stock Init_rg_api's control-packet ACLs: not set by odi init (Todo); router filters otherwise
-2iy3	rtdrv	rtk_rg_aclFilterAndQos_del	d	-	-	-	-	-	-	-	stock Init_rg_api's control-packet ACLs: not set by odi init (Todo); router filters otherwise
-2iy3	rtdrv	rtk_rg_aclFilterAndQos_find	d	-	-	-	-	-	-	-	stock Init_rg_api's control-packet ACLs: not set by odi init (Todo); router filters otherwise
+2iy3	rtdrv	rtk_rg_aclFilterAndQos_add	d	-	-	-	-	-	-	-	fixed: odi init adds stock Init_rg_api's control-packet ACLs whose packets exist on this bridge (custom-firmware.md, control-packet ACLs)
+2iy3	rtdrv	rtk_rg_aclFilterAndQos_del	d	-	-	-	-	-	-	-	not used: odi init adds the control-packet ACLs once per boot; router filters otherwise
+2iy3	rtdrv	rtk_rg_aclFilterAndQos_find	d	-	-	-	-	-	-	-	not used: odi init adds the control-packet ACLs once per boot; router filters otherwise
 2iy3	rtdrv	rtk_rg_aclLogCounterControl_get	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_aclLogCounterControl_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_aclLogCounter_get	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
@@ -1359,7 +1359,7 @@ both	rtdrv	rtk_rate_stormControlPortEnable_set	a	switch.storm_control.broadcast,
 2iy3	rtdrv	rtk_rg_l2MultiCastFlow_add	d	-	-	-	-	-	-	-	programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows
 2iy3	rtdrv	rtk_rg_l2tpClientInfoAfterDial_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_l2tpClientInfoBeforeDial_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
-2iy3	rtdrv	rtk_rg_lanInterface_add	a	management.address	-	-	-	-	-	-	RG LAN interface per management address at odi init; a live change reaches it at the next boot (Todo)
+2iy3	rtdrv	rtk_rg_lanInterface_add	a	management.address	-	-	-	-	-	-	RG LAN interface per management address at odi init; a live change reaches it at the next boot, and odi says so
 2iy3	rtdrv	rtk_rg_macEntry_add	d	-	-	-	-	-	-	-	RG table plumbing
 2iy3	rtdrv	rtk_rg_macEntry_del	d	-	-	-	-	-	-	-	RG table plumbing
 2iy3	rtdrv	rtk_rg_macEntry_find	d	-	-	-	-	-	-	-	RG table plumbing
@@ -1436,7 +1436,7 @@ both	rtdrv	rtk_rate_stormControlPortEnable_set	a	switch.storm_control.broadcast,
 2iy3	rtdrv	rtk_rg_redirectHttpWhiteList_add	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_redirectHttpWhiteList_del	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)
 2iy3	rtdrv	rtk_rg_shareMeter_get	d	-	-	-	-	-	-	-	RG wrapper of a direct rtk_* call; keys use the direct call
-2iy3	rtdrv	rtk_rg_shareMeter_set	d	-	-	-	-	-	-	-	RG wrapper of a direct rtk_* call; keys use the direct call
+2iy3	rtdrv	rtk_rg_shareMeter_set	d	-	-	-	-	-	-	-	fixed: odi init sets stock's DHCPv6 meter (14, rate 80) for its ACLs; storm control uses the direct call
 2iy3	rtdrv	rtk_rg_softwareSourceAddrLearningLimit_get	d	-	-	-	-	-	-	-	RG wrapper of a direct rtk_* call; keys use the direct call
 2iy3	rtdrv	rtk_rg_softwareSourceAddrLearningLimit_set	d	-	-	-	-	-	-	-	RG wrapper of a direct rtk_* call; keys use the direct call
 2iy3	rtdrv	rtk_rg_staticInfo_set	d	-	-	-	-	-	-	-	RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS)

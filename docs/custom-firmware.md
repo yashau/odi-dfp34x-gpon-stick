@@ -91,8 +91,10 @@ every program finds the `flash` script. Then `inittab` respawns `login` on
    `Init_RG_ELan` (`rtk_rg_lanInterface_add` with the LAN IP, mask, MAC, MTU
    1500 and port mask); `ifconfig br0 <ip> netmask <mask> mtu <mtu>`; writes
    `/var/passwd` from `SUPER_NAME`/`USER_NAME`; `startDaemon`, `startPON`,
-   `startWan`, `startRest`; `diag port set phy-force-power-down port all state
-   disable`; RG ACLs; `0` into `/proc/power_flag`;
+   `Init_RG_ELan(1, 1)` (the LAN interface again, CPU port untagged),
+   routes, `startWan`, `startRest`; `diag port set phy-force-power-down port all state
+   disable`; the WAN-entry RG ACLs ([RG init](#rg-init-and-the-lan-interface));
+   `0` into `/proc/power_flag`;
    `diag l2-table set lookup-miss port 0|2 ip-mcast action flood-in-vlan`;
    `boa`.
 6. **rc34**: `echo 1 > /proc/watchdog/watchdog_flag`. The watchdog is kicked by
@@ -462,8 +464,8 @@ In order:
    shim answers `/etc/version` for a `0` instead (generic OLT mode).
 8. **RG and OMCI driver.** In `Init_rg_api`'s order:
    `/proc/rg/layer2LookupMissFlood2CPU=1`, `rtk_rg_initParam_set`,
-   `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`, storm control;
-   then `insmod omcidrv.ko`; `insmod pf_rg.ko`
+   `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`, storm control,
+   the control-packet ACLs; then `insmod omcidrv.ko`; `insmod pf_rg.ko`
    ([RG init](#rg-init-and-the-lan-interface)).
 9. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
    stock XML's `ELAN_MAC_ADDR`, else the kernel's), forward delay 0;
@@ -521,12 +523,64 @@ pointers after the VLANs stay 0:
 | @0x4..@0x14 | 4001, 4002, 4000, 4005, 4012 | `FWD_CPU_VLAN_ID`, `FWD_CPU_SVLAN_ID`, `FWD_PROTO_BLOCK_VLAN_ID`, `FWD_BIND_INTERNET_VLAN_ID`, `FWD_BIND_OTHER_VLAN_ID` |
 
 It runs where `Init_rg_api` runs it: after `layer2LookupMissFlood2CPU`,
-before the port range, `proc_to_pipe`, storm control and the two `insmod`s.
-`Init_rg_api` then adds control-packet ACLs and a loopback-detect queue;
-`odi` doesn't.
+before the port range, `proc_to_pipe`, storm control, the control-packet
+ACLs (below) and the two `insmod`s.
+
+**Control-packet ACLs.** After storm control, `Init_rg_api` calls
+`assign_loopback_detect_to_high_queue`, then
+`RTK_RG_Control_Packet_Ingress_ACL_Rule_set` and
+`RTK_RG_Control_Packet_Egress_ACL_Rule_set` (2IY3 `libmib` 30398, 2f408,
+2d0bc), and `RG_add_vxd_wlanDevMask`, which is an empty function. Each
+rule is one `rtk_rg_aclFilterAndQos_add` (get 13250, 424 bytes: the
+416-byte rule and the index @0x1a0, 0 in). None depends on a MIB setting
+except the WAN-interface ARP rule (one per enabled WAN entry) and the web
+rule (`LAN_IP_ADDR`); all are added on every boot, and a failure is only
+printed. **Every rule's action is QoS** (action type 3: 0 drop, 1
+permit, 2 trap, 3 QoS, 4 trap to the protocol stack, from `diag`'s `rg
+show acl-filter`): it sets the internal priority to 7, or for two of
+them a share meter. None traps, drops or permits, so none decides what
+reaches the CPU; they decide which queue a control packet waits in. The
+field offsets and filter bits are the ones `diag`'s `rg set acl-filter`
+handlers write (`fw/odi/src/rtdrv.h`).
+
+Ports are bit masks: LAN = `RG_get_lan_phyPortMask` = 0x1, PON =
+`RG_get_wan_phyPortMask` = 1 << the PON's physical port = 0x4, CPU = 0x8.
+Weight 400 unless noted.
+
+| # | From | Matches | Does | `odi` |
+|---|---|---|---|---|
+| L | LAN, CPU | ethertype 0xfffa (Realtek loop detection) | priority 7 | no: loop detection is dropped (owner), `rldp_drv.ko` isn't in the image and nothing on the stick sends or answers 0xfffa |
+| I1 | LAN | ARP (0x0806) to the stick's MAC (`ELAN_MAC_ADDR`) | priority 7 | yes, `br0`'s MAC |
+| I2 | LAN | ARP to ff:ff:ff:ff:ff:ff | priority 7 | yes |
+| I3 | PON | ARP to each enabled WAN interface's MAC (`ATM_VC_TBL`) | priority 7 | no: `odi` creates no WAN interface, so there is no such MAC |
+| I4 | LAN, PON | IPv4 UDP with the source-port bit set and 67–68 in the destination range (so source port 0..0) | priority 7 | yes, as stock has it |
+| I5, I6 | LAN, PON | IPv6 (0x86dd, no ethertype mask, weight 400) UDP 547→546, 546→547 (DHCPv6) | share meter 14, after `rtk_rg_shareMeter_set(14, 80, 1)` | yes, with the meter |
+| I7, I8 | LAN, PON | the same | priority 7 | yes |
+| I9 | PON | IPv6 to ff02::1:ff00:0/104 (solicited-node) | priority 7 | yes |
+| I10 | PON | IPv6 to ff02::1 | priority 7 | yes |
+| I11 | LAN, PON | PPPoE discovery (0x8863) | priority 7 | yes |
+| I12 | LAN, PON | PPPoE session (0x8864), not IPv4, not IPv6 | priority 7 | yes |
+| I13 | LAN | IPv4 TCP to `LAN_IP_ADDR` port 80 (the web UI) | priority 7 | no: `odi` runs no web server |
+| E1 | CPU | ARP | priority 7 | yes |
+| E2 | CPU | IPv4 UDP source port 67–68 (DHCP server) | priority 7 | no: `odi` sends no DHCP |
+| E3, E4 | CPU | DHCPv6 546↔547 (weight 0) | priority 7 | no: `odi` sends no DHCPv6 |
+| E5 | CPU | ethertype 0x886x (PPPoE) | priority 7 | no: `odi` sends no PPPoE |
+| E6 | CPU | IPv4 TCP from `LAN_IP_ADDR` port 80 | priority 7 | no: no web server |
+| E7 | CPU | IGMP (protocol 2) to 01:00:5e/24 | priority 7 | no: `odi` sends no IGMP (no IPTV, owner) |
+
+The ingress function ends with `echo 7 > /proc/rg/assign_igmp_priority`,
+the priority of the hosts' IGMP; `odi` leaves it, as IPTV isn't
+supported (owner). The rules the CPU sends (E2–E7) only match packets
+that leave the CPU port: the host's own traffic is bridged by the switch
+and never does (`br0` holds only `eth0.2`).
 
 **`rtk_rg_lanInterface_add`** (get 13220: the 72-byte `conf` and the index
-@0x48, -1 in, the new index out), as `Init_RG_ELan(0, 0)` builds it:
+@0x48, -1 in, the new index out), as stock leaves it. `startup` calls
+`Init_RG_ELan(0, 0)` (402420), and on every normal boot (`INIT_SCRIPT` is
+1 by default) `Init_RG_ELan(1, 1)` (402d1c) later, which deletes the LAN
+interfaces and adds them again; its first argument also untags the CPU
+port (36b30), its second takes the WAN ports out of the LAN mask (none
+are in it):
 
 | Offset | Field | Stock (`Init_RG_ELan`) | `odi` |
 |---|---|---|---|
@@ -535,7 +589,7 @@ before the port range, `proc_to_pipe`, storm control and the two `insmod`s.
 | @0xc, @0x10 | IPv4 address, mask | `LAN_IP_ADDR`, `LAN_SUBNET` | the address and its prefix |
 | @0x14, @0x24 | IPv6 address, prefix | `br0`'s, from `getifip6` | 0 (`odi` manages over IPv4 only) |
 | @0x28 | port mask | LAN port (port 0) \| 0x18 = 0x19 | 0x19 |
-| @0x2c | untagged ports | LAN port = 0x01 | 0x01; 0 on `management.vlan` |
+| @0x2c | untagged ports | LAN port \| CPU port = 0x09 | 0x09; 0 on `management.vlan`, where `br0.<vid>` needs the tag |
 | @0x30 | VLAN | `LAN_VLAN_ID1`, forced to 4009 | 4009; `management.vlan` if set |
 | @0x34, @0x38 | priority enable, priority | 0, -1 | 0, -1 |
 | @0x3c | MTU | 1500 | 1500 |
@@ -559,7 +613,21 @@ of `odi init` still runs, and it exits non-zero; if management is then
 unreachable, the boot is not healthy and counts towards [safe
 mode](#safe-mode). `odi config apply` of a `management.*` key changes
 `br0` at once but not the RG LAN interfaces, which keep the boot-time
-addresses until the next boot (**Todo**); `odi` says so when it applies.
+addresses until the next boot; `odi` says so when it applies.
+
+**What `startup` does to RG after the LAN interface.** Up to `boa`,
+every other call that reaches RG, and why `odi` makes
+none of them (offsets in `/bin/startup` and 2IY3 `libmib`; WAN entry
+fields from `configd`'s `ATM_VC_TBL` layout: `ChannelMode` @20,
+`BridgeType` @21, `vprio` @214, `IpProtocol` @265, `RGWANIndex` @356):
+
+| Call | What it adds | `odi` |
+|---|---|---|
+| `RG_check_Droute`, `RG_reset_static_route` | default and static routes | no: routing; `odi` is a bridge |
+| `RTK_RG_FLUSH_Route_V6_RA_NS_ACL_FILE`, `RTK_RG_Set_ACL_Route_V6_RA_NS_Filter` (2ecd4) | RA/NS ACLs, only for a WAN entry with `ChannelMode` ≠ 0 (routed) and the IPv6 bit of `IpProtocol` | no: the stock default entry is a bridge (`ChannelMode` 0, `IpProtocol` 1), so stock adds none either |
+| `RG_del_All_Acl_Rules`, `RG_add_default_Acl_Qos` (2c9c4) | per WAN entry with `vprio` ≠ 0: egress interface = its `RGWANIndex`, action QoS, 802.1p remark `vprio` - 1. It deletes only the indexes in `RG_ACL_DEFAULT_RULES_FILE`; the control-packet ACLs above are in their own files and stay | no: the rule matches only frames leaving through an RG WAN interface, and `odi` adds none (`rtk_rg_wanInterface_add` is class d) |
+| `RG_del_PPPoE_Acl`, `RG_add_PPPoE_RB_passthrough_Acl` (32d20) | only for a WAN entry with `ChannelMode` 2 (PPPoE) and `BridgeType` 1 | no: the stock default entry is a bridge, so stock adds none either |
+| `check_port_based_vlan_of_binding_bridge_inet_wan` | `rtk_rg_portBasedCVlanId_set` | no: `omci_app` and `pf_rg` program it from the OLT (class d) |
 
 `odi probe` reads both back (`rtk_rg_initParam_get`, and
 `rtk_rg_intfInfo_find` from index 0 on) and decodes them, so the same lines
@@ -980,7 +1048,7 @@ How `odi` implements the model (decisions taken while building it):
   index and enable.
 - `management.*` sets `br0`'s VLAN and address at once. The RG LAN
   interfaces `odi init` added keep the boot-time addresses until the next
-  boot (**Todo**: replace them live); `odi` says so when it applies.
+  boot; `odi` says so when it applies.
 
 The rendered `flash get` answers are exactly the keys listed in
 [the mib store](#the-vendor-mib-store-bypassed); anything else returns the
@@ -1655,7 +1723,7 @@ what `odi` decodes.
 | `stormControlEnable_get` | `diag storm-control get broadcast` and the other types | each type's enable bit matches |
 | `stormControlPortEnable_get`, `MeterIdx_get` | `diag storm-control get <type> port 0` | same enable state and meter index |
 | `rg_initParam_get` | — (run `odi probe` on both banks) | on stock and on `odi`: `igmp_snooping=1 mac_based_tag=1 wan_gpon_mode=1 ivl_multicast=0`, `fwd_vlan cpu=4001 cpu_svlan=4002 proto_block=4000 bind_internet=4005 bind_other=4012`, and no other nonzero word in `raw` |
-| `rg_intfInfo_find` | — (run `odi probe` on both banks) | on stock, index 0 is `ip_version=2`, the `ELAN_MAC_ADDR`, `LAN_IP_ADDR`/`LAN_SUBNET`, `ports=0x19 untagged=0x1 vlan=4009 pri=-1 mtu=1500`; on `odi` with the same address the same, except the IPv6 words at @0x38..@0x48 of `raw` (0 on `odi`). With `management.vlan` or `extra_addresses`, one block per address as in [RG init](#rg-init-and-the-lan-interface) |
+| `rg_intfInfo_find` | — (run `odi probe` on both banks) | on stock, index 0 is `ip_version=2`, the `ELAN_MAC_ADDR`, `LAN_IP_ADDR`/`LAN_SUBNET`, `ports=0x19 untagged=0x9 vlan=4009 pri=-1 mtu=1500`; on `odi` with the same address the same, except the IPv6 words at @0x38..@0x48 of `raw` (0 on `odi`). With `management.vlan` or `extra_addresses`, one block per address as in [RG init](#rg-init-and-the-lan-interface) |
 | U-Boot environment | `nv getenv sw_active`; `nv getenv sw_commit` | the same two values `odi` printed |
 
 **What a mismatch means.** Write down the block, its `raw` line and `diag`'s
@@ -2209,7 +2277,7 @@ Settled by the coordinator (technical):
     shows what they do; forced 2.5G (4) is not offered (lockout risk).
 14. **The RG LAN interface is set at boot only.** `odi init` adds one per
     management address; a live `management.*` change reaches `br0` at once
-    and RG at the next boot (Todo above).
+    and RG at the next boot.
 15. **Storm control covers the LAN and PON ports only.**
 16. **`odi system firmware install` takes only images built here, with no
     override.** An image without a valid manifest for this device is refused
