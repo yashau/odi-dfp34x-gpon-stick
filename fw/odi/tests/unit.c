@@ -1914,7 +1914,7 @@ static void test_guard(void)
 	net_tcp = tcp;
 	net_tcp6 = NULL;
 	omci_pid = 77;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.ssh == 1 && x.omci == 1);
 	/* an established connection to 22 is not a listener; another port's listener isn't either */
 	snprintf(
@@ -1924,41 +1924,41 @@ static void test_guard(void)
 	    "   1: 00000000:0017 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0\n",
 	    hdr);
 	omci_pid = 0;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.ssh == 0 && x.omci == 0);
 	/* tcp6 only */
 	net_tcp6 =
 	    "  sl  local_address                         remote_address                        st\n"
 	    "   0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 "
 	    "0A\n";
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.ssh == 1);
 	g.port = 2222;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.ssh == 0);
 
 	/* the host link: port 0 up AND the second register read 0x111, as
 	 * the daemon's SerDes search reads it */
 	link_reg_reads = 0;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.link == 1 && link_reg_reads == 2);
 	CHECK_STR(x.link_why, "port up, SerDes status 0x00000111");
 	link_port = 0;
 	link_reg_reads = 0;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.link == 0 && link_reg_reads == 0);
 	CHECK_STR(x.link_why, "port down");
 	link_port = -1;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.link == 0);
 	CHECK_STR(x.link_why, "port unreadable");
 	link_port = 1;
 	link_reg = 0x101;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.link == 0);
 	CHECK_STR(x.link_why, "port up, SerDes status 0x00000101");
 	link_reg_fail = 1;
-	guard_health(&h, &g, &x);
+	guard_health(&h, &g, NULL, &x);
 	CHECK(x.link == 0);
 	CHECK_STR(x.link_why, "port up, SerDes status unreadable");
 	link_reg_fail = 0;
@@ -1974,7 +1974,7 @@ static void test_guard(void)
 	CHECK(guard_decide(&g, &x, 1, 1010, why, sizeof(why)) == GA_REBOOT);
 	CHECK_STR(why, "odi init exited with status 1");
 	x.init_rc = 0;
-	x.ssh = x.daemon = x.omci = 1;
+	x.ssh = x.daemon = x.omci = x.unicast = 1;
 	/* no host link: not healthy; rebooted at the deadline, saying why */
 	snprintf(x.link_why, sizeof(x.link_why), "port down");
 	CHECK(guard_decide(&g, &x, 1, 1010, why, sizeof(why)) == GA_WAIT);
@@ -1992,6 +1992,15 @@ static void test_guard(void)
 	CHECK_STR(why, "not healthy after 180 s: omci_app not running");
 	g.omci = 0;
 	CHECK(guard_decide(&g, &x, 1, 1180, why, sizeof(why)) == GA_OK);
+	/* the link is up but nothing to br0's MAC has arrived: not healthy;
+	 * unicast after the window is too late */
+	x.unicast = 0;
+	snprintf(x.uni_why, sizeof(x.uni_why), "link up, 3 other frames");
+	CHECK(guard_decide(&g, &x, 1, 1179, why, sizeof(why)) == GA_WAIT);
+	CHECK(guard_decide(&g, &x, 1, 1180, why, sizeof(why)) == GA_REBOOT);
+	CHECK_STR(why, "not healthy after 180 s: no unicast to br0 (link up, 3 other frames)");
+	x.unicast = 1;
+	CHECK(guard_decide(&g, &x, 1, 1179, why, sizeof(why)) == GA_OK);
 	x.ssh = x.daemon = 0;
 	x.init_done = 0;
 	x.link = 0;
@@ -1999,6 +2008,146 @@ static void test_guard(void)
 	CHECK_STR(why,
 		  "not healthy after 180 s: odi init not finished, nothing listening on the SSH "
 		  "port, odi daemon not running, no host link (port down)");
+	/* the longest reason: every check missing, both whys at their longest,
+	 * the longest timeout; it fits the state file's why */
+	{
+		char big[sizeof(g.why) + 8];
+
+		g.omci = 1;
+		g.timeout = 3600;
+		x.omci = x.unicast = 0;
+		memset(x.link_why, 'l', sizeof(x.link_why) - 1);
+		x.link_why[sizeof(x.link_why) - 1] = 0;
+		memset(x.uni_why, 'u', sizeof(x.uni_why) - 1);
+		x.uni_why[sizeof(x.uni_why) - 1] = 0;
+		CHECK(guard_decide(&g, &x, 0, 1000 + 3600, big, sizeof(big)) == GA_REBOOT);
+		CHECK(strlen(big) < sizeof(g.why));
+		CHECK(strstr(big, ", no unicast to br0 (uuu") != NULL);
+		CHECK(big[strlen(big) - 1] == ')');
+		g.timeout = 180;
+	}
+}
+
+/* Frames on br0 for guard_frames: a queue of (host, destination MAC),
+ * or frame_fail as the read's error. */
+static struct {
+	int host;
+	unsigned char dst[6];
+} frq[8];
+static int frq_n, frq_i, frame_fail, frame_closed;
+static const char *br0_addr = "02:00:00:00:00:01\n";
+
+static long frame_read(void *ctx, const char *path, char *buf, unsigned long cap)
+{
+	size_t n;
+
+	(void)ctx;
+	if (strcmp(path, "/sys/class/net/br0/address") || !br0_addr)
+		return -ENOENT;
+	n = strlen(br0_addr) < cap ? strlen(br0_addr) : cap;
+	memcpy(buf, br0_addr, n);
+	return (long)n;
+}
+
+static long frame_recv(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap, int *host)
+{
+	(void)ctx;
+	if (!ifname) {
+		frame_closed++;
+		return 0;
+	}
+	CHECK_STR(ifname, "br0");
+	if (frame_fail)
+		return frame_fail;
+	if (frq_i >= frq_n)
+		return 0;
+	CHECK(cap >= 6);
+	memset(buf, 0, cap);
+	memcpy(buf, frq[frq_i].dst, 6);
+	*host = frq[frq_i].host;
+	frq_i++;
+	return (long)cap;
+}
+
+static void frame_push(int host, const char *mac)
+{
+	frq[frq_n].host = host;
+	CHECK(parse_mac(mac, frq[frq_n].dst) == 0);
+	frq_n++;
+}
+
+/* The guard's unicast check: only a frame the kernel delivered to this
+ * host (PACKET_HOST) whose destination is br0's own MAC counts. */
+static void test_guard_frames(void)
+{
+	struct hw h;
+	struct hw_ro ro;
+	struct gframes fr;
+	struct gstate g;
+	struct ghealth x;
+
+	memset(&h, 0, sizeof(h));
+	h.read_file = frame_read;
+	h.frame_recv = frame_recv;
+	h.find_pid = net_pid;
+	h.rt.ro.get = link_get;
+	ro = hw_readonly(&h);
+	memset(&g, 0, sizeof(g));
+	memset(&fr, 0, sizeof(fr));
+	frq_n = frq_i = frame_fail = frame_closed = 0;
+
+	/* nothing yet */
+	guard_frames(&h, &fr);
+	CHECK(!fr.seen && fr.other == 0 && fr.err == 0);
+	/* a broadcast and a multicast: not to this host's MAC */
+	frame_push(0, "ff:ff:ff:ff:ff:ff");
+	frame_push(0, "01:00:5e:00:00:01");
+	guard_frames(&h, &fr);
+	CHECK(!fr.seen && fr.other == 2);
+	/* unicast to another MAC (a bridge port's): PACKET_HOST, but not br0's */
+	frame_push(1, "02:00:00:00:00:99");
+	/* br0's MAC but not delivered here (outgoing, or another host's) */
+	frame_push(0, "02:00:00:00:00:01");
+	guard_frames(&h, &fr);
+	CHECK(!fr.seen && fr.other == 4 && frame_closed == 0);
+	guard_health(&ro, &g, &fr, &x);
+	CHECK(!x.unicast);
+	CHECK_STR(x.uni_why, "link up, 4 other frames");
+	/* br0 isn't there yet; then the socket fails */
+	br0_addr = NULL;
+	guard_frames(&h, &fr);
+	CHECK(fr.err == -ENOENT);
+	br0_addr = "02:00:00:00:00:0\n";
+	guard_frames(&h, &fr);
+	CHECK(fr.err == -EINVAL);
+	br0_addr = "02:00:00:00:00:01\n";
+	frame_fail = -ENODEV;
+	guard_frames(&h, &fr);
+	CHECK(fr.err == -ENODEV && !fr.seen);
+	link_port = 0;
+	guard_health(&ro, &g, &fr, &x);
+	CHECK(!x.unicast);
+	CHECK_STR(x.uni_why, "link down, br0 unreadable: No such device");
+	link_port = 1;
+	frame_fail = 0;
+	/* unicast to br0's MAC: seen, and the socket is closed */
+	frame_push(1, "02:00:00:00:00:01");
+	frame_push(1, "02:00:00:00:00:01");
+	guard_frames(&h, &fr);
+	CHECK(fr.seen && fr.err == 0 && fr.other == 4 && frame_closed == 1);
+	CHECK(frq_i == frq_n - 1); /* nothing read after it */
+	guard_health(&ro, &g, &fr, &x);
+	CHECK(x.unicast);
+	/* seen stays seen; nothing more is read */
+	guard_frames(&h, &fr);
+	CHECK(fr.seen && frq_i == frq_n - 1);
+	/* the state's flag alone (`odi system firmware status`) */
+	g.unicast = 1;
+	guard_health(&ro, &g, NULL, &x);
+	CHECK(x.unicast);
+	g.unicast = 0;
+	guard_health(&ro, &g, NULL, &x);
+	CHECK(!x.unicast);
 }
 
 /* The guard's state file round-trips. armed is monotonic seconds and may
@@ -2023,6 +2172,12 @@ static void test_guard_state(void)
 	CHECK(guard_save(&g) == 0);
 	CHECK(guard_load(&b) == 0);
 	CHECK(b.st == G_ARMED && b.bank == 1 && b.timeout == 180 && b.port == 22 && b.armed == -1000);
+	CHECK(b.unicast == 0);
+	g.unicast = 1;
+	memset(g.why, 'w', sizeof(g.why) - 1);
+	CHECK(guard_save(&g) == 0);
+	CHECK(guard_load(&b) == 0 && b.unicast == 1 && strlen(b.why) == sizeof(g.why) - 1);
+	g.why[0] = 0;
 	g.armed = LLONG_MAX;
 	CHECK(guard_save(&g) == 0);
 	CHECK(guard_load(&b) == 0 && b.armed == LLONG_MAX / 2);
@@ -2341,6 +2496,7 @@ int main(void)
 	test_mgmt_trap();
 	test_apply_l2();
 	test_guard();
+	test_guard_frames();
 	test_lock_cloexec();
 	test_log();
 	test_dns();

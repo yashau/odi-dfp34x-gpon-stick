@@ -197,29 +197,6 @@ static int dbg_watchdog_early(const struct hw *h, FILE *o)
 }
 #endif
 
-static int hexval(char c)
-{
-	return c >= '0' && c <= '9'   ? c - '0'
-	       : c >= 'a' && c <= 'f' ? c - 'a' + 10
-	       : c >= 'A' && c <= 'F' ? c - 'A' + 10
-				      : -1;
-}
-
-/* "00:11:22:aa:bb:cc" */
-static int parse_mac(const char *s, unsigned char m[6])
-{
-	int k;
-
-	for (k = 0; k < 6; k++, s += 3) {
-		int hi = hexval(s[0]), lo = hi < 0 ? -1 : hexval(s[1]);
-
-		if (lo < 0 || s[2] != (k < 5 ? ':' : 0))
-			return -1;
-		m[k] = (unsigned char)(hi << 4 | lo);
-	}
-	return 0;
-}
-
 /* 0. A trial boot of a new bank: the guard goes up before anything else
  * can hang or fail, with the defaults until the config is loaded. */
 static int step_guard(const struct hw *h, FILE *o)

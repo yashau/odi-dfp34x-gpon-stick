@@ -815,6 +815,47 @@ static int fk_clock_slew(void *ctx, long long delta_us)
 	return 0;
 }
 
+/* Frames on any interface: ODI_FAKE_ROOT/fake/frames, one per line,
+ * "<host|other> <destination MAC>" (host: PACKET_HOST), read in order;
+ * a test may append lines while a process reads. ifname NULL starts
+ * over. $FAKE_FRAME_FAIL: the socket can't be opened (no such device). */
+static long frame_off;
+
+static long fk_frame_recv(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap,
+			  int *host)
+{
+	char b[4096];
+	const char *line, *sp;
+	unsigned char f[60];
+	size_t len;
+	long n;
+
+	(void)ctx;
+	*host = 0;
+	if (!ifname) {
+		frame_off = 0;
+		return 0;
+	}
+	if (getenv("FAKE_FRAME_FAIL"))
+		return -ENODEV;
+	if ((n = root_file("/fake/frames", b, sizeof(b) - 1)) <= 0 || n <= frame_off)
+		return 0;
+	b[n] = 0;
+	line = b + frame_off;
+	len = strcspn(line, "\n");
+	if (!line[len]) /* a line still being written */
+		return 0;
+	b[frame_off + (long)len] = 0;
+	frame_off += (long)len + 1;
+	memset(f, 0, sizeof(f));
+	if (!(sp = strchr(line, ' ')) || parse_mac(sp + 1, f))
+		return -EINVAL; /* a broken fixture */
+	*host = !strncmp(line, "host ", 5);
+	n = cap < sizeof(f) ? (long)cap : (long)sizeof(f);
+	memcpy(buf, f, (size_t)n);
+	return n;
+}
+
 struct hw *fake_hw(void)
 {
 	static struct hw h;
@@ -839,6 +880,7 @@ struct hw *fake_hw(void)
 	h.clock_now = fk_clock_now;
 	h.clock_step = fk_clock_step;
 	h.clock_slew = fk_clock_slew;
+	h.frame_recv = fk_frame_recv;
 	return &h;
 }
 

@@ -9,7 +9,10 @@
  *     the next check, without waiting for the deadline);
  *   - something listens on ssh.port (dropbear);
  *   - `odi daemon` is alive;
- *   - omci_app runs (system.trial_omci, default on).
+ *   - omci_app runs (system.trial_omci, default on);
+ *   - the host link is up (rt_host_link);
+ *   - br0 has received a unicast frame to its own MAC (once is enough):
+ *     the proof that the host's traffic reaches the IP stack.
  *
  * Healthy means all of them at two checks in a row (5 s apart); the guard
  * then stands down and the trial stays running until a power cycle, or
@@ -33,13 +36,23 @@ struct gstate {
 	int omci;            /* omci_app required */
 	int port;            /* ssh.port */
 	int initpid;
-	char why[256];       /* G_REBOOT: the reason */
+	int unicast;         /* br0 has received a unicast frame to its MAC */
+	char why[320];       /* G_REBOOT: the reason */
+};
+
+/* What the guard has read from br0 (guard_frames). */
+struct gframes {
+	int seen;            /* a frame to br0's own MAC, delivered to this host */
+	unsigned long other; /* frames on br0 that were not */
+	int err;             /* the last read's error (-errno), or 0 */
 };
 
 struct ghealth {
 	int init_done, init_rc, ssh, daemon, omci;
 	int link;           /* the host link, read as the SerDes search does */
 	char link_why[48];  /* what the read saw (rt_host_link) */
+	int unicast;        /* br0 has received a unicast frame to its MAC */
+	char uni_why[80];   /* what the guard saw on br0 instead */
 };
 
 enum { GA_WAIT, GA_OK, GA_REBOOT };
@@ -52,7 +65,16 @@ int guard_trial(const struct hw_ro *h, int *bank, char *err, size_t cap);
 int guard_load(struct gstate *g);
 int guard_save(const struct gstate *g);
 
-void guard_health(const struct hw_ro *h, const struct gstate *g, struct ghealth *x);
+/* Reads the frames pending on br0, without waiting (h->frame_recv),
+ * until one counts: delivered to this host (PACKET_HOST) with br0's
+ * current MAC (/sys/class/net/br0/address) as its destination.
+ * Broadcasts, multicasts and frames to another MAC (a bridge port's)
+ * don't. Then fr->seen is set and the socket closed. */
+void guard_frames(const struct hw *h, struct gframes *fr);
+
+/* fr: the guard's reads of br0, or NULL (only g->unicast counts). */
+void guard_health(const struct hw_ro *h, const struct gstate *g, const struct gframes *fr,
+		  struct ghealth *x);
 
 /* One check: GA_OK when healthy now, GA_REBOOT with why set, else
  * GA_WAIT. init_gone: `odi init` exited (its pid is gone). */
