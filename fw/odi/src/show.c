@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "confirm.h"
+#include "dns.h"
 #include "omci.h"
 #include "util.h"
 
@@ -704,15 +705,50 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 				fprintf(out, "    value meter=%u (@0x1c)\n", rt_dec_storm_idx(b));
 		}
 	}
-	/* Todo (RG): odi manages over br0 for now. Replaying stock
-	 * Init_rg_api (rtk_rg_initParam_set) and Init_RG_ELan
-	 * (rtk_rg_lanInterface_add) needs these two structs from a stock
-	 * boot; run `odi probe -v` there (and on odi) and compare. */
+	/* RG: what odi init's rtk_rg_initParam_set and
+	 * rtk_rg_lanInterface_add left (boot.c). The same lines on a stock
+	 * boot show what stock's Init_rg_api and Init_RG_ELan set. */
 	rt_enc(b, RT_RG_INIT_GET);
-	pcall(h, RT_RG_INIT_GET, b, "", "stock Init_rg_api's struct (Todo: RG init)", 1, out);
-	rt_enc(b, RT_RG_INTF_FIND);
-	pcall(h, RT_RG_INTF_FIND, b, "index 0 @0x188",
-	      "stock Init_RG_ELan's interface (Todo: RG LAN)", 1, out);
+	if (!pcall(h, RT_RG_INIT_GET, b, "", "stock: Init_rg_api; odi: odi init", 1, out)) {
+		struct rt_rg_init ri;
+
+		rt_dec_rg_init(b, &ri);
+		fprintf(out,
+			"    value igmp_snooping=%u mac_based_tag=%u wan_gpon_mode=%u "
+			"ivl_multicast=%u (@0x0)\n"
+			"    value fwd_vlan cpu=%u cpu_svlan=%u proto_block=%u bind_internet=%u "
+			"bind_other=%u (@0x4..0x14)\n",
+			ri.igmp_snooping, ri.mac_based_tag, ri.wan_gpon_mode, ri.ivl_multicast,
+			ri.fwd_vlan_cpu, ri.fwd_vlan_cpu_svlan, ri.fwd_vlan_proto_block,
+			ri.fwd_vlan_bind_internet, ri.fwd_vlan_bind_other);
+	}
+	/* each interface from index 0 on: the call answers the index it
+	 * found @0x188; stop at an error or an index that does not move on */
+	for (t = 0, p = 0; t < RT_RG_MAX_INTF; t++) {
+		struct rt_rg_lan l;
+		char a[16], m[16];
+		int32_t got;
+
+		snprintf(args, sizeof(args), "index %d @0x188", p);
+		rt_enc_rg_intf_find(b, p);
+		if (pcall(h, RT_RG_INTF_FIND, b, args, "stock: Init_RG_ELan; odi: odi init", 1, out))
+			break;
+		got = rt_dec_rg_intf_idx(b);
+		rt_dec_rg_lan(b + RT_RG_INTF_LANCONF, &l);
+		fmt_ipv4(l.ip, a, sizeof(a));
+		fmt_ipv4(l.mask, m, sizeof(m));
+		fprintf(out,
+			"    value index=%d as a LAN interface (@0x24..): ip_version=%u "
+			"mac=%02x:%02x:%02x:%02x:%02x:%02x ip=%s mask=%s\n"
+			"    value ports=0x%x untagged=0x%x vlan=%u pri_enable=%u pri=%d mtu=%u "
+			"ivl=%u\n",
+			got, l.ip_version, l.gmac[0], l.gmac[1], l.gmac[2], l.gmac[3], l.gmac[4],
+			l.gmac[5], a, m, l.port_mask, l.untag_mask, l.vlan, l.vlan_pri_enable,
+			l.vlan_pri, l.mtu, l.ivl);
+		if (got < p || got >= RT_RG_MAX_INTF)
+			break;
+		p = got + 1;
+	}
 	rc = env_load(h, &ep);
 	fprintf(out, "U-Boot environment (/proc/mtd \"env\", \"env2\"):\n");
 	for (t = 0; t < 2 && !rc; t++) {
