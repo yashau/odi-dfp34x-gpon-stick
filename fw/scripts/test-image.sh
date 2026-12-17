@@ -98,6 +98,8 @@ for want in 'device = "dfp-34x-2iy3"' "version = \"${ODI_VERSION:-dev}\"" \
 	"build_time = ${SOURCE_DATE_EPOCH:-0}"; do
 	if grep -qxF "$want" "$M/etc/odi/manifest" 2>/dev/null; then pass "manifest has $want"; else fail "manifest has $want"; fi
 done
+mv=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$M/etc/odi/manifest" 2>/dev/null)
+if version_format_ok "$mv"; then pass "manifest version format: $mv"; else fail "manifest version format: $mv"; fi
 if grep -qE '^payload_sha256 = "[0-9a-f]{64}"$' "$M/etc/odi/manifest" 2>/dev/null &&
 	grep -qxF "image_sha256 = \"$(sha256sum < "$D/rootfs.bin" | cut -d' ' -f1)\"" "$D/rootfs.bin.manifest" &&
 	grep -qE '^padded_md5 = "[0-9a-f]{32}"$' "$D/rootfs.bin.manifest"; then

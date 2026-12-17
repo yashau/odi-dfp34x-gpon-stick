@@ -31,6 +31,20 @@ This:
 Downloads are cached in `fw/dl/`. CI (`.github/workflows/ci.yml`) runs the same
 script, with the image cached between runs.
 
+### Versioning
+
+The firmware's version is `fw/VERSION` (semver, `0.1.0`) plus the commit it
+was built from: `fw/build.sh` stamps `ODI_VERSION=<VERSION>+g<12 hex digits
+of the commit>`, with `.dirty` appended when the tree has uncommitted changes,
+for example `0.1.0+g411080a1b2c3`. Outside a git checkout it is
+`<VERSION>+unknown`; an `ODI_VERSION` already in the environment is used as
+it is (letters, digits and `._+-`, at most 64). That one value is what `odi
+--version`, `odi version`, `/etc/odi/manifest`, SNMP (sysDescr and odi's
+version object), the `/metrics` odi version label and backups show. Bump
+`fw/VERSION` by hand, following semver; there are no git tags or releases.
+`smoke.sh` and `test-image.sh` check that the binary and the manifest carry
+the stamped form.
+
 Host-side tools (Python, shellcheck, actionlint, clang-format) are pinned in
 `mise.toml`; `tools/check-shell.sh` runs `sh -n` and shellcheck on every shell
 script.
@@ -106,7 +120,7 @@ Builds are reproducible: the binaries, and the image for a given dump and
 keys file, are byte-identical for the same commit. Embedded timestamps
 (BusyBox's banner, the squashfs) are `SOURCE_DATE_EPOCH`, which `fw/build.sh`
 and `fw/build-image.sh` set to the last commit's time unless it is set already;
-odi's version is `git describe --always --dirty`.
+odi's version is `fw/VERSION` plus the commit ([Versioning](#versioning)).
 
 `fw/scripts/check-image.sh` then checks the image: no web UI, telnetd, diag,
 configd, mib tools and the like; our three binaries pass the audit; every
