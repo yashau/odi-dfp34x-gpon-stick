@@ -51,6 +51,15 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * sticks' librtk.so agree, and both diags issue it (`port get status
 	 * port`). */
 	[RT_PORT_LINK_GET] = { "rtk_port_link_get", 'g', 11419, 260, 1 },
+	/* a switch register, for the host SerDes status stock boa reads
+	 * besides the port link (its sfp_port_linkstatus_get, 2IY3 boa
+	 * 40b2c4, runs `diag register get 0x00021a78`). diag's handler
+	 * (4cd500) calls ioal_mem32_read, which adds swcore_base
+	 * (0xbb000000, ioal_init from rtk_core_init, which diag's main
+	 * calls) and ends in rtusr_reg_address_get (2IY3 librtk 91bf0):
+	 * getsockopt 12822, 8 bytes, the address @0, the value back @4.
+	 * Not run on a stick yet. */
+	[RT_REG_GET] = { "rtusr_reg_address_get", 'g', 12822, 8, 0 },
 	/* Read only, for what bridge mode does to management when the PON
 	 * comes up (odi probe; the debug image's fast window). Options,
 	 * lengths and offsets from the 2IY3's stock librtk.so wrappers; no
@@ -100,6 +109,12 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	/* stock startup's PON LED spec write (boot.c). Verified: both
 	 * sticks' librtk.so agree, and both sticks' startup call it. */
 	[RT_PON_LED_SET] = { "rtk_pon_led_SpecType_set", 's', 13719, 12, 1 },
+	/* diag's `register set` (cparser_cmd_register_set_address_value,
+	 * 4cd464): ioal_mem32_write, the same base, then
+	 * rtusr_reg_address_set: setsockopt 12819, 8 bytes, the address @0,
+	 * the value @4. Stock boa's host SerDes search makes one write with
+	 * LAN_SDS_MODE 1. Not run on a stick yet. */
+	[RT_REG_SET] = { "rtusr_reg_address_set", 's', 12819, 8, 0 },
 	/* stock Init_rg_api and Init_RG_ELan, and startup's gateway service
 	 * ports (boot.c). The librtk wrappers (2IY3 d38a8, d3448, cd348)
 	 * copy the caller's struct in whole, getsockopt, and copy it back;
@@ -488,6 +503,24 @@ void rt_enc_port_link_get(uint8_t *buf, int port)
 }
 
 uint32_t rt_dec_port_link(const uint8_t *buf)
+{
+	return rt_be32(buf + 4);
+}
+
+void rt_enc_reg_get(uint8_t *buf, uint32_t addr)
+{
+	rt_enc(buf, RT_REG_GET);
+	rt_put32(buf, addr);
+}
+
+void rt_enc_reg_set(uint8_t *buf, uint32_t addr, uint32_t value)
+{
+	rt_enc(buf, RT_REG_SET);
+	rt_put32(buf, addr);
+	rt_put32(buf + 4, value);
+}
+
+uint32_t rt_dec_reg(const uint8_t *buf)
 {
 	return rt_be32(buf + 4);
 }

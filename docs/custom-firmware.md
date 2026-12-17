@@ -172,7 +172,10 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_rg_interface_del(idx)` | set | 13219 | 4 | the index @0 ([RG init](#rg-init-and-the-lan-interface)) |
 | `rtk_rg_gatewayServicePortRegister_add(&svc, &idx)` | get | 13308 | 16 | valid @0, port (u16) @4, type @8, index out @0xc |
 | `rtk_port_adminEnable_get(port, &en)` | get | 11442 | 260 | port @0, enable @0x18 |
-| `rtk_port_adminEnable_set(port, en)` | set | 11439 | 260 | port @0, enable @0x18; the [host link drop](#host-link-drop) |
+| `rtk_port_adminEnable_set(port, en)` | set | 11439 | 260 | port @0, enable @0x18; the [host link drop](#host-link-drop), the host search's port flap |
+| `rtk_port_link_get(port, &up)` | get | 11419 | 260 | port @0, link @4 |
+| `rtusr_reg_address_get(addr, &v)` | get | 12822 | 8 | address @0 (with the `0xbb000000` base), value @4 |
+| `rtusr_reg_address_set(addr, v)` | set | 12819 | 8 | address @0, value @4 |
 
 Enumerations read from `diag`'s parser:
 
@@ -396,7 +399,7 @@ stock bank still boots with its own settings.
 | `OMCI_VENDOR_PRODUCT_CODE`, `OMCI_TM_OPT`, `OMCI_CUSTOM_*`, `OMCI_VEIP_SLOT_ID` | `identity.vendor_product_code`, `omci.*` | as is |
 | `OMCI_LOGFILE`, `OMCI_LOGFILE_MASK`, `OMCI_DBGLVL` | `omci.log`, `log_mask`, `debug` | `runomci.sh`'s names |
 | `VLAN_CFG_TYPE` 1 with `VLAN_MANU_MODE` 0 / 1 | `vlan.mode` `transparent` / `pvid` + `vid`, `priority` | other manual modes are reported and stay `auto` |
-| `LAN_SDS_MODE` | `host.sds_mode` | `auto` for 1..7 (stock `boa` searches from whatever it holds); another value is reported |
+| `LAN_SDS_MODE` | `host.sds_mode` | `auto` for 0..7 (stock `boa` searches whatever it holds; the 2IY3 holds 0); another value is reported |
 | `LAN_IP_ADDR`, `LAN_SUBNET` | `management.address` | CIDR; a non-contiguous mask is reported |
 
 Only values directly in `MIB_TABLE` and `HW_MIB_TABLE` count (chain tables
@@ -458,9 +461,14 @@ In order:
    config and `flash set` values; write the applied config. The `flash` shim
    needs nothing rendered: it reads the applied config when called. The
    passwd file is the image's own (`root` with no password, for the console).
-6. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`.
-   Then write 1 to `/proc/lan_sds/sfp_app`, as stock `runlansds.sh` does
-   next; don't start `sfpapp` (in-band LOID and factory-reset commands only).
+6. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`:
+   for `auto` that is 0, what stock `runlansds.sh` writes on the 2IY3 (its
+   `LAN_SDS_MODE`), before `boa`'s search takes over (`odi daemon`). Then
+   write 1 to `/proc/lan_sds/sfp_app`, as stock `runlansds.sh` does next;
+   don't start `sfpapp` (in-band LOID and factory-reset commands only). The
+   kernel's `send to user app (5) fail (-1)` lines come from this: user app 5
+   is `sfpapp` (`ptk_redirect_userApp_reg(sock, 5)`), so whatever the kernel
+   redirects to it is dropped; nothing else listens for it.
 7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers stock 2IY3's version, `V1.1.4-250620`, a constant in `odi`,
@@ -768,7 +776,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | always | log lines in from `/dev/log`, `/proc/kmsg` and `omci_app`'s FIFO, out to `log.targets`; DNS and NTP replies |
 | 1 s | an NTP query that is due, DNS timeouts |
 | 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode; a PON state change is logged with `[gpon@1187710599 state=... prev=...]` |
-| 2 s | `host.sds_mode = "auto"`: 20 s without host link (`rtk_port_link_get`, port 0) → the next `LAN_SDS_MODE` in stock `boa`'s order 1, 3, 4, 7 (it boots in 3), logged; the mode that links is logged too |
+| 2 s | `host.sds_mode = "auto"`: stock `boa`'s host search, below |
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
@@ -778,6 +786,38 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | 60 s | the fake-hwclock: the clock saved if a day has passed ([No RTC](#no-rtc-what-the-clock-says)) |
 | 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to the log and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
 | always | the SNMP agent and [`/metrics`](#prometheus-metrics): their sockets are in the same `poll`, requests are answered from the snapshot |
+
+**The host SerDes search** (`host.sds_mode = "auto"`) is stock 2IY3
+`boa`'s main loop (40bff4..40c334), on the daemon's clock from its start
+(`boa` counts from its own start). `odi init` writes 0, as stock
+`runlansds.sh` does on the 2IY3. A host link is two things, as `boa` checks
+it: `rtk_port_link_get` on port 0 says up (libmib's
+`rtk_port_get_lan_phyStatus` maps LAN port 0 through `PORT_REMAPPING`, whose
+first byte is 0), and the host SerDes status register `0x021a78` holds
+`0x111` (`boa`'s `sfp_port_linkstatus_get` runs `diag register get
+0x00021a78` twice and compares the second read).
+
+- Every 21 s while there is no host link, or while linked in a forced mode
+  (4 or 7): check. Linked: logged when it is new. Not: the next of 1, 3, 4,
+  7 (wrapping) into `/proc/lan_sds/lan_sds_cfg`; with 1 also register
+  `0x021808 = 0x70e0`, as `boa` does.
+- Linked, each pass: port 0 down is a lost link, and the search starts over
+  at 1. Every 61 s, a port that says up while the SerDes register says not
+  linked is turned off and on (`rtk_port_adminEnable_set` 0, 1 s, 1).
+- A failed `rtk_port_link_get` counts as no link at a check (`boa`'s "Link
+  Down return err"); a failed register read counts as not linked (`boa`
+  compares `diag`'s output, which then has no `0x00000111`). Failures are
+  logged, the first and then every 30th in a row.
+- Nothing while the [host link drop](#host-link-drop) holds the port down.
+- Unlike `boa`, `odi` does not reset port 0's MIB counters when the link
+  drops (they are `odi`'s counters too).
+
+Every step, new link state, failure and flap goes to the log, and in the
+debug image to `boot-<n>.log` ([first-flash.md](first-flash.md#debug-image)).
+The register calls are `diag`'s: `register get/set <address>` goes through
+`ioal_mem32_read/write`, which add the switch core base `0xbb000000`, to
+`rtusr_reg_address_get` (get 12822) and `rtusr_reg_address_set` (set
+12819), 8 bytes: the address @0, the value @4.
 
 The applied config is re-read only when `applied.toml` changes. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
@@ -1029,7 +1069,7 @@ vid = 0                    # -iot_vid (pvid mode)
 priority = 0               # -iot_pri
 
 [host]
-sds_mode = "auto"          # odi daemon steps 1, 3, 4, 7 as stock boa does (boots in 3); reboot + confirm; auto|1000base-x|sgmii-mac|sgmii-force|mode2|mode5|mode6 (1, 3, 7, 2, 5, 6)
+sds_mode = "auto"          # stock boa's search: 1, 3, 4, 7 every 21 s without host link (boots in 0); reboot + confirm; auto|1000base-x|sgmii-mac|sgmii-force|mode2|mode5|mode6 (1, 3, 7, 2, 5, 6)
 speed = "auto"             # live + confirm; auto|1000|100|10; auto = the MAC is not forced (stock)
 duplex = "auto"            # auto|full|half; when another host key forces, auto = full
 flow_control = "auto"      # auto|on|off; when another host key forces, auto = as the MAC has it
@@ -1900,11 +1940,14 @@ SSH working on the current mode (note it: `odi config show | grep sds_mode`,
 
 - `mode2`, `mode5` and `mode6` (no evidence on either stick) at the host's 1G
   settings, auto-negotiation on and off, to name them.
-- Then `auto` (the default) once: unplug the host for 30 s, plug it back,
-  and report which mode `odi daemon` logs the link in and how long it took
-  (stock's real timing is what the binaries can't show). Forced 2.5G (4) is
-  one of the steps `auto` tries, as in stock, so on a 1G host expect one 20 s
-  step through it with no link before it moves on to 7 and 1.
+- Then `auto` (the default) from a cold boot, once with the host's
+  auto-negotiation on and once off: report which mode `odi daemon` logs the
+  link in (`host link up in LAN_SDS_MODE <n>`) and when. Stock settles on 1
+  with auto-negotiation on and 7 with it off. The search starts 21 s after
+  the daemon and passes 1, 3, 4, 7, one every 21 s, so with
+  auto-negotiation off expect a link about 84 s after the daemon starts.
+  Report every `odi daemon` line about the host link (`odi log`, and in
+  the debug image `boot-<n>.log`).
 
 **Each try:**
 
@@ -1937,9 +1980,9 @@ setting, any kernel message naming the mode, and whether traffic flows
 On a stick still on stock or SSH firmware (the 2C3 today), the same trial is
 `flash set LAN_SDS_MODE <value>`, `mib commit` and the `sds_confirm` one-shot
 from `stick/rc.local`. Stock `boa` also steps through modes 1, 3, 4 and 7 on
-its own after about 20 s without a host link, so a value the host can't use
+its own every 21 s without a host link, so a value the host can't use
 doesn't stay (it never returns to 2, 5 or 6 itself): judge each value within
-those 20 s.
+those 21 s.
 
 ### Trial guard and watchdog
 
@@ -2339,7 +2382,9 @@ Settled by the coordinator (technical):
 12. **`host.sds_mode` defaults to `auto`** (owner: it has worked on every
     host they tried; replaces the earlier fixed `sgmii-mac` default). Any
     change needs `--confirm <time>`. `odi import` turns any stock
-    `LAN_SDS_MODE` into `auto`: stock `boa` keeps searching from it.
+    `LAN_SDS_MODE` 0..7 into `auto`: stock `boa` searches whatever it holds
+    (the 2IY3 holds 0). `auto` is `boa`'s search exactly (owner): the same
+    order, interval, link check, register write and port flap.
 13. **SerDes modes 2, 5 and 6 stay `mode2`, `mode5`, `mode6`** until a stick
     shows what they do; forced 2.5G (4) is not offered (lockout risk).
 14. **A live `management.*` change replaces the RG LAN interfaces** (owner).

@@ -122,6 +122,21 @@ static int fk_acl_find(uint8_t *b)
 	return 0x1003;
 }
 
+/* boa's 0x021808 = 0x70e0 write has been made (this process) */
+static int fiber_reg;
+
+/* The n-th read (0 first) of a sequence in $name: 'd' is down, anything
+ * else up; past the end the last one repeats; unset is up. */
+static int seq_up(const char *name, unsigned n)
+{
+	const char *q = getenv(name);
+	size_t l = q ? strlen(q) : 0;
+
+	if (!l)
+		return 1;
+	return q[n < l ? n : l - 1] != 'd';
+}
+
 static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 {
 	uint8_t *b = vbuf;
@@ -225,7 +240,34 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_L2_LIMACT_GET: rt_put32(b + 0x30, getenv("FAKE_L2_LIMIT") ? 1 : 0); break;
 	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
 	case RT_MACFORCE_ST_GET: rt_put32(b + 0x18, getenv("FAKE_FORCED") ? 1 : 0); break;
-	case RT_PORT_LINK_GET: rt_put32(b + 4, getenv("FAKE_HOST_DOWN") ? 0 : 1); break;
+	/* the host port link: up, down with $FAKE_HOST_DOWN, or read by
+	 * read from $FAKE_PORT_SEQ ('u' up, 'd' down, the last one repeats);
+	 * with $FAKE_PORT_NEEDS_FIBER_REG down until boa's 0x021808 write;
+	 * $FAKE_LINK_FAIL fails it */
+	case RT_PORT_LINK_GET: {
+		static unsigned reads;
+
+		if (getenv("FAKE_LINK_FAIL"))
+			return -EIO;
+		rt_put32(b + 4, getenv("FAKE_HOST_DOWN") ||
+					(getenv("FAKE_PORT_NEEDS_FIBER_REG") && !fiber_reg)
+				    ? 0
+				    : (uint32_t)seq_up("FAKE_PORT_SEQ", reads++));
+		break;
+	}
+	/* the host SerDes status register: 0x111 (linked), or read by read
+	 * from $FAKE_SDS_SEQ ('u' 0x111, 'd' 0); $FAKE_REG_FAIL fails it */
+	case RT_REG_GET: {
+		static unsigned reads;
+
+		logf_("reg get 0x%08x", (unsigned)rt_be32(b));
+		if (getenv("FAKE_REG_FAIL"))
+			return -EIO;
+		rt_put32(b + 4, rt_be32(b) == RT_SDS_LINK_REG && seq_up("FAKE_SDS_SEQ", reads++)
+				    ? RT_SDS_LINK_UP
+				    : 0);
+		break;
+	}
 	/* the bridge capture: LAN and CPU in VLAN 1 untagged, 4009 tagged;
 	 * br0's MAC learnt in VLAN 1 only; two RG storm entries on meter 30,
 	 * the finds fail past the last one (the RG ACLs: fk_acl_find) */
@@ -390,6 +432,12 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 	if (k == RT_PORT_ADMIN_SET && rt_be32((const uint8_t *)buf) == RT_PORT_LAN)
 		fake.port_down = !rt_be32((const uint8_t *)buf + 0x18);
 	logf_("set %d len %u", opt, len);
+	if (k == RT_REG_SET) {
+		logf_("reg set 0x%08x 0x%08x", rt_be32((const uint8_t *)buf),
+		      rt_be32((const uint8_t *)buf + 4));
+		fiber_reg |= rt_be32((const uint8_t *)buf) == RT_SDS_FIBER_REG &&
+			     rt_be32((const uint8_t *)buf + 4) == RT_SDS_FIBER_VAL;
+	}
 	if (k == RT_GPIO_DATA_SET) {
 		logf_("gpio pin %u databit %u", rt_be32((const uint8_t *)buf),
 		      rt_be32((const uint8_t *)buf + 12));

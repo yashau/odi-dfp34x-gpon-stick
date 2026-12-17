@@ -546,7 +546,7 @@ both	odi	event traps (GPON, alarms, OMCI app, config, RX power)	a	snmp.trap_rece
 both	odi	host link drop while the PON is down	a	pon.link_drop.enable,pon.link_drop.grace,pon.link_drop.hold_down	-	-	-	-	-	-	new firmware: router WAN failover
 both	odi	PON stall recovery (stuck in O2..O4: omci_app restart, PON re-activation, backoff)	a	pon.recovery.enable,pon.recovery.stall,pon.recovery.max_backoff	-	-	-	-	-	-	new firmware (PON health)
 both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.listen,metrics.port,metrics.allowed_sources	-	-	-	-	-	-	new firmware (PON health)
-2iy3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (also writes register 0x021808 = 0x70e0, which odi does not: backend gap); status page 1000Mbps
+2iy3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (also writes register 0x021808 = 0x70e0; odi auto makes the same write, through RTDRV); status page 1000Mbps
 2c3	serdes	LAN_SDS_MODE 1	a	host.sds_mode	-	-	-	-	-	-	1000base-x: boa "change to fiber mode" (+ the same register write); no speed shown by the 2C3 boa
 2iy3	serdes	LAN_SDS_MODE 2	a	host.sds_mode	-	-	-	-	-	-	mode2: no evidence in the 2IY3 rootfs; offered under a neutral name, unconfirmed
 2c3	serdes	LAN_SDS_MODE 2	a	host.sds_mode	-	-	-	-	-	-	mode2: no evidence in the 2C3 rootfs; offered under a neutral name, unconfirmed
@@ -561,7 +561,7 @@ both	odi	Prometheus /metrics (plain HTTP, GET only)	a	metrics.enable,metrics.lis
 2iy3	serdes	LAN_SDS_MODE 7	a	host.sds_mode	-	-	-	-	-	-	sgmii-force: boa "change to sgmii force mode"; status page "1000Mbps(10G->1G)": forced 1G, AN off, for SFP+ host ports
 2c3	serdes	LAN_SDS_MODE 7	a	host.sds_mode	-	-	-	-	-	-	sgmii-force: boa "change to sgmii force mode"; the README host table has a 2C3 set to 1 running as 7
 2c3	serdes	LAN_SDS_MODE 0	b	host.sds_mode:mode0	enum value	adds mode0 (LAN_SDS_MODE 0, 2C3 configd default; meaning unknown)	stock 2C3: LAN_SDS_MODE 0 (no hs override)	/proc/lan_sds/lan_sds_cfg	reboot+confirm	serdes	2C3 configd default (2C3 lastgood_hs normally overrides it); what the kernel does with 0 is unknown
-both	serdes	boa: host SerDes auto-detect	a	host.sds_mode	-	-	-	-	-	-	auto: odi daemon reads rtk_port_link_get (port 0) every 2 s and after 20 s without host link writes the next of 1, 3, 4, 7 (stock boa main loop on both sticks, 2IY3 40c0c0.., 2C3 40da74..); boots in 3; not the default. Unlike stock it does not write register 0x021808 with 1 or flap port 0 admin state
+both	serdes	boa: host SerDes auto-detect	a	host.sds_mode	-	-	-	-	-	-	auto (the default): odi daemon runs stock boa's search (2IY3 40bff4..40c334, 2C3 40da74..): every 21 s without host link (rtk_port_link_get on port 0 and SerDes status register 0x021a78 == 0x111, read twice) the next of 1, 3, 4, 7, with register 0x021808 = 0x70e0 for 1; port 0 flapped every 61 s while the port says up and the SerDes not; boots in 0 (the 2IY3 runlansds.sh value). Unlike stock it does not reset port 0's MIB counters on a link loss
 both	rtdrv	rtk_acl_dbgHitReason_get	d	-	-	-	-	-	-	-	internal plumbing of OMCI/RG rules; no user meaning
 both	rtdrv	rtk_acl_dbgInfo_get	d	-	-	-	-	-	-	-	internal plumbing of OMCI/RG rules; no user meaning
 both	rtdrv	rtk_acl_fieldSelect_get	d	-	-	-	-	-	-	-	internal plumbing of OMCI/RG rules; no user meaning

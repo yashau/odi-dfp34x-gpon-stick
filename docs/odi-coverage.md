@@ -141,15 +141,16 @@ keep their neutral names until a stick shows what they do; a public table for
 the DFP-34X family is at most a hint of what to try first on the 2C3, and no
 evidence for either stick.
 
-Stock `boa` also **auto-detects** the host interface on both sticks: while
-the host link has been down for about 20 s it steps through 1, 3, 4 and 7
-(writing the register again with 1), and flaps port 0 when the SFP reports no
-link. That is why a 2C3 set to 1 was seen running 7, and why a stock stick
-set to another value drifts away from it when the host doesn't link. The new
-firmware drops `boa`, so this is `host.sds_mode = "auto"`, the default:
-`odi daemon` reads the host link with `rtk_port_link_get` and steps through
-the same values. It does not repeat the register write with 1 (no register
-access without `diag` yet) or the port 0 flap.
+Stock `boa` also **auto-detects** the host interface on both sticks: every
+21 s without a host link it steps through 1, 3, 4 and 7 (writing register
+`0x021808 = 0x70e0` with 1), and flaps port 0 when the port says up but the
+SerDes does not. That is why a 2C3 set to 1 was seen running 7, and why a
+stock stick set to another value drifts away from it when the host doesn't
+link. On the 2IY3, stock settles on 1 with a host that auto-negotiates and on
+7 with one that doesn't. The new firmware drops `boa`, so this is
+`host.sds_mode = "auto"`, the default: `odi daemon` runs `boa`'s search as
+`boa` does, with the register reads and writes `diag` makes, through RTDRV
+([custom-firmware.md](custom-firmware.md#odi-daemon)).
 
 A 2.5G host can send more than the ~1.24 Gbit/s GPON upstream, so limit
 egress on the host. Neither rootfs changes port bandwidth or flow control
