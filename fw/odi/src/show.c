@@ -704,6 +704,37 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 				fprintf(out, "    value meter=%u (@0x1c)\n", rt_dec_storm_idx(b));
 		}
 	}
+	/* The bridge-mode capture's calls, raw (the layouts are from diag
+	 * disassembly), then the summary probe_bridge makes of them. */
+	for (p = 0; p < 2; p++) {
+		int port = p ? RT_PORT_CPU : RT_PORT_LAN;
+
+		snprintf(args, sizeof(args), "port %d", port);
+		rt_enc(b, RT_RG_PVID_GET);
+		rt_put32(b, (uint32_t)port);
+		pcall(h, RT_RG_PVID_GET, b, args, "pvid @0x4", verbose, out);
+	}
+	rt_enc(b, RT_VLAN_PORT_GET);
+	rt_put32(b, 4009);
+	pcall(h, RT_VLAN_PORT_GET, b, "vid 4009", "member @0x10, untag @0x14", verbose, out);
+	rt_enc(b, RT_VLAN_FID_GET);
+	rt_put32(b, 4009);
+	pcall(h, RT_VLAN_FID_GET, b, "vid 4009", "fid @0x8", verbose, out);
+	rt_enc(b, RT_VLAN_EN_GET);
+	pcall(h, RT_VLAN_EN_GET, b, "", "enable @0x2c", verbose, out);
+	rt_enc(b, RT_RG_CVLAN_GET);
+	rt_put32(b, 4009);
+	pcall(h, RT_RG_CVLAN_GET, b, "vid 4009",
+	      "ivl @0x4, member @0x8, untag @0xc, customer @0x18", verbose, out);
+	rt_enc(b, RT_RG_STORM_FIND);
+	pcall(h, RT_RG_STORM_FIND, b, "index 0 @0x10",
+	      "valid @0x0, port @0x4, type @0x8, meter @0xc", verbose, out);
+	rt_enc(b, RT_RG_METER_GET);
+	pcall(h, RT_RG_METER_GET, b, "meter 0", "rate @0x4, ifg @0x8", verbose, out);
+	rt_enc(b, RT_RG_ACL_FIND);
+	pcall(h, RT_RG_ACL_FIND, b, "index 0 @0x1a0", NULL, 1, out);
+	fprintf(out, "bridge capture (odi debug-probe switch prints the same):\n");
+	probe_bridge(h, out);
 	/* Todo (RG): odi manages over br0 for now. Replaying stock
 	 * Init_rg_api (rtk_rg_initParam_set) and Init_RG_ELan
 	 * (rtk_rg_lanInterface_add) needs these two structs from a stock
@@ -737,4 +768,166 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 		fprintf(out, "    /proc/mtd not readable\n");
 	fprintf(out, "    compare: nv getenv sw_active; nv getenv sw_commit\n");
 	return 0;
+}
+
+/* ---- the bridge-mode capture (probe_bridge, odi probe) ---- */
+
+static uint32_t fnv32(const uint8_t *b, unsigned n)
+{
+	uint32_t h = 2166136261u;
+	unsigned k;
+
+	for (k = 0; k < n; k++)
+		h = (h ^ b[k]) * 16777619u;
+	return h;
+}
+
+/* A get with one word set first; 0 or the error. */
+static int get_at(const struct hw_ro *h, enum rt_call c, uint8_t *b, unsigned off, uint32_t v)
+{
+	rt_enc(b, c);
+	rt_put32(b + off, v);
+	return rt_do_get(&h->rt, c, b);
+}
+
+/* "<v>" or "?" */
+static const char *u32s(int rc, uint32_t v, char *s, size_t cap)
+{
+	if (rc)
+		snprintf(s, cap, "?");
+	else
+		snprintf(s, cap, "%u", v);
+	return s;
+}
+
+/* br0's MAC from sysfs: 0 and m set, or -1. */
+static int br0_mac(const struct hw_ro *h, uint8_t m[6])
+{
+	char t[32];
+	unsigned v[6];
+	long n = read_text(h, "/sys/class/net/br0/address", t, sizeof(t));
+	int k;
+
+	if (n <= 0 || sscanf(t, "%2x:%2x:%2x:%2x:%2x:%2x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) !=
+			  6) /* NOLINT(cert-err34-c): %2x of hex digits cannot overflow */
+		return -1;
+	for (k = 0; k < 6; k++)
+		m[k] = (uint8_t)v[k];
+	return 0;
+}
+
+/* Walk an RG find: the index to start at in, the entry found out, until
+ * the call fails or stops moving forward (at most 64 entries). */
+static void rg_walk(const struct hw_ro *h, enum rt_call c, unsigned ioff, const char *what, FILE *out)
+{
+	uint8_t b[RT_BUF_MAX];
+	uint32_t idx = 0, got;
+	int n, rc = 0;
+
+	for (n = 0; n < 64; n++) {
+		if ((rc = get_at(h, c, b, ioff, idx)))
+			break;
+		got = rt_be32(b + ioff);
+		if (got < idx)
+			break;
+		fprintf(out, "%s %u sum=%08x\n", what, got, fnv32(b, rt_calls[c].len));
+		idx = got + 1;
+	}
+	if (!n)
+		fprintf(out, "%s none (%s)\n", what, rc ? rterr(rc) : "-");
+}
+
+void probe_bridge(const struct hw_ro *h, FILE *out)
+{
+	static const int ports[] = { RT_PORT_LAN, RT_PORT_CPU };
+	uint8_t b[RT_BUF_MAX], mac[6];
+	uint32_t vids[4] = { 4009, 4001, 66, 0 }, meters[64], lanpvid = 0;
+	unsigned nv = 3, nm = 0, k, j, p;
+	char s[4][16];
+	int rc, r2;
+
+	fprintf(out, "pvid");
+	for (p = 0; p < 2; p++) {
+		rc = get_at(h, RT_PVID_GET, b, 0x34, (uint32_t)ports[p]);
+		if (!rc && !p)
+			lanpvid = rt_dec_pvid(b);
+		fprintf(out, " %s=%s", p ? "cpu" : "lan",
+			u32s(rc, rt_dec_pvid(b), s[0], sizeof(s[0])));
+	}
+	for (p = 0; p < 2; p++) {
+		rc = get_at(h, RT_RG_PVID_GET, b, 0, (uint32_t)ports[p]);
+		fprintf(out, " rg-%s=%s", p ? "cpu" : "lan",
+			u32s(rc, rt_be32(b + 4), s[0], sizeof(s[0])));
+	}
+	rt_enc(b, RT_VLAN_EN_GET);
+	rc = rt_do_get(&h->rt, RT_VLAN_EN_GET, b);
+	fprintf(out, " vlan-function=%s\n", u32s(rc, rt_be32(b + 0x2c), s[0], sizeof(s[0])));
+	for (k = 0; k < nv && lanpvid && vids[k] != lanpvid; k++)
+		;
+	if (lanpvid && k == nv)
+		vids[nv++] = lanpvid;
+	for (k = 0; k < nv; k++) {
+		rc = get_at(h, RT_VLAN_PORT_GET, b, 0, vids[k]);
+		fprintf(out, "vlan %u member=%s untag=%s", vids[k],
+			u32s(rc, rt_be32(b + 0x10), s[0], sizeof(s[0])),
+			u32s(rc, rt_be32(b + 0x14), s[1], sizeof(s[1])));
+		rc = get_at(h, RT_VLAN_FID_GET, b, 0, vids[k]);
+		fprintf(out, " fid=%s", u32s(rc, rt_be32(b + 8), s[0], sizeof(s[0])));
+		rc = get_at(h, RT_RG_CVLAN_GET, b, 0, vids[k]);
+		fprintf(out, " rg ivl=%s member=%s untag=%s customer=%s\n",
+			u32s(rc, rt_be32(b + 4), s[0], sizeof(s[0])),
+			u32s(rc, rt_be32(b + 8), s[1], sizeof(s[1])),
+			u32s(rc, rt_be32(b + 12), s[2], sizeof(s[2])),
+			u32s(rc, rt_be32(b + 24), s[3], sizeof(s[3])));
+	}
+	if (br0_mac(h, mac)) {
+		fprintf(out, "l2 br0: no MAC\n");
+	} else {
+		for (k = 0; k < 2; k++) {
+			uint32_t vid = k ? 4009 : lanpvid;
+
+			if (!vid || (k && vid == lanpvid))
+				continue;
+			rt_enc(b, RT_L2_ADDR_GET);
+			rt_put32(b + 0x140, vid);
+			memcpy(b + 0x144, mac, 6);
+			rt_put32(b + 0x15c, 0x40); /* IVL lookup, as diag asks */
+			if ((rc = rt_do_get(&h->rt, RT_L2_ADDR_GET, b)))
+				fprintf(out, "l2 br0 vid %u: miss (%s)\n", vid, rterr(rc));
+			else
+				/* no checksum: the entry's age would change it */
+				fprintf(out, "l2 br0 vid %u: fid=%u flags=0x%x index=%u\n", vid,
+					rt_be32(b + 0x150), rt_be32(b + 0x15c), rt_be32(b + 0x16c));
+		}
+	}
+	/* RG storm control, then the share meters it names */
+	{
+		uint32_t idx = 0, got;
+		int n;
+
+		rc = 0;
+		for (n = 0; n < 64; n++) {
+			if ((rc = get_at(h, RT_RG_STORM_FIND, b, 0x10, idx)))
+				break;
+			if ((got = rt_be32(b + 0x10)) < idx)
+				break;
+			fprintf(out, "rg-storm %u valid=%u port=%u type=%u meter=%u\n", got,
+				rt_be32(b), rt_be32(b + 4), rt_be32(b + 8), rt_be32(b + 0xc));
+			for (j = 0; j < nm && meters[j] != rt_be32(b + 0xc); j++)
+				;
+			if (j == nm)
+				meters[nm++] = rt_be32(b + 0xc);
+			idx = got + 1;
+		}
+		if (!n)
+			fprintf(out, "rg-storm none (%s)\n", rc ? rterr(rc) : "-");
+	}
+	for (j = 0; j < nm; j++) {
+		r2 = get_at(h, RT_RG_METER_GET, b, 0, meters[j]);
+		fprintf(out, "rg-meter %u rate=%s ifg=%s\n", meters[j],
+			u32s(r2, rt_be32(b + 4), s[0], sizeof(s[0])),
+			u32s(r2, rt_be32(b + 8), s[1], sizeof(s[1])));
+	}
+	rg_walk(h, RT_RG_ACL_FIND, 0x1a0, "rg-acl", out);
+	rg_walk(h, RT_RG_INTF_FIND, 0x188, "rg-intf", out);
 }

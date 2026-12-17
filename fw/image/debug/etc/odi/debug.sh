@@ -6,19 +6,28 @@
 #
 #   debug.sh snap    rcS starts it in the background before odi init.
 #                    Waits for odi init to open the log, gzips the
-#                    previous boots' files, then appends a snapshot to
-#                    snap-<n>.log every 5 s for 180 s, then every 60 s
-#                    until 30 min after boot: interface counters, the
-#                    watchdog, memory totals, pids, every process's
-#                    resident memory (every 60 s), what changed in the
-#                    links, addresses, bridge and RG, new kernel lines.
+#                    previous boots' files, then until 30 min after boot:
+#                    - every 1 s, reads the GPON state (odi debug-probe
+#                      state); a change of O-state goes into boot-<n>.log
+#                      and starts a fast window: a snapshot every 1 s for
+#                      60 s into fast-<n>.log (counters, LAN and CPU MIB
+#                      counters, what
+#                      changed, /proc/omci, new kernel lines);
+#                    - outside fast windows, a snapshot into snap-<n>.log
+#                      every 10 s for 180 s, then every 60 s: interface
+#                      counters, the watchdog, memory totals, pids, the
+#                      PON state, MIB counters and every process's
+#                      resident memory (every 60 s), what changed in the
+#                      links, addresses, bridge, storm control, VLANs and
+#                      RG, new kernel lines.
 #   debug.sh note <text...>   one stamped line into boot-<n>.log (held in
 #                    RAM until odi init has opened it)
 #   debug.sh run <program> [args...]   inittab's respawn lines: a line
 #                    saying it starts, then exec
 #
 # Every append goes through `odi debug-log`, which fsyncs it and keeps
-# the caps (64 KiB in all, 32 KiB of snapshots per boot) and the 64 KiB
+# the caps (64 KiB in all; per boot 16 KiB of regular snapshots and
+# 32 KiB of fast ones: fw/odi/src/dbg.h) and the 64 KiB
 # free-space margin. The DEBUG_* variables below exist for the host test
 # (fw/scripts/test-debug.sh).
 export PATH="${DEBUG_PATH:-/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts}"
@@ -29,9 +38,12 @@ D=${DEBUG_DIR:-/var/config/odi-debug}
 TMPF=${DEBUG_TMP:-/var/tmp}/odi-snap
 WAIT=${DEBUG_WAIT:-60}        # s to wait for odi init to open the log
 FAST_END=${DEBUG_FAST_END:-180}
-FAST=${DEBUG_FAST:-5}
+FAST=${DEBUG_FAST:-10}
 SLOW=${DEBUG_SLOW:-60}
 END=${DEBUG_END:-1800}
+TICK=${DEBUG_TICK:-1}         # s between GPON state reads
+WINDOW=${DEBUG_WINDOW:-60}    # s of 1 s snapshots after an O-state change
+OMCI="devMode wanInfo veip l2 uniQos macFilter"
 MARGIN_KB=64                  # free space gzip must leave (odi keeps its own)
 
 up() { cut -d' ' -f1 "$P/uptime"; }
@@ -48,9 +60,9 @@ free_kb() {
 # whole file's size to spare: gzip writes the .gz before it deletes the
 # original.
 compress_old() { # <this boot>
-	for f in "$D"/boot-*.log "$D"/snap-*.log; do
+	for f in "$D"/boot-*.log "$D"/snap-*.log "$D"/fast-*.log; do
 		[ -f "$f" ] || continue
-		case ${f##*/} in "boot-$1.log" | "snap-$1.log") continue ;; esac
+		case ${f##*/} in "boot-$1.log" | "snap-$1.log" | "fast-$1.log") continue ;; esac
 		kb=$(( ($(wc -c < "$f") + 1023) / 1024 ))
 		if [ "$(free_kb)" -lt $((MARGIN_KB + kb)) ]; then
 			note "debug.sh: ${f##*/} not gzipped: not enough free space"
@@ -72,6 +84,18 @@ netdev() {
 			printf "net %s rx %s/%sB err %s drop %s tx %s/%sB err %s drop %s\n",
 				name, v[2], v[1], v[3], v[4], v[10], v[9], v[11], v[12]
 		}' "$P/net/dev"
+}
+
+# The same counters on one line, packets and drops only (fast windows).
+netdev_short() {
+	awk -v want="eth0 eth0.2 br0 nas0 pon0" '
+		NR > 2 {
+			sub(/^ */, ""); split($0, a, ":"); name = a[1]
+			if (index(" " want " ", " " name " ") == 0) next
+			split(a[2], v, " ")
+			s = s sprintf(" %s %s/%s d%s/%s", name, v[2], v[10], v[4], v[12])
+		}
+		END { print "net" s }' "$P/net/dev"
 }
 
 watchdog() {
@@ -107,9 +131,12 @@ pids() {
 		"dropbear=$(pidof dropbear | tr ' ' ,)"
 }
 
-# What changes rarely: links, addresses, ARP, the bridge, RG's knobs odi
-# writes. Printed when it differs from the last snapshot.
+# What changes rarely: links, addresses, ARP, the bridge, storm control
+# and its meters, RG's knobs odi writes. Printed when it differs from the
+# last snapshot (regular or fast).
 state() {
+	"$ODI" debug-probe switch 2>&1 | grep -v '^mib '
+
 	ip -o link 2>&1
 	ip -o addr 2>&1
 	ip neigh 2>&1
@@ -121,6 +148,30 @@ state() {
 	else
 		echo "rg: no $P/rg"
 	fi
+}
+
+# The ports' MIB counters (LAN, PON, CPU).
+# The ports' counters: <ports> is "lan|pon|cpu" or a part of it.
+mib() { "$ODI" debug-probe switch 2>&1 | grep -E "^mib ($1) "; }
+
+# The OMCI driver's /proc/omci entries that exist, at most 1 KiB each.
+# Several print to the kernel log instead: kmsg_new picks that up.
+omci() {
+	for f in $OMCI; do
+		[ -e "$P/omci/$f" ] || continue
+		echo "-- omci $f:"
+		head -c 1024 "$P/omci/$f" 2>&1 | head -n 24
+	done
+}
+
+# Links, addresses, bridge, storm control, RG: when they changed.
+changed() { # <first: 1 or 0>
+	state > "$TMPF.state.new"
+	if [ "$1" = 1 ] || ! cmp -s "$TMPF.state.new" "$TMPF.state"; then
+		echo "-- state changed:"
+		cat "$TMPF.state.new"
+	fi
+	mv "$TMPF.state.new" "$TMPF.state"
 }
 
 # New kernel log lines since the last snapshot (at most 40; the first
@@ -142,6 +193,44 @@ kmsg_new() { # <first: 1 or 0>
 	rm -f "$TMPF.dmesg"
 }
 
+# A regular snapshot, into snap-<n>.log.
+regular() { # <uptime> <s> <first: 1 or 0> <pon state line>
+	echo "== [$1] snapshot"
+	echo "$4"
+	netdev
+	watchdog
+	meminfo
+	pids
+	# every process's memory and every port's counters every 60 s (the
+	# fast window has the LAN and CPU counters each second)
+	last=$(cat "$TMPF.rss" 2>/dev/null || echo -60)
+	if [ $(($2 - last)) -ge 60 ]; then
+		echo "$2" > "$TMPF.rss"
+		mib 'lan|pon|cpu'
+		rss
+	fi
+	changed "$3"
+	if [ "$3" = 1 ] || { [ "$2" -ge "$FAST_END" ] && [ ! -f "$TMPF.late" ]; }; then
+		[ "$3" = 1 ] || : > "$TMPF.late"
+		echo "-- ifconfig -a:"
+		ifconfig -a 2>&1
+	fi
+	kmsg_new "$3"
+}
+
+# A fast-window snapshot, into fast-<n>.log. /proc/omci for the first
+# 10 s and then every 10 s (each read also floods the kernel log).
+fast() { # <uptime> <s since the change> <pon state line>
+	echo "== [$1] fast +$2 s"
+	echo "$3"
+	netdev_short
+	mib 'lan|cpu'
+	# the whole state at the start of the window, then what changed
+	if [ "$2" = 0 ]; then changed 1; else changed 0; fi
+	if [ "$2" -le 10 ] || [ $(($2 % 10)) = 0 ]; then omci; fi
+	kmsg_new 0
+}
+
 snap() {
 	i=0
 	while [ ! -s "$RUN/debug-boot" ]; do
@@ -154,39 +243,30 @@ snap() {
 	note "debug.sh: snapshots start (boot $n)"
 	compress_old "$n"
 	rm -f "$TMPF".*
-	first=1
+	first=1 prev='' next=0 from=0 until=-1
 	while :; do
 		t=$(up)
 		s=${t%.*}
-		{
-			echo "== [$t] snapshot"
-			netdev
-			watchdog
-			meminfo
-			pids
-			# every process's memory every 60 s
-			last=$(cat "$TMPF.rss" 2>/dev/null || echo -60)
-			if [ $((s - last)) -ge 60 ]; then
-				echo "$s" > "$TMPF.rss"
-				rss
-			fi
-			state > "$TMPF.state.new"
-			if [ "$first" = 1 ] || ! cmp -s "$TMPF.state.new" "$TMPF.state"; then
-				echo "-- state changed:"
-				cat "$TMPF.state.new"
-			fi
-			mv "$TMPF.state.new" "$TMPF.state"
-			if [ "$first" = 1 ] || { [ "$s" -ge "$FAST_END" ] && [ ! -f "$TMPF.late" ]; }; then
-				[ "$first" = 1 ] || : > "$TMPF.late"
-				echo "-- ifconfig -a:"
-				ifconfig -a 2>&1
-			fi
-			kmsg_new "$first"
-		} > "$TMPF.out" 2>&1
-		"$ODI" debug-log snap < "$TMPF.out" > /dev/null 2>&1
-		first=0
+		st=$("$ODI" debug-probe state 2>&1 | head -n 1)
+		o=$(echo "$st" | cut -d' ' -f2)
+		if [ -z "$prev" ]; then
+			note "pon: $st"
+		elif [ "$o" != "$prev" ]; then
+			note "pon: $prev -> $o: $st; 1 s snapshots for $WINDOW s"
+			from=$s until=$((s + WINDOW))
+		fi
+		prev=$o
+		if [ "$s" -le "$until" ]; then
+			fast "$t" $((s - from)) "$st" > "$TMPF.out" 2>&1
+			"$ODI" debug-log fast < "$TMPF.out" > /dev/null 2>&1
+		elif [ "$s" -ge "$next" ]; then
+			regular "$t" "$s" "$first" "$st" > "$TMPF.out" 2>&1
+			"$ODI" debug-log snap < "$TMPF.out" > /dev/null 2>&1
+			first=0
+			if [ "$s" -lt "$FAST_END" ]; then next=$((s + FAST)); else next=$((s + SLOW)); fi
+		fi
 		[ "$s" -lt "$END" ] || break
-		if [ "$s" -lt "$FAST_END" ]; then sleep "$FAST"; else sleep "$SLOW"; fi
+		sleep "$TICK"
 	done
 	note "debug.sh: snapshots end"
 	rm -f "$TMPF".*

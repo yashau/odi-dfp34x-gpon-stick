@@ -339,6 +339,11 @@ has 'diag l2-table get link-down-flush state' "$T/out"
 has 'single layout (crc), crc little-endian' "$T/out"
 has 'rtk_rg_initParam_get()  get opt 13218 len 156: ok' "$T/out"
 has 'rtk_rg_intfInfo_find(index 0 @0x188)  get opt 13235 len 396: ok' "$T/out"
+has 'rtk_rg_portBasedCVlanId_get(port 3)  get opt 13301 len 8: ok' "$T/out"
+has 'rtk_rg_aclFilterAndQos_find(index 0 @0x1a0)  get opt 13251 len 424: ok' "$T/out"
+has '^bridge capture ' "$T/out"
+has '^vlan 66 member=9 ' "$T/out"
+has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$T/out"
 run 0 probe -v
 lacks '^set' "$T/log"
 run 0 show counters pon --clear

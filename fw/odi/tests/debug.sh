@@ -80,6 +80,7 @@ if [ "${ODI_DEBUG_BUILD:-}" != 1 ]; then
 	has 'insmod /lib/modules/pf_rg.ko' "$T/log"
 	has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 	run 2 debug-log boot hello
+	run 2 debug-probe state
 	echo "debug.sh (normal build): $n checks, $fails failed"
 	[ $fails -eq 0 ]
 	exit
@@ -127,13 +128,59 @@ has '^eth0 1 2$' "$D/snap-1.log"
 run 2 debug-log
 run 2 debug-log other
 
-# -- the snapshot cap: one boot's snap-<n>.log never passes DBG_SNAP_MAX
-# (32768), and says once that it dropped something
+# -- the snapshot caps: one boot's snap-<n>.log never passes DBG_SNAP_MAX
+# (16384), its fast-<n>.log never DBG_FAST_MAX (32768); each says that it
+# dropped something
 head -c 6000 /dev/zero | tr '\0' 'x' >"$T/chunk"
 i=0
-while [ $i -lt 6 ]; do "$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1; i=$((i + 1)); done
-le "$(size "$D/snap-1.log")" 32768 "snap-1.log size"
+while [ $i -lt 6 ]; do
+	"$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1
+	"$ODI" debug-log fast <"$T/chunk" >/dev/null 2>&1
+	i=$((i + 1))
+done
+le "$(size "$D/snap-1.log")" 16384 "snap-1.log size"
 has 'debug: cap reached, 6000 bytes dropped' "$D/snap-1.log"
+le "$(size "$D/fast-1.log")" 32768 "fast-1.log size"
+has 'debug: cap reached, 6000 bytes dropped' "$D/fast-1.log"
+if [ "$(size "$D/fast-1.log")" -gt 24000 ]; then ok; else bad "fast-1.log capped below 24000 bytes"; fi
+
+# -- odi debug-probe: the PON state on one line; storm control, its meters
+# and the MIB counters of the LAN, PON and CPU ports
+run 0 debug-probe state
+has '^pon O5 operation sd=1 sync=1 alarms=SD rx=-20.00dBm$' "$T/out"
+mkdir -p "$R/fake" && echo 1 >"$R/fake/pon_state"
+run 0 debug-probe state
+has '^pon O1 initial ' "$T/out"
+rm -f "$R/fake/pon_state"
+run 0 debug-probe switch
+has '^storm en uc=1 umc=1 mc=0 bc=1 dhcp=0 arp=0 igmp=1$' "$T/out"
+has '^storm lan uc=1/m7 umc=1/m7 mc=1/m7 bc=1/m7$' "$T/out"
+has '^storm cpu ' "$T/out"
+has '^meter 7 rate=1000 ifg=0 mode=pps$' "$T/out"
+has '^mib lan inU=1 inM=2 inB=3 inD=4 outU=7 outM=8 outB=9 outD=6 drop=26 tpD=11$' "$T/out"
+# the bridge capture (report section D): PVIDs, VLANs 4009, 4001, 66 and
+# the LAN PVID, br0's MAC in the L2 table, RG storm control, its meters
+# (each once), the RG ACLs and interfaces, each walk stopping at the end
+has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$T/out"
+has '^vlan 4009 member=9 untag=0 fid=0 rg ivl=1 member=9 untag=0 customer=0$' "$T/out"
+has '^vlan 4001 ' "$T/out"
+has '^vlan 66 ' "$T/out"
+has '^vlan 1 member=9 untag=9 fid=0 rg ivl=1 member=9 untag=9 customer=0$' "$T/out"
+has '^l2 br0 vid 1: fid=0 flags=0x40 index=37$' "$T/out"
+has '^l2 br0 vid 4009: miss ' "$T/out"
+has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$T/out"
+has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$T/out"
+lacks '^rg-storm 2 ' "$T/out"
+c=$(grep -c '^rg-meter 30 rate=2000 ifg=1$' "$T/out")
+if [ "$c" = 1 ]; then ok; else bad "rg-meter 30 printed $c times, want 1"; fi
+has '^rg-acl 0 sum=[0-9a-f]\{8\}$' "$T/out"
+lacks '^rg-acl 1 ' "$T/out"
+has '^rg-intf 0 sum=[0-9a-f]\{8\}$' "$T/out"
+lacks '^rg-intf 1 ' "$T/out"
+has '^mib pon inU=' "$T/out"
+has '^mib cpu inU=' "$T/out"
+run 2 debug-probe
+run 2 debug-probe other
 
 # -- skip-rg: no /proc/rg writes and no pf_rg.ko, omcidrv still loaded
 boot
@@ -156,6 +203,7 @@ done
 has '^6$' "$D/seq"
 absent "$D/boot-1.log"
 absent "$D/snap-1.log"
+absent "$D/fast-1.log"
 absent "$D/boot-2.log"
 exists "$D/boot-3.log"
 exists "$D/boot-6.log"

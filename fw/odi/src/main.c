@@ -1085,6 +1085,8 @@ int main(int argc, char **argv)
 #ifdef ODI_DEBUG
 	else if (!strcmp(argv[1], "debug-log"))
 		rc = cmd_debug_log(argc - 2, argv + 2);
+	else if (!strcmp(argv[1], "debug-probe"))
+		rc = cmd_debug_probe(argc - 2, argv + 2);
 #endif
 	else
 		rc = usage();

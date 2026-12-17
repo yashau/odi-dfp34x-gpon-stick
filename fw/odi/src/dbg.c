@@ -14,6 +14,9 @@
 #include <unistd.h>
 
 #include "ctl.h"
+#include "hw.h"
+#include "rtdrv.h"
+#include "show.h"
 #include "util.h"
 
 #ifndef ODI_VERSION
@@ -61,14 +64,14 @@ static unsigned this_boot(void)
 	return n;
 }
 
-/* boot-<n>.log, snap-<n>.log (1), the same with .gz (2): *n set; 0 for
- * any other name. */
+/* boot-<n>.log, snap-<n>.log, fast-<n>.log (1), the same with .gz (2):
+ * *n set; 0 for any other name. */
 static int ring_name(const char *name, unsigned *n)
 {
 	const char *p = name + 5;
 	unsigned long v = 0;
 
-	if (strncmp(name, "boot-", 5) && strncmp(name, "snap-", 5))
+	if (strncmp(name, "boot-", 5) && strncmp(name, "snap-", 5) && strncmp(name, "fast-", 5))
 		return 0;
 	if (*p < '0' || *p > '9')
 		return 0;
@@ -81,9 +84,12 @@ static int ring_name(const char *name, unsigned *n)
 
 /* Bytes in regular files under odi-debug. With old (the ring, at boot):
  * the oldest ring boot in *old, and the earlier boots' plain logs counted
- * at a quarter of their size, as debug.sh is about to gzip them (text
- * this regular packs well under that); dbg_append's own total keeps the
- * true sizes. */
+ * at an eighth of their size, as debug.sh is about to gzip them (the
+ * snapshots repeat themselves line by line and pack to a tenth or less).
+ * At a quarter, a full boot (56 KiB) would count 14 KiB and the next boot
+ * would drop it before it is gzipped, losing the trial it recorded. An
+ * estimate too low only costs this boot room: dbg_append's own total
+ * keeps the true sizes. */
 static unsigned long total_size(unsigned *old)
 {
 	char d[256];
@@ -107,7 +113,7 @@ static unsigned long total_size(unsigned *old)
 		if (fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
 			continue;
 		if (old && (ring = ring_name(e->d_name, &n))) {
-			t += (unsigned long)st.st_size / (ring == 1 ? 4 : 1);
+			t += (unsigned long)st.st_size / (ring == 1 ? 8 : 1);
 			if (!*old || n < *old)
 				*old = n;
 			continue;
@@ -138,12 +144,12 @@ static unsigned long long free_bytes(void)
 
 static void drop_boot(unsigned n)
 {
-	static const char *const kind[] = { "boot", "snap" };
+	static const char *const kind[] = { "boot", "snap", "fast" };
 	static const char *const ext[] = { "", ".gz" };
 	char name[32], p[320];
 	unsigned k;
 
-	for (k = 0; k < 4; k++) {
+	for (k = 0; k < 6; k++) {
 		snprintf(name, sizeof(name), "%s-%u.log%s", kind[k / 2], n, ext[k % 2]);
 		dpath(p, sizeof(p), name);
 		unlink(p);
@@ -184,7 +190,9 @@ static int append_raw(const char *path, const char *data, size_t len)
 int dbg_append(int kind, const char *data, size_t len)
 {
 	char name[32], p[320], m[DBG_RESERVE];
-	unsigned long cap = kind == DBG_SNAP ? DBG_SNAP_MAX : DBG_BOOT_MAX, size, total, limit;
+	static const char *const kname[] = { "boot", "snap", "fast" };
+	static const unsigned long caps[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX };
+	unsigned long cap = caps[kind], size, total, limit;
 	unsigned n = this_boot();
 	struct stat st;
 	long long t;
@@ -194,7 +202,7 @@ int dbg_append(int kind, const char *data, size_t len)
 		errno = ENOENT;
 		return -1;
 	}
-	snprintf(name, sizeof(name), kind == DBG_SNAP ? "snap-%u.log" : "boot-%u.log", n);
+	snprintf(name, sizeof(name), "%s-%u.log", kname[kind], n);
 	dpath(p, sizeof(p), name);
 	size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
 	total = total_size(NULL);
@@ -335,7 +343,8 @@ int dbg_open(void)
 		unsigned long t = total_size(&old);
 
 		if (!old || old >= n ||
-		    (old + DBG_RING > n && t + DBG_BOOT_MAX + DBG_SNAP_MAX <= DBG_TOTAL_MAX))
+		    (old + DBG_RING > n &&
+		     t + DBG_BOOT_MAX + DBG_SNAP_MAX + DBG_FAST_MAX <= DBG_TOTAL_MAX))
 			break;
 		drop_boot(old);
 	}
@@ -425,11 +434,18 @@ int cmd_debug_log(int argc, char **argv)
 	unsigned b;
 	int kind, k, i, state, bad = 0;
 
-	if (argc < 1 || (strcmp(argv[0], "boot") && strcmp(argv[0], "snap")))
-		return err1("usage: odi debug-log boot|snap [text...]") + 1;
-	kind = strcmp(argv[0], "snap") ? DBG_BOOT : DBG_SNAP;
+	if (argc < 1)
+		return err1("usage: odi debug-log boot|snap|fast [text...]") + 1;
+	if (!strcmp(argv[0], "boot"))
+		kind = DBG_BOOT;
+	else if (!strcmp(argv[0], "snap"))
+		kind = DBG_SNAP;
+	else if (!strcmp(argv[0], "fast"))
+		kind = DBG_FAST;
+	else
+		return err1("usage: odi debug-log boot|snap|fast [text...]") + 1;
 	state = boot_state(&b);
-	if (state == 0 || (state < 0 && kind == DBG_SNAP))
+	if (state == 0 || (state < 0 && kind != DBG_BOOT))
 		return err1("debug-log: no debug log this boot");
 	if (argc > 1) {
 		line[0] = 0;
@@ -449,8 +465,8 @@ int cmd_debug_log(int argc, char **argv)
 		}
 		n += (size_t)r;
 	}
-	if (kind == DBG_SNAP)
-		return dbg_append(DBG_SNAP, in, n) < 0;
+	if (kind != DBG_BOOT)
+		return dbg_append(kind, in, n) < 0;
 	for (o = 0; o < n;) {
 		for (k = 0; o < n && in[o] != '\n'; o++)
 			if ((size_t)k < sizeof(line) - 1)
@@ -460,4 +476,131 @@ int cmd_debug_log(int argc, char **argv)
 		bad |= stamped(line) < 0;
 	}
 	return bad;
+}
+
+static const char *rterr(int rc)
+{
+	static char b[48];
+
+	return rt_strerr(rc, b, sizeof(b));
+}
+
+/* "pon O5 sd=1 sync=1 alarms=none rx=-21.90dBm" */
+static void probe_state(const struct rtio *rt)
+{
+	uint32_t st, mode, sd, sync, a;
+	uint8_t raw[24];
+	double v;
+	int t, any = 0, rc;
+
+	if ((rc = rt_pon_status(rt, &st)))
+		printf("pon ?(%s)", rterr(rc));
+	else
+		printf("pon %s", st < 8 ? rt_pon_state_names[st] : "?");
+	if ((rc = rt_link(rt, &mode, &sd, &sync)))
+		printf(" link=?(%s)", rterr(rc));
+	else
+		printf(" sd=%u sync=%u", sd, sync);
+	printf(" alarms=");
+	for (t = 1; t < 8; t++)
+		if (!rt_alarm(rt, t, &a) && a)
+			printf("%s%s", any++ ? "," : "", rt_alarm_names[t]);
+	if (!any)
+		printf("none");
+	if (rt_trcv(rt, RT_TRCV_RXPWR, raw) || rt_trcv_value(RT_TRCV_RXPWR, raw, &v))
+		printf(" rx=?\n");
+	else
+		printf(" rx=%.2fdBm\n", v);
+}
+
+/* Storm control, the meters it uses and the ports' MIB counters. */
+static void probe_switch(const struct rtio *rt)
+{
+	static const struct {
+		int port;
+		const char *name;
+	} pt[] = { { RT_PORT_LAN, "lan" }, { RT_PORT_PON, "pon" }, { RT_PORT_CPU, "cpu" } };
+	static const char *const sname[] = { "uc", "umc", "mc", "bc" };
+	/* ifInUcastPkts, ifInMulticastPkts, ifInBroadcastPkts, ifInDiscards,
+	 * ifOutUcastPkts, ifOutMulticastPkts, ifOutBroadcastPkts,
+	 * ifOutDiscards, etherStatsDropEvents, dot1dTpPortInDiscards */
+	static const int mib[] = { 1, 2, 3, 4, 7, 8, 9, 6, 26, 11 };
+	static const char *const mname[] = { "inU",  "inM",  "inB",  "inD",  "outU",
+					     "outM", "outB", "outD", "drop", "tpD" };
+	uint8_t b[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	uint32_t used[3 * 4], rate, ifg;
+	unsigned nused = 0, p, t, k;
+	uint64_t v;
+	int rc;
+
+	if ((rc = rt_storm_en_get(rt, en)))
+		printf("storm en ?(%s)\n", rterr(rc));
+	else
+		printf("storm en uc=%u umc=%u mc=%u bc=%u dhcp=%u arp=%u igmp=%u\n", en[0], en[1],
+		       en[2], en[3], en[4], en[5], en[6]);
+	for (p = 0; p < 3; p++) {
+		printf("storm %s", pt[p].name);
+		for (t = 0; t < 4; t++) {
+			uint32_t e, m;
+
+			rt_enc_storm_port_get(b, pt[p].port, (int)t);
+			if (rt_do_get(rt, RT_STORM_PORT_GET, b)) {
+				printf(" %s=?", sname[t]);
+				continue;
+			}
+			e = rt_dec_storm_port(b);
+			rt_enc_storm_idx_get(b, pt[p].port, (int)t);
+			if (rt_do_get(rt, RT_STORM_IDX_GET, b)) {
+				printf(" %s=%u/m?", sname[t], e);
+				continue;
+			}
+			m = rt_dec_storm_idx(b);
+			printf(" %s=%u/m%u", sname[t], e, m);
+			for (k = 0; k < nused && used[k] != m; k++)
+				;
+			if (e && k == nused && nused < sizeof(used) / sizeof(used[0]))
+				used[nused++] = m;
+		}
+		printf("\n");
+	}
+	for (k = 0; k < nused; k++) {
+		const char *mode;
+
+		rt_enc_meter_get(b, (int)used[k]);
+		if ((rc = rt_do_get(rt, RT_METER_GET, b))) {
+			printf("meter %u ?(%s)\n", used[k], rterr(rc));
+			continue;
+		}
+		rt_dec_meter(b, &rate, &ifg);
+		rt_enc_meter_mode_get(b, (int)used[k]);
+		mode = rt_do_get(rt, RT_METER_MODE_GET, b) ? "?"
+		       : rt_dec_meter_mode(b)              ? "pps"
+							   : "bits";
+		printf("meter %u rate=%u ifg=%u mode=%s\n", used[k], rate, ifg, mode);
+	}
+	for (p = 0; p < 3; p++) {
+		printf("mib %s", pt[p].name);
+		for (k = 0; k < sizeof(mib) / sizeof(mib[0]); k++) {
+			if (rt_stat(rt, pt[p].port, mib[k], &v))
+				printf(" %s=?", mname[k]);
+			else
+				printf(" %s=%llu", mname[k], (unsigned long long)v);
+		}
+		printf("\n");
+	}
+}
+
+int cmd_debug_probe(int argc, char **argv)
+{
+	struct hw_ro ro = hw_readonly(odi_hw());
+
+	if (argc != 1 || (strcmp(argv[0], "state") && strcmp(argv[0], "switch")))
+		return err1("usage: odi debug-probe state|switch") + 1;
+	if (!strcmp(argv[0], "state"))
+		probe_state(&ro.rt);
+	else {
+		probe_switch(&ro.rt);
+		probe_bridge(&ro, stdout);
+	}
+	return fflush(stdout) != 0;
 }

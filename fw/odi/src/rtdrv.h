@@ -64,6 +64,16 @@ enum rt_call {
 	RT_MACFORCE_GET,
 	RT_MACFORCE_ST_GET,
 	RT_PORT_LINK_GET,
+	/* the bridge-mode capture (odi probe, the debug image's fast window) */
+	RT_RG_PVID_GET,
+	RT_VLAN_PORT_GET,
+	RT_VLAN_FID_GET,
+	RT_VLAN_EN_GET,
+	RT_RG_CVLAN_GET,
+	RT_L2_ADDR_GET,
+	RT_RG_STORM_FIND,
+	RT_RG_METER_GET,
+	RT_RG_ACL_FIND,
 	/* sets */
 	RT_CDR_RESET,
 	RT_STAT_RESET,

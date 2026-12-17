@@ -89,11 +89,15 @@ printf 'Name:\tinit\nState:\tS (sleeping)\nPid:\t1\nVmRSS:\t     312 kB\n' > "$P
 printf 'Name:\tkthreadd\nState:\tS (sleeping)\nPid:\t2\n' > "$P/2/status"
 printf 'Name:\todi\nState:\tS (sleeping)\nPid:\t42\nVmSize:\t  900 kB\nVmRSS:\t     488 kB\n' > "$P/42/status"
 echo 1 > "$P/watchdog/watchdog_flag"
+mkdir -p "$P/omci" "$R/fake"
+echo "devMode: bridge" > "$P/omci/devMode"
+echo "veip: 1" > "$P/omci/veip"
 echo 10 > "$P/watchdog/wdg_timeout"
 echo 1 > "$P/rg/proc_to_pipe"
 cat > "$T/stub/sleep" <<EOF
 #!/bin/sh
 awk -v d="\$1" '{ printf "%.2f %s\n", \$1 + d, \$2 }' "$P/uptime" > "$P/uptime.new" && mv "$P/uptime.new" "$P/uptime"
+[ "\$(cut -d. -f1 "$P/uptime")" -lt 250 ] || echo 5 > "$R/fake/pon_state"
 EOF
 # dmesg: a line that looks like trouble, then one more line per call
 cat > "$T/stub/dmesg" <<EOF
@@ -120,6 +124,7 @@ boot() {
 	mkdir -p "$T/run" "$T/tmp"
 	rm -f "$T/cfg/odi.boots"
 	echo "10.00 5.00" > "$P/uptime"
+	echo 1 > "$R/fake/pon_state"
 }
 init() {
 	if timeout 30 "$ODI" init > "$T/init.out" 2>&1 < /dev/null; then ok; else
@@ -152,23 +157,30 @@ if [ "$out" = "started daemon" ]; then ok; else bad "run did not exec the progra
 has '\] inittab: starts echo started daemon$' "$D/boot-1.log"
 printf 'old\n' >> "$D/snap-1.log"
 
-# -- boot 2: the snapshots, 30 fake minutes of them
+# -- boot 2: the snapshots, 400 fake seconds of them; the fibre goes in
+# at 250 s (O1 to O5)
 boot
 init
-if timeout 60 sh "$DBG" snap; then ok; else bad "snap failed"; fi
-S2=$D/snap-2.log
+if DEBUG_END=400 timeout 300 sh "$DBG" snap; then ok; else bad "snap failed"; fi
+S2=$D/snap-2.log F2=$D/fast-2.log
 # boot 1's files gzipped (stock has no gunzip: docs say how to read them)
 absent "$D/boot-1.log"
 absent "$D/snap-1.log"
 exists "$D/boot-1.log.gz"
 if gzip -dc "$D/boot-1.log.gz" | grep -q 'rcS: early'; then ok; else bad "boot-1.log.gz unreadable"; fi
 has '\] debug.sh: snapshots start (boot 2)$' "$D/boot-2.log"
-# every 5 s to 180 s, then every 60 s
+# every 10 s to 180 s, then every 60 s
 has '^== \[10.00\] snapshot$' "$S2"
-has '^== \[15.00\] snapshot$' "$S2"
-has '^== \[175.00\] snapshot$' "$S2"
+has '^== \[20.00\] snapshot$' "$S2"
+lacks '^== \[15.00\] snapshot$' "$S2"
+has '^== \[170.00\] snapshot$' "$S2"
 has '^== \[180.00\] snapshot$' "$S2"
 lacks '^== \[185.00\] snapshot$' "$S2"
+has '^pon O1 initial sd=1 sync=1 alarms=SD rx=-20.00dBm$' "$S2"
+has '^mib lan inU=1 inM=2 inB=3 inD=4 outU=7 outM=8 outB=9 outD=6 drop=26 tpD=11$' "$S2"
+has '^storm lan uc=1/m7 umc=1/m7 mc=1/m7 bc=1/m7$' "$S2"
+has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$S2"
+has '^meter 7 rate=1000 ifg=0 mode=pps$' "$S2"
 has '^net eth0 rx 789/123456B err 1 drop 2 tx 987/654321B err 3 drop 4$' "$S2"
 has '^net br0 rx 10/1000B' "$S2"
 lacks '^net lo ' "$S2"
@@ -195,14 +207,49 @@ lacks '^kmsg \[1.000000\] kernel line 1$' "$S2"
 has '^kmsg \[2.000000\] kernel line 2$' "$S2"
 c=$(grep -c '^kmsg \[2.000000\] kernel line 2$' "$S2")
 if [ "$c" = 1 ]; then ok; else bad "kernel line 2 logged $c times, want 1"; fi
-# the cap holds, and says so once
+# the PON state: once at the start, then each change, which starts 60 s
+# of 1 s snapshots; no regular ones meanwhile
+has '\] pon: pon O1 initial sd=1 sync=1 alarms=SD rx=-20.00dBm$' "$D/boot-2.log"
+has '\] pon: O1 -> O5: pon O5 operation sd=1 sync=1 alarms=SD rx=-20.00dBm; 1 s snapshots for 60 s$' "$D/boot-2.log"
+c=$(grep -c '\] pon: ' "$D/boot-2.log")
+if [ "$c" = 2 ]; then ok; else bad "$c pon lines, want 2"; fi
+has '^== \[250.00\] fast +0 s$' "$F2"
+has '^== \[251.00\] fast +1 s$' "$F2"
+has '^== \[310.00\] fast +60 s$' "$F2"
+c=$(grep -c '^== \[' "$F2")
+if [ "$c" = 61 ]; then ok; else bad "$c fast snapshots, want 61"; fi
+has '^== \[240.00\] snapshot$' "$S2"
+lacks '^== \[300.00\] snapshot$' "$S2"
+has '^== \[311.00\] snapshot$' "$S2"
+has '^pon O5 operation ' "$F2"
+has '^net eth0 789/987 d2/4 br0 10/20 d0/0$' "$F2"
+has '^mib cpu inU=' "$F2"
+# the whole state at +0 s (nothing changes after), /proc/omci for the
+# first 10 s and then every 10 s
+c=$(grep -c '^-- state changed:$' "$F2")
+if [ "$c" = 1 ]; then ok; else bad "fast state printed $c times, want 1"; fi
+has '^storm lan uc=1/m7' "$F2"
+has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$F2"
+has '^l2 br0 vid 1: ' "$F2"
+has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$F2"
+has '^rg-acl 0 sum=' "$F2"
+c=$(grep -c '^mib lan .* tpD=11$' "$F2")
+if [ "$c" = 61 ]; then ok; else bad "port counters in $c fast snapshots, want 61"; fi
+lacks '^mib pon ' "$F2"
+# the port counters in the regular snapshots every 60 s, with the RSS
+c=$(grep -c '^mib pon ' "$S2") r=$(grep -c '^rss kB ' "$S2")
+if [ "$c" = "$r" ]; then ok; else bad "port counters in $c regular snapshots, RSS in $r"; fi
+c=$(grep -c '^-- omci devMode:$' "$F2")
+if [ "$c" = 16 ]; then ok; else bad "/proc/omci read $c times, want 16"; fi
+has '^devMode: bridge$' "$F2"
+has '^veip: 1$' "$F2"
+lacks '^-- omci wanInfo:$' "$F2"
+# the caps hold; the run ends on time
 size=$(wc -c < "$S2")
-if [ "$size" -le 32768 ]; then ok; else bad "snap-2.log is $size bytes, cap 32768"; fi
-if grep -q '^== \[1800.00\] snapshot$' "$S2"; then
-	has '\] debug.sh: snapshots end$' "$D/boot-2.log"
-else
-	has 'debug: cap reached' "$S2"
-fi
+if [ "$size" -le 16384 ]; then ok; else bad "snap-2.log is $size bytes, cap 16384"; fi
+size=$(wc -c < "$F2")
+if [ "$size" -le 32768 ]; then ok; else bad "fast-2.log is $size bytes, cap 32768"; fi
+has '\] debug.sh: snapshots end$' "$D/boot-2.log"
 absent "$T/tmp/odi-snap.out"
 
 # -- boot 3: too little free space to gzip boot 2's files: kept as they are

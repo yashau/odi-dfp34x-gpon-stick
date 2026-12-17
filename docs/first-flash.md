@@ -586,29 +586,65 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
 - Before odi reboots the stick (the trial guard, a config apply), it writes
   `reboot: <reason> at up <s> s` there. **A log that ends without a
   `reboot:` line ended in a watchdog reset, a kernel panic or a power cut.**
-- `/etc/odi/debug.sh snap` appends a snapshot to
-  `/var/config/odi-debug/snap-<n>.log` every 5 s for the first 180 s of
-  uptime, then every 60 s until 30 minutes: the counters of `eth0`,
-  `eth0.2`, `br0`, `nas0` and `pon0` from `/proc/net/dev`, the
-  `/proc/watchdog` values, the memory totals from `/proc/meminfo`
-  (`mem kB MemTotal=... MemFree=... Buffers=... Cached=... Slab=...
-  SUnreclaim=... Committed_AS=...`), the pids of `odi`, `omci_app` and
-  `dropbear`, every 60 s the resident memory of every process (`rss kB
-  <name>/<pid>=<VmRSS> ...`, kernel threads left out),
-  links, addresses, neighbours, `brctl show` and odi's `/proc/rg` settings
-  whenever they change, `ifconfig -a` at the start and at 180 s, and the new
-  kernel log lines.
+- `/etc/odi/debug.sh snap` reads the GPON state every second for the
+  first 30 minutes of uptime (`pon O5 operation sd=1 sync=1 alarms=none
+  rx=-21.90dBm`: O-state, signal, sync, alarms such as LOS, rx power). The
+  first reading and every change of O-state go into `boot-<n>.log`
+  (`pon: O1 -> O5: ...`), and a change starts a **fast window**: a snapshot
+  every second for 60 s in `/var/config/odi-debug/fast-<n>.log` (see below).
+- Outside fast windows it appends a snapshot to
+  `/var/config/odi-debug/snap-<n>.log` every 10 s for the first 180 s of
+  uptime, then every 60 s until 30 minutes: the PON state line, the counters
+  of `eth0`, `eth0.2`, `br0`, `nas0` and `pon0` from `/proc/net/dev`, the
+  `/proc/watchdog` values, the memory totals from `/proc/meminfo` (`mem kB
+  MemTotal=... MemFree=... Buffers=... Cached=... Slab=... SUnreclaim=...
+  Committed_AS=...`), the pids of `odi`, `omci_app` and `dropbear`; every
+  60 s the switch's MIB counters of the LAN, PON and CPU ports (`mib lan
+  inU=... drop=... tpD=...`) and the resident memory of every process (`rss
+  kB <name>/<pid>=<VmRSS> ...`, kernel threads left out); whenever they change:
+  links, addresses, neighbours, `brctl show`, storm control (the global
+  enables, each port's enable and meter per type: `storm lan uc=1/m1023
+  ...`) with the meters it uses (`meter 1023 rate=1000 ifg=0 mode=pps`), the
+  bridge-mode reads below and odi's `/proc/rg` settings; `ifconfig -a` at the start and at 180 s, and
+  the new kernel log lines.
+- A fast-window snapshot (`== [<uptime>] fast +<s> s`) has the PON state
+  line, the `/proc/net/dev` packet and drop counters on one line, the MIB
+  counters of the LAN and CPU ports (`tpD` is dot1dTpPortInDiscards, the
+  bridge's own drops), the whole switch, link, bridge and RG state at +0 s and then
+  whatever of it changed, the `/proc/omci` entries that exist (`devMode`,
+  `wanInfo`, `veip`, `l2`, `uniQos`, `macFilter`, 1 KiB each) every second
+  for the first 10 s and then every 10 s, and the new kernel log lines
+  (several `/proc/omci` entries print there).
+- The bridge-mode reads, the same as at the end of `odi probe`'s output and
+  `odi debug-probe switch`: the PVID of the LAN and CPU ports from the switch
+  and from RG and whether VLANs are on (`pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1
+  vlan-function=1`); for VLANs 4009, 4001, 66 and the LAN PVID, the
+  member and untagged ports and FID in the switch and in RG (`vlan 4009
+  member=9 untag=0 fid=0 rg ivl=1 member=9 untag=0 customer=0`, port masks);
+  `br0`'s MAC in the L2 table in the LAN PVID and VLAN 4009 (`l2 br0 vid 1:
+  fid=0 flags=0x40 index=37`, or `miss`); RG's storm control entries and
+  the share meters they use (`rg-storm 0 valid=1 port=0 type=3 meter=30`,
+  `rg-meter 30 rate=2000 ifg=1`); and a checksum of each RG ACL and
+  interface (`rg-acl 0 sum=...`), so that one changing shows.
 - `<n>` counts boots of the debug image (`/var/config/odi-debug/seq`). The
   files of up to the last 4 boots are kept; at each boot the previous
   boots' files are gzipped (`boot-<n>.log.gz`).
 
 The config partition also holds the stick's identity, and the old firmware
 erases it if its JFFS2 doesn't mount. So the log keeps to fixed limits: 64
-KiB under `odi-debug/` in all (8 KiB of boot log and 32 KiB of snapshots per
-boot), and nothing is written once the partition would have less than 64 KiB
-free. What a limit kept out is marked in the file with `debug: cap
-reached, <bytes> bytes dropped`; a boot that found too little free space
-keeps no log and says `debug: no persistent log this boot` on the console.
+KiB under `odi-debug/` in all, and per boot 8 KiB of boot log, 16 KiB of
+regular snapshots and 32 KiB of fast ones; nothing is written once the
+partition would have less than 64 KiB free. The fast windows get the largest
+share because the moment the fibre comes up is what a trial is for: a fast
+snapshot is about 0.4 KiB, so 32 KiB holds one 60 s window with its
+`/proc/omci` and kernel lines. To fit 16 KiB, the regular snapshots come
+every 10 s and carry the MIB counters only every 60 s. At boot, the previous
+boots' logs count at an eighth of their size, as they are about to be
+gzipped, so a full trial boot is kept for the boot after it. A full boot leaves little room for older
+ones, so read the logs after each trial. What a limit kept out is marked in
+the file with `debug: cap reached, <bytes> bytes dropped`; a boot that found
+too little free space keeps no log and says `debug: no persistent log this
+boot` on the console.
 
 ### Before the trial
 
@@ -636,6 +672,32 @@ old 'rm -f /var/config/odi-debug/skip-rg'                                      #
 
 `boot-<n>.log` says `debug: skip-rg` when it was used.
 
+### The fibre trial
+
+To see what happens to management when the PON comes up (on some OLTs
+stock bridge mode loses it seconds after light arrives), boot the trial
+with the fibre unplugged and plug it in once management answers. Agree the
+time with the owner: it drops their internet.
+
+1. From the old firmware, the steps in [Before the trial](#before-the-trial).
+2. Unplug the fibre from the stick. Reboot into the trial ([stage
+   6](#6-trial-boot)).
+3. Wait for `ping $STICK`, then record: `new 'odi system firmware status;
+   odi show pon; cat /var/config/odi-debug/seq'` (`pon O1 initial`, no
+   signal; the guard stands down without the fibre).
+4. Keep a ping running, one per second with a timestamp, for example
+   `ping -D $STICK | tee ping.txt` (Linux) and plug the fibre in. Note the
+   time you plugged it.
+5. Watch the ping for 2 minutes. If management stays, record `new 'odi
+   show pon'` again.
+6. Then, whether it stayed or not: unplug the fibre and power-cycle the
+   stick (it is not committed, so it comes back on the old firmware), and
+   [read the logs](#read-the-logs-after-a-fallback). Send `ping.txt` and
+   the time the fibre went in with them.
+
+`boot-<n>.log` has the `pon:` lines with the uptime of each O-state
+change; `fast-<n>.log` the second-by-second state around it.
+
 ### Read the logs after a fallback
 
 Back on the old firmware, list them, and read the current boot's plain files
@@ -645,6 +707,7 @@ directly:
 old 'cat /var/config/odi-debug/seq; ls -l /var/config/odi-debug'
 old 'cat /var/config/odi-debug/boot-<n>.log' > boot-<n>.log
 old 'cat /var/config/odi-debug/snap-<n>.log' > snap-<n>.log
+old 'cat /var/config/odi-debug/fast-<n>.log' > fast-<n>.log
 ```
 
 The stock BusyBox has no `gunzip`, so copy the `.gz` files off and unpack
@@ -657,10 +720,10 @@ python3 $REPO/tools/stick-nc.py pull debug-logs /var/config/odi-debug/boot-<n>.l
 gunzip debug-logs/*.gz
 ```
 
-Send back every `boot-*` and `snap-*` file with the rest (they hold the
-stick's addresses but no identities; mask any MAC in them). Leave the files
-on the stick; when the owner no longer needs them,
-`old 'rm -rf /var/config/odi-debug'` removes them all.
+Send back every `boot-*`, `snap-*` and `fast-*` file with the rest (they
+hold the stick's addresses but no identities; mask any MAC in them). Leave
+the files on the stick; when the owner no longer needs them, `old 'rm -rf
+/var/config/odi-debug'` removes them all.
 
 ## What to send back
 
