@@ -602,7 +602,7 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   rx=-21.90dBm`: O-state, signal, sync, alarms such as LOS, rx power). The
   first reading and every change of O-state go into `boot-<n>.log`
   (`pon: O1 -> O5: ...`), and a change starts a **fast window**: a snapshot
-  every second for 60 s in `/var/config/odi-debug/fast-<n>.log` (see below).
+  every second for 30 s in `/var/config/odi-debug/fast-<n>.log` (see below).
 - Outside fast windows it appends a snapshot to
   `/var/config/odi-debug/snap-<n>.log` every 10 s for the first 180 s of
   uptime, then every 60 s until 30 minutes: the PON state line, the counters
@@ -643,12 +643,13 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
 
 The config partition also holds the stick's identity, and the old firmware
 erases it if its JFFS2 doesn't mount. So the log keeps to fixed limits: 64
-KiB under `odi-debug/` in all, and per boot 8 KiB of boot log, 16 KiB of
-regular snapshots and 32 KiB of fast ones; nothing is written once the
-partition would have less than 64 KiB free. The fast windows get the largest
-share because the moment the fibre comes up is what a trial is for: a fast
-snapshot is about 0.4 KiB, so 32 KiB holds one 60 s window with its
-`/proc/omci` and kernel lines. To fit 16 KiB, the regular snapshots come
+KiB under `odi-debug/` in all, and per boot 16 KiB each of boot log,
+regular snapshots and fast ones; nothing is written once the partition would
+have less than 64 KiB free. What the boot log may still grow by is kept free
+of snapshots, so `odi init`, the PON state changes, the daemon's host SerDes
+search and the reboot reason always have room. A fast snapshot is about 0.5
+KiB, so 16 KiB holds one 30 s window with its `/proc/omci` and kernel
+lines. To fit 16 KiB, the regular snapshots come
 every 10 s and carry the MIB counters only every 60 s. At boot, the previous
 boots' logs count at an eighth of their size, as they are about to be
 gzipped, so a full trial boot is kept for the boot after it. A full boot leaves little room for older
