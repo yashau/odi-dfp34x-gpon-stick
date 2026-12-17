@@ -16,6 +16,7 @@
 #include "ctl.h"
 #include "import.h"
 #include "omci.h"
+#include "reg.h"
 #include "safe.h"
 #include "util.h"
 
@@ -322,6 +323,303 @@ static int step_lookup_miss(const struct hw *h, FILE *o)
 	return fails != 0;
 }
 
+/* RG (the Realtek "Rome Gateway" engine in this kernel) decides what
+ * reaches the CPU: with no LAN interface it answers ARP for br0's
+ * address and drops the IP traffic. These three steps are stock's
+ * (docs/custom-firmware.md, "RG init and the LAN interface"); every
+ * value is stock's factory default (configd's key table, PON_MODE from
+ * config_default_hs.xml), or comes from the config where stock takes
+ * it from the MIB. */
+
+/* Stock rc3 initRGapi -> libmib Init_rg_api (2IY3 3714c), with the MIB
+ * defaults MP_MODE 4 (& 4: IGMP snooping 1), MAC_BASED_TAG_DECISION 1,
+ * PON_MODE 1 (GPON; stock's startup skips its own second Init_rg_api
+ * for it, 402408), FWD_CPU_VLAN_ID 4001, FWD_CPU_SVLAN_ID 4002,
+ * FWD_PROTO_BLOCK_VLAN_ID 4000, FWD_BIND_INTERNET_VLAN_ID 4005 and
+ * FWD_BIND_OTHER_VLAN_ID 4012. Word 0 is 0x70000000. */
+static int step_rg_init(const struct hw *h, FILE *o)
+{
+	static const struct rt_rg_init p = { 1, 1, 1, 0, 4001, 4002, 4000, 4005, 4012 };
+	uint8_t buf[RT_BUF_MAX];
+	char e[48];
+	int rc;
+
+	rt_enc_rg_init(buf, &p);
+	if (!(rc = rt_do_rg(&h->rt, RT_RG_INIT_SET, buf)))
+		return 0;
+	fprintf(o, "odi init:   rtk_rg_initParam_set failed: %s\n", rt_strerr(rc, e, sizeof(e)));
+	return 1;
+}
+
+/* A device's MAC: the one odi set for br0, else the kernel's for dev
+ * (/sys/class/net/<dev>/address). */
+static int dev_mac(const struct hw *h, const unsigned char *set, const char *path,
+		   unsigned char mac[6])
+{
+	char s[32];
+	long n;
+
+	if (set) {
+		memcpy(mac, set, 6);
+		return 0;
+	}
+	n = h->read_file(h->ctx, path, s, sizeof(s) - 1);
+	if (n < 17)
+		return -1;
+	s[17] = 0;
+	return parse_mac(s, mac);
+}
+
+/* Init_rg_api's control-packet ACLs (2IY3 libmib: 37474
+ * assign_loopback_detect_to_high_queue, 37484 RTK_RG_Control_Packet_
+ * Ingress_ACL_Rule_set 2f408, 37494 ..._Egress_ACL_Rule_set 2d0bc).
+ * Every one is action QoS: it sets the internal priority (7) or a share
+ * meter, and none traps, drops or permits. odi adds, byte for byte and
+ * in stock's order, the ones whose packets exist on this bridge: ARP
+ * to the stick (its MAC, broadcast) from the LAN port, DHCP, DHCPv6
+ * (metered, then priority), the IPv6 solicited-node and all-nodes
+ * multicast from the PON, PPPoE discovery and session from the LAN and
+ * PON ports, and ARP the CPU sends. The rest match packets nothing here
+ * sends or receives; docs/custom-firmware.md ("Control-packet ACLs")
+ * lists each with the reason. */
+#define RG_ACL_LAN (1u << RT_PORT_LAN)
+#define RG_ACL_PON (1u << RT_PORT_PON) /* RG_get_wan_phyPortMask */
+#define RG_ACL_CPU 0x8u
+#define RG_ACL_WEIGHT 400
+/* the DHCPv6 rules' share meter: rtk_rg_shareMeter_set(14, 80, 1) */
+#define RG_ACL_METER 14
+#define RG_ACL_METER_RATE 80
+
+static int acl_add(const struct hw *h, FILE *o, const char *what, const struct rt_rg_acl *a)
+{
+	uint8_t buf[RT_BUF_MAX];
+	char e[48];
+	int rc;
+
+	rt_enc_rg_acl(buf, a);
+	if (!(rc = rt_do_rg(&h->rt, RT_RG_ACL_ADD, buf)))
+		return 0;
+	fprintf(o, "odi init:   rtk_rg_aclFilterAndQos_add (%s) failed: %s\n", what,
+		rt_strerr(rc, e, sizeof(e)));
+	return 1;
+}
+
+/* The fields every stock rule shares: QoS, priority 7, weight 400. */
+static void acl_prio(struct rt_rg_acl *a, uint32_t hi, uint32_t lo, uint32_t ports)
+{
+	memset(a, 0, sizeof(*a));
+	a->fields_hi = hi;
+	a->fields_lo = lo;
+	a->weight = RG_ACL_WEIGHT;
+	a->port_mask = ports;
+	a->action = RT_ACL_QOS;
+	a->qos_actions = RT_ACL_QOS_PRIORITY;
+	a->priority = 7;
+}
+
+static void acl_eth(struct rt_rg_acl *a, uint32_t hi, uint32_t ports, uint32_t type)
+{
+	acl_prio(a, hi, RT_ACL_F_INGRESS_PORT | RT_ACL_F_ETHERTYPE, ports);
+	a->ethertype = type;
+	a->ethertype_mask = 0xffff;
+}
+
+/* DHCPv6 between ports sport and dport (546 client, 547 server); the
+ * metered pair has the meter in place of the priority. */
+static void acl_dhcp6(struct rt_rg_acl *a, uint16_t sport, uint16_t dport, int metered)
+{
+	acl_prio(a, RT_ACL_FH_IPV6_TAGIF,
+		 RT_ACL_F_INGRESS_PORT | RT_ACL_F_ETHERTYPE | RT_ACL_F_SPORT | RT_ACL_F_DPORT,
+		 RG_ACL_LAN | RG_ACL_PON);
+	a->ethertype = 0x86dd;
+	a->sport_lo = a->sport_hi = sport;
+	a->dport_lo = a->dport_hi = dport;
+	a->ipv6_tagif = 1;
+	if (metered) {
+		a->qos_actions = RT_ACL_QOS_SHARE_METER;
+		a->share_meter = RG_ACL_METER;
+		a->priority = 0;
+	}
+}
+
+/* An IPv6 destination with its mask, from the PON. */
+static void acl_dip6(struct rt_rg_acl *a, const uint8_t dip[16], const uint8_t mask[16])
+{
+	acl_prio(a, RT_ACL_FH_DIP6 | RT_ACL_FH_IPV6_TAGIF | RT_ACL_FH_DIP6_MASK,
+		 RT_ACL_F_INGRESS_PORT, RG_ACL_PON);
+	memcpy(a->dip6, dip, 16);
+	memcpy(a->dip6_mask, mask, 16);
+	a->ipv6_tagif = 1;
+}
+
+static int step_rg_acls(const struct hw *h, FILE *o, const unsigned char *macp)
+{
+	static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	/* ff02::1:ff00:0/104 and ff02::1/128 (2IY3 libmib 44580, 44550) */
+	static const uint8_t sn[16] = { 0xff, 0x02, [11] = 1, [12] = 0xff };
+	static const uint8_t sn_mask[16] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+					     0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	static const uint8_t all[16] = { 0xff, 0x02, [15] = 1 };
+	static const uint8_t all_mask[16] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+					      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	struct rt_rg_acl a;
+	uint8_t buf[RT_BUF_MAX];
+	unsigned char mac[6];
+	char e[48];
+	int rc, fails = 0;
+
+	/* ingress: ARP from the LAN port to the stick's MAC, then to
+	 * broadcast (stock: ELAN_MAC_ADDR; odi: br0's, as it will be) */
+	acl_eth(&a, 0, RG_ACL_LAN, 0x0806);
+	a.fields_lo |= RT_ACL_F_DMAC;
+	memcpy(a.dmac_mask, bcast, 6);
+	if (dev_mac(h, macp, "/sys/class/net/eth0/address", mac)) {
+		fprintf(o, "odi init:   eth0's MAC unknown: ARP to the stick not prioritised; "
+			   "failed\n");
+		fails++;
+	} else {
+		memcpy(a.dmac, mac, 6);
+		fails += acl_add(h, o, "ARP to the stick", &a);
+	}
+	memcpy(a.dmac, bcast, 6);
+	fails += acl_add(h, o, "ARP broadcast", &a);
+	/* DHCP, IPv4 UDP: stock sets the source-port bit with 67..68 in the
+	 * destination range (2f8c4..), so the rule matches source port 0;
+	 * kept as stock has it */
+	acl_prio(&a, RT_ACL_FH_IPV4_TAGIF, RT_ACL_F_INGRESS_PORT | RT_ACL_F_UDP | RT_ACL_F_SPORT,
+		 RG_ACL_LAN | RG_ACL_PON);
+	a.dport_lo = 67;
+	a.dport_hi = 68;
+	a.ipv4_tagif = 1;
+	fails += acl_add(h, o, "DHCP", &a);
+	/* DHCPv6 server to client and back: metered, then priority 7 */
+	rt_enc_rg_meter(buf, RG_ACL_METER, RG_ACL_METER_RATE, 1);
+	if ((rc = rt_do_set(&h->rt, RT_RG_METER_SET, buf))) {
+		fprintf(o, "odi init:   rtk_rg_shareMeter_set %d failed: %s\n", RG_ACL_METER,
+			rt_strerr(rc, e, sizeof(e)));
+		fails++;
+	}
+	acl_dhcp6(&a, 547, 546, 1);
+	fails += acl_add(h, o, "DHCPv6 to the client, metered", &a);
+	acl_dhcp6(&a, 546, 547, 1);
+	fails += acl_add(h, o, "DHCPv6 to the server, metered", &a);
+	acl_dhcp6(&a, 547, 546, 0);
+	fails += acl_add(h, o, "DHCPv6 to the client", &a);
+	acl_dhcp6(&a, 546, 547, 0);
+	fails += acl_add(h, o, "DHCPv6 to the server", &a);
+	/* neighbour discovery multicast from the PON */
+	acl_dip6(&a, sn, sn_mask);
+	fails += acl_add(h, o, "IPv6 solicited-node multicast", &a);
+	acl_dip6(&a, all, all_mask);
+	fails += acl_add(h, o, "IPv6 all-nodes", &a);
+	/* PPPoE discovery, then session (stock also sets the IPv4 and IPv6
+	 * tagif bits with both values 0: not IP) */
+	acl_eth(&a, 0, RG_ACL_LAN | RG_ACL_PON, 0x8863);
+	fails += acl_add(h, o, "PPPoE discovery", &a);
+	acl_eth(&a, RT_ACL_FH_IPV4_TAGIF | RT_ACL_FH_IPV6_TAGIF, RG_ACL_LAN | RG_ACL_PON, 0x8864);
+	fails += acl_add(h, o, "PPPoE session", &a);
+	/* egress: ARP the CPU sends */
+	acl_eth(&a, 0, RG_ACL_CPU, 0x0806);
+	fails += acl_add(h, o, "ARP from the stick", &a);
+	return fails != 0;
+}
+
+/* Stock Init_RG_ELan's VLAN: it writes LAN_VLAN_ID1 = 4009 into the MIB
+ * and into the interface on every boot (2IY3 367cc, 36aa0, 36ac0). It
+ * is RG-internal: the host port is an untagged member. */
+#define RG_LAN_VLAN 4009
+/* The LAN (host) port, plus 0x18 (CPU port 3 and port 4) as stock adds
+ * them (36b20). Untagged: the LAN port and, as stock leaves it, the CPU
+ * port. Startup calls Init_RG_ELan(0, 0) (402420), then on every normal
+ * boot Init_RG_ELan(1, 1) (402d1c), which deletes the interfaces and
+ * adds them again with the CPU port untagged too (36b30). On
+ * management.vlan nothing is untagged: br0.<vid> needs the tag. */
+#define RG_LAN_PORTS (1u << RT_PORT_LAN)
+#define RG_EXTRA_PORTS 0x18u
+#define RG_UNTAG_PORTS (RG_LAN_PORTS | RG_ACL_CPU)
+
+static int rg_lan_add(const struct hw *h, FILE *o, const unsigned char mac[6], const char *cidr,
+		      int vlan)
+{
+	struct rt_rg_lan c;
+	uint8_t buf[RT_BUF_MAX];
+	unsigned long a;
+	char e[48];
+	int p, rc;
+
+	if (parse_cidr(cidr, &a, &p)) {
+		fprintf(o, "odi init:   RG LAN interface for %s: not an address; failed\n", cidr);
+		return 1;
+	}
+	memset(&c, 0, sizeof(c));
+	/* LAN_IP_VERSION1 = 2 (v4 and v6) as stock; with no IPv6 address
+	 * the v6 fields stay 0 */
+	c.ip_version = 2;
+	memcpy(c.gmac, mac, 6);
+	c.ip = (uint32_t)a;
+	c.mask = p ? (uint32_t)(0xffffffffu << (32 - p)) : 0;
+	c.port_mask = RG_LAN_PORTS | RG_EXTRA_PORTS;
+	c.untag_mask = vlan ? 0 : RG_UNTAG_PORTS;
+	c.vlan = vlan ? (uint32_t)vlan : RG_LAN_VLAN;
+	c.vlan_pri = -1;
+	c.mtu = 1500;
+	rt_enc_rg_lan(buf, &c, -1);
+	if ((rc = rt_do_rg(&h->rt, RT_RG_LAN_ADD, buf))) {
+		fprintf(o, "odi init:   rtk_rg_lanInterface_add %s vlan %u failed: %s\n", cidr,
+			c.vlan, rt_strerr(rc, e, sizeof(e)));
+		return 1;
+	}
+	fprintf(o, "odi init:   RG LAN interface %d: %s, vlan %u, %s\n", rt_dec_rg_lan_idx(buf),
+		cidr, c.vlan, vlan ? "tagged on the host port" : "untagged on the host port");
+	return 0;
+}
+
+/* Stock startup -> Init_RG_ELan (402420): one interface, LAN_IP_ADDR.
+ * odi adds one for every address that must reach the CPU:
+ * management.address (tagged on management.vlan if that is set, else
+ * untagged), then each of management.extra_addresses, untagged. A
+ * second subnet on a VLAN goes in with replace_subnet 0, which diag's
+ * help calls "add new subnet". */
+static int step_rg_lan(const struct hw *h, FILE *o, const struct cfg *c, const unsigned char *macp)
+{
+	unsigned char mac[6];
+	int k = K("management.extra_addresses"), fails = 0;
+	unsigned i;
+
+	if (dev_mac(h, macp, "/sys/class/net/br0/address", mac)) {
+		fprintf(o, "odi init:   br0's MAC unknown: RG LAN interface not added; failed\n");
+		return 1;
+	}
+	fails += rg_lan_add(h, o, mac, cfg_str(c, K("management.address")),
+			    (int)cfg_int(c, K("management.vlan")));
+	for (i = 0; i < cfg_list_n(c, k); i++)
+		fails += rg_lan_add(h, o, mac, cfg_list_item(c, k, i), 0);
+	return fails;
+}
+
+/* Stock startup -> RTK_RG_gatewayService_add (40243c; libmib 2dd2c):
+ * ports 53, 123, 5060 and 67, type 1, so that RG hands their packets
+ * to the kernel. odi registers the two its own clients use, DNS and
+ * NTP; it runs no SIP and no DHCP. */
+static int step_rg_gwsvc(const struct hw *h, FILE *o)
+{
+	static const unsigned ports[] = { 53, 123 };
+	uint8_t buf[RT_BUF_MAX];
+	char e[48];
+	unsigned k;
+	int rc, fails = 0;
+
+	for (k = 0; k < sizeof(ports) / sizeof(ports[0]); k++) {
+		rt_enc_rg_gwsvc(buf, ports[k], 1);
+		if (!(rc = rt_do_rg(&h->rt, RT_RG_GWSVC_ADD, buf)))
+			continue;
+		fprintf(o, "odi init:   rtk_rg_gatewayServicePortRegister_add port %u failed: %s\n",
+			ports[k], rt_strerr(rc, e, sizeof(e)));
+		fails++;
+	}
+	return fails != 0;
+}
+
 static int init_steps(const struct hw *h, FILE *o)
 {
 	struct cfg *c = &ca;
@@ -365,23 +663,14 @@ static int init_steps(const struct hw *h, FILE *o)
 	 * and stays out. */
 	fails += wproc(h, o, "/proc/lan_sds/sfp_app", "1");
 
-	/* RG and the OMCI driver. rtk_rg_initParam_set (stock Init_rg_api)
-	 * replays a 156-byte struct that has not been captured from a
-	 * stick yet: `odi probe` prints it (Todo in the docs). */
+	/* RG and the OMCI driver, in stock's order: rc3's initRGapi
+	 * (Init_rg_api: 371fc flood2CPU, 37358 initParam_set, 373c4
+	 * port_range, 37428 proc_to_pipe, 37448 storm control, 37474..
+	 * 37494 the control-packet ACLs), then
+	 * insdrv.sh (omcidrv.ko, pf_rg.ko). */
 	STEP(o, "RG and OMCI driver");
-	fails += wproc(h, o, "/proc/rg/layer2LookupMissFlood2CPU", "1");
-	fails += wproc(h, o, "/proc/rg/port_range_used_by_ps", "10000 12000");
-	fails += wproc(h, o, "/proc/rg/proc_to_pipe", "1");
-	fprintf(o, "odi init:   rtk_rg_initParam_set skipped: layout not captured yet (Todo)\n");
-	if ((r = h->insmod(h->ctx, ODI_MODDIR "/omcidrv.ko")))
-		fails += bad(o, "insmod omcidrv.ko", r);
-	if ((r = h->insmod(h->ctx, ODI_MODDIR "/pf_rg.ko")))
-		fails += bad(o, "insmod pf_rg.ko", r);
-
-	/* Management: br0 over eth0.2 (the LAN port). The RG LAN interface
-	 * is not created: management stays on br0 until its layout is
-	 * verified (Todo). */
-	STEP(o, "management");
+	/* br0's MAC, which the first ACL matches: identity.mac, or with
+	 * auto the stock XML's ELAN_MAC_ADDR, else the kernel's */
 	if (!strcmp(cfg_str(c, K("identity.mac")), "auto")) {
 		static struct xmlvals x;
 		char m17[18];
@@ -393,18 +682,35 @@ static int init_steps(const struct hw *h, FILE *o)
 	} else if (!parse_mac(cfg_str(c, K("identity.mac")), mac)) {
 		macp = mac;
 	}
+	fails += wproc(h, o, "/proc/rg/layer2LookupMissFlood2CPU", "1");
+	fails += step_rg_init(h, o);
+	fails += wproc(h, o, "/proc/rg/port_range_used_by_ps", "10000 12000");
+	fails += wproc(h, o, "/proc/rg/proc_to_pipe", "1");
+	fails += apply_storm(c, &h->rt, o) != 0;
+	fails += step_rg_acls(h, o, macp);
+	if ((r = h->insmod(h->ctx, ODI_MODDIR "/omcidrv.ko")))
+		fails += bad(o, "insmod omcidrv.ko", r);
+	if ((r = h->insmod(h->ctx, ODI_MODDIR "/pf_rg.ko")))
+		fails += bad(o, "insmod pf_rg.ko", r);
+
+	/* Management, in stock startup's order: br0 with eth0.2 and its
+	 * MAC (402088..402294), dev_port_mapping (4022f8), the RG LAN
+	 * interface (402420), the gateway service ports (40243c), then the
+	 * address on br0 (4024a0). */
+	STEP(o, "management");
 	if (h->bridge(h->ctx, "br0", "eth0.2", macp, e, sizeof(e))) {
 		fprintf(o, "odi init:   br0: %s\n", e);
 		fails++;
 	} else {
 		fails += wproc(h, o, "/sys/class/net/br0/bridge/forward_delay", "0");
 		fails += wproc(h, o, "/proc/rtl8686gmac/dev_port_mapping", "0 eth0.2");
+		fails += step_rg_lan(h, o, c, macp);
+		fails += step_rg_gwsvc(h, o);
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
 	}
 	fails += wproc(h, o, "/proc/power_flag", "0");
 
 	STEP(o, "switch");
-	fails += apply_storm(c, &h->rt, o) != 0;
 	fails += apply_maxframe(c, &h->rt, o) != 0;
 	fails += apply_l2(NULL, c, &h->rt, o) != 0;
 	/* stock never forces the host MAC: only touched when configured */

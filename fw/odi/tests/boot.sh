@@ -64,6 +64,7 @@ has 'run /bin/dropbearkey -t ed25519 -f ' "$T/log"
 has 'omci_app not started: identity.gpon_sn is not set' "$T/out"
 has 'bridge br0 eth0.2 mac kernel' "$T/log"
 has 'mgmt 192.168.1.1/24' "$T/log"
+has '^rg rtk_rg_lanInterface_add @0=00000002 @4=00e04c86 @8=70010000 @c=c0a80101 ' "$T/log"
 lacks 'flash_eraseall\|mkfs\|erase' "$T/log"
 run 0 set identity.gpon_sn ABCD12345678
 run 0 config apply --yes
@@ -113,6 +114,45 @@ has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 has 'insmod /lib/modules/pf_rg.ko' "$T/log"
 has 'bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01' "$T/log"
+# RG, byte for byte as stock's Init_rg_api, Init_RG_ELan and
+# RTK_RG_gatewayService_add build them (boot.c), for the factory-default
+# management address: word 0 0x70000000, VLANs 4001 4002 4000 4005 4012;
+# a v4+v6 interface with br0's MAC, 192.168.1.1/24, ports 0x19 (port 0
+# and the CPU port 3 untagged), VLAN 4009, priority -1, MTU 1500, index -1 in; DNS and NTP
+rg_init='rg rtk_rg_initParam_set @0=70000000 @4=00000fa1 @8=00000fa2 @c=00000fa0 @10=00000fa5 @14=00000fac'
+rg_lan='rg rtk_rg_lanInterface_add @0=00000002 @4=02aabbcc @8=dd010000 @c=c0a80101 @10=ffffff00 @28=00000019 @2c=00000009 @30=00000fa9 @38=ffffffff @3c=000005dc @48=ffffffff'
+rg_dns='rg rtk_rg_gatewayServicePortRegister_add @0=00000001 @4=00350000 @8=00000001'
+rg_ntp='rg rtk_rg_gatewayServicePortRegister_add @0=00000001 @4=007b0000 @8=00000001'
+# Init_rg_api's control-packet ACLs that odi adds (boot.c), each
+# action QoS (3), weight 400: priority 7 (qos 0x80) or share meter 14
+# (qos 0x20); ports 0x1 LAN, 0x4 PON, 0x8 CPU
+a='rg rtk_rg_aclFilterAndQos_add'
+q7='@154=00000003 @158=00000080 @160=00000007'
+qm='@154=00000003 @158=00000020 @160=0e000000'
+arp='@4=00000089 @c=00000190 @10=00000001 @34=00000806'
+acl_me="$a $arp @68=000002aa @6c=bbccdd01 @118=0000ffff @11c=ffffffff @124=0000ffff $q7"
+acl_bc="$a $arp @68=0000ffff @6c=ffffffff @118=0000ffff @11c=ffffffff @124=0000ffff $q7"
+acl_dhcp="$a @0=00000040 @4=00008401 @c=00000190 @10=00000005 @c4=00430044 @10c=00010000 $q7"
+d6='@0=00000080 @4=00018009 @c=00000190 @10=00000005 @34=000086dd'
+acl_6c="@c0=02230223 @c4=02220222 @10c=00000001"
+acl_6s="@c0=02220222 @c4=02230223 @10c=00000001"
+acl_sn="$a @0=00000190 @4=00000001 @c=00000190 @10=00000004 @f4=0000ff02 @100=0001ff00 @10c=00000001 @140=ffffffff @144=ffffffff @148=ffffffff @14c=ff000000 $q7"
+acl_all="$a @0=00000190 @4=00000001 @c=00000190 @10=00000004 @f4=0000ff02 @104=00010000 @10c=00000001 @140=ffffffff @144=ffffffff @148=ffffffff @14c=ffffffff $q7"
+acl_pd="$a @4=00000009 @c=00000190 @10=00000005 @34=00008863 @124=0000ffff $q7"
+acl_ps="$a @0=000000c0 @4=00000009 @c=00000190 @10=00000005 @34=00008864 @124=0000ffff $q7"
+acl_cpu="$a @4=00000009 @c=00000190 @10=00000008 @34=00000806 @124=0000ffff $q7"
+acls="$acl_me,$acl_bc,$acl_dhcp,set 13253 len 12,rg rtk_rg_shareMeter_set 14 80 1,$a $d6 $acl_6c $qm,$a $d6 $acl_6s $qm,$a $d6 $acl_6c $q7,$a $d6 $acl_6s $q7,$acl_sn,$acl_all,$acl_pd,$acl_ps,$acl_cpu"
+has "^$rg_init\$" "$T/log"
+has "^$rg_lan\$" "$T/log"
+has 'RG LAN interface 0: 192.168.1.1/24, vlan 4009, untagged on the host port' "$T/out"
+# stock's order: flood2CPU, initParam_set, port range, proc_to_pipe,
+# storm control, the ACLs (the meter before the DHCPv6 ones), omcidrv,
+# pf_rg; then br0, dev_port_mapping, the LAN interface, the gateway
+# service ports, the address
+order=$(grep -E '^(write /proc/rg/|rg |set 12727 |set 13253 |insmod |bridge |write /proc/rtl8686gmac|mgmt )' "$T/log" |
+	sed 's/^set 12727 .*/storm/; s/^mgmt .*/mgmt/' | uniq | tr '\n' ,)
+want="write /proc/rg/layer2LookupMissFlood2CPU 1,$rg_init,write /proc/rg/port_range_used_by_ps 10000 12000,write /proc/rg/proc_to_pipe 1,storm,$acls,insmod /lib/modules/omcidrv.ko,insmod /lib/modules/pf_rg.ko,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01,write /proc/rtl8686gmac/dev_port_mapping 0 eth0.2,$rg_lan,$rg_dns,$rg_ntp,mgmt,"
+if [ "$order" = "$want" ]; then ok; else bad "RG order: $order"; fi
 has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p pl&m -l user1 .*-iot_vid 100 ' "$T/log"
 has 'omci_app started' "$T/out"
 has 'done, 0 failures' "$T/out"
@@ -614,6 +654,8 @@ has '^4$' "$T/cfg/odi.boots"
 has '3 boots in a row' "$T/run/safe-mode"
 has '<2>odi init:   SAFE MODE: 3 boots' "$T/run/dev-kmsg"
 lacks '10.9.9.9' "$T/run/applied.toml"
+has 'RG LAN interface 0: 192.168.1.1/24, vlan 4009, untagged' "$T/out"
+has '^rg rtk_rg_initParam_set @0=70000000 ' "$T/log"
 has '192.0.2.7' "$T/run/applied.toml"
 lacks 'ABCD12345678' "$T/run/applied.toml"
 has '10.9.9.9' "$T/cfg/odi.toml"
@@ -733,6 +775,31 @@ has 'odi config confirm' "$T/out"
 has '10.1.1.1' "$T/run/applied.toml"
 run 0 config rollback
 
+# -- management.vlan: the interface on that VLAN, tagged on the host port;
+# each extra address its own untagged subnet on 4009
+reboot
+printf '[identity]\ngpon_sn = "ABCD12345678"\nmac = "02:00:00:00:00:01"\nmac_key = "%064d"\n[management]\naddress = "10.1.1.1/24"\nvlan = 100\nextra_addresses = ["192.168.100.1/24", "172.16.0.1/12"]\n' 0 >"$T/cfg/odi.toml"
+run 0 init
+has 'mgmt 10.1.1.1/24 vlan 100' "$T/log"
+order=$(grep '^rg rtk_rg_lanInterface_add' "$T/log" | tr '\n' ,)
+want="rg rtk_rg_lanInterface_add @0=00000002 @4=02000000 @8=00010000 @c=0a010101 @10=ffffff00 @28=00000019 @30=00000064 @38=ffffffff @3c=000005dc @48=ffffffff,"
+want="${want}rg rtk_rg_lanInterface_add @0=00000002 @4=02000000 @8=00010000 @c=c0a86401 @10=ffffff00 @28=00000019 @2c=00000009 @30=00000fa9 @38=ffffffff @3c=000005dc @48=ffffffff,"
+want="${want}rg rtk_rg_lanInterface_add @0=00000002 @4=02000000 @8=00010000 @c=ac100001 @10=fff00000 @28=00000019 @2c=00000009 @30=00000fa9 @38=ffffffff @3c=000005dc @48=ffffffff,"
+if [ "$order" = "$want" ]; then ok; else bad "RG LAN interfaces: $order"; fi
+has 'RG LAN interface 0: 10.1.1.1/24, vlan 100, tagged on the host port' "$T/out"
+has 'RG LAN interface 2: 172.16.0.1/12, vlan 4009, untagged' "$T/out"
+
+# -- a failing RG call is reported, the rest still runs, init exits 1
+for call in rtk_rg_initParam_set rtk_rg_aclFilterAndQos_add rtk_rg_shareMeter_set rtk_rg_lanInterface_add rtk_rg_gatewayServicePortRegister_add; do
+	reboot
+	FAKE_RG_FAIL=$call run 1 init
+	has "$call.* failed: RT_ERR" "$T/out"
+	has 'insmod /lib/modules/pf_rg.ko' "$T/log"
+	has 'mgmt 10.1.1.1/24' "$T/log"
+	has 'omci_app started' "$T/out"
+done
+rm -f "$T/cfg/odi.toml"
+
 # -- a laser pin write that fails is critical: console, kernel log, exit 1
 reboot
 FAKE_GPIO_FAIL=1 run 1 init
@@ -741,12 +808,16 @@ has 'CRIT: rtk_gpio_databit_set pin 13' "$T/out"
 has 'write /dev/kmsg <2>odi: rtk_gpio_databit_set pin 13' "$T/log"
 
 # -- a PON LED spec write that fails is logged and counted; the laser
-# pins still follow, as in stock
+# pins still follow, as in stock (with a serial, so omci_app starts and
+# the LED write is the only failure)
 reboot
+printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
 FAKE_LED_FAIL=1 run 1 init
+has 'omci_app started' "$T/out"
 has 'rtk_pon_led_SpecType_set 0 failed: RT_ERR 0x3' "$T/out"
 has 'done, 1 failure$' "$T/out"
 has 'gpio pin 13 databit 0' "$T/log"
+rm -f "$T/cfg/odi.toml"
 
 echo "boot: $n checks, $fails failed"
 [ "$fails" = 0 ]

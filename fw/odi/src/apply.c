@@ -431,12 +431,7 @@ int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw
 	}
 	fprintf(out, "  management %s on br0%s%.0d\n", cfg_str(to, K("management.address")),
 		m.vlan ? "." : "", m.vlan);
-	if (apply_extra_addrs(from, to, hw, out))
-		return -1;
-	/* rtk_rg_lanInterface_add needs the 76-byte struct captured from a
-	 * stock boot ([Verify] in the design); not sent until that is done. */
-	fprintf(out, "  note: the RG LAN interface is not updated (ABI unverified)\n");
-	return 0;
+	return apply_extra_addrs(from, to, hw, out) ? -1 : 0;
 }
 
 int apply_sshkeys(const struct cfg *c, FILE *out)
@@ -561,8 +556,14 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		bad += apply_port(to, &hw->rt, out) != 0;
 	if (HAS(BK_SSHKEYS))
 		bad += apply_sshkeys(to, out) != 0;
-	if (HAS(BK_MGMT))
+	if (HAS(BK_MGMT)) {
 		bad += apply_mgmt(from, to, hw, out) != 0;
+		/* odi init adds the RG LAN interfaces at boot (boot.c); a
+		 * live change does not replace them yet, so RG keeps
+		 * handing the CPU the boot-time addresses only. */
+		fprintf(out, "  note: the RG LAN interface keeps the boot-time management "
+			     "settings until the next boot (Todo)\n");
+	}
 	if (HAS(BK_OMCI))
 		bad += apply_omci(to, hw, out) != 0;
 	if (HAS(BK_DAEMON))

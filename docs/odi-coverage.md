@@ -81,8 +81,9 @@ What a 2C3 build needs beyond the 2IY3 one:
    `europacli` for the first-boot generation, or refuse to boot the PON without
    the calibration files) and load it exactly so. The calibration files are
    per stick and must never be rewritten.
-2. `pf_rtk.ko` instead of `pf_rg.ko`, no `/proc/rg` writes, no RG init
-   replay, and storm control without the `Init_rg_api` defaults.
+2. `pf_rtk.ko` instead of `pf_rg.ko`, no `/proc/rg` writes, no RG init,
+   LAN interface or gateway service ports, and storm control without the
+   `Init_rg_api` defaults.
 3. No `igmpd` (IGMP snooping is dropped with IPTV, see Decisions).
 4. Its feature plugin set differs (`bdp_00000100.so`, `rdp_00000004.so` added,
    `me_00001000.so` absent); two OMCI ME plugins (`mib_FHOnu.so`,

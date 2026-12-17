@@ -658,6 +658,210 @@ static int buf_is(const uint8_t *buf, unsigned len, const struct word *w, int n)
 		CHECK(buf_is(buf, rt_calls[call].len, w_, (int)(sizeof(w_) / sizeof(w_[0])))); \
 	} while (0)
 
+/* A transport that records the last call and answers the RG index. */
+static struct {
+	int opt, gets, sets;
+	unsigned len;
+	uint8_t in[RT_BUF_MAX];
+} rgio;
+
+static int rgio_get(void *ctx, int opt, void *buf, unsigned len)
+{
+	(void)ctx;
+	rgio.gets++;
+	rgio.opt = opt;
+	rgio.len = len;
+	memcpy(rgio.in, buf, len);
+	if (opt == 13220) /* librtk hands the index back from @0x48 */
+		rt_put32((uint8_t *)buf + 0x48, 5);
+	return 0;
+}
+
+static int rgio_set(void *ctx, int opt, const void *buf, unsigned len)
+{
+	(void)ctx;
+	(void)opt;
+	(void)buf;
+	(void)len;
+	rgio.sets++;
+	return 0;
+}
+
+/* struct rt_rg_lan has padding after gmac: compare field by field. */
+static int rg_lan_eq(const struct rt_rg_lan *a, const struct rt_rg_lan *b)
+{
+	return a->ip_version == b->ip_version && !memcmp(a->gmac, b->gmac, 6) && a->ip == b->ip &&
+	       a->mask == b->mask && !memcmp(a->ipv6, b->ipv6, 16) &&
+	       a->ipv6_prefix == b->ipv6_prefix && a->port_mask == b->port_mask &&
+	       a->untag_mask == b->untag_mask && a->vlan == b->vlan &&
+	       a->vlan_pri_enable == b->vlan_pri_enable && a->vlan_pri == b->vlan_pri &&
+	       a->mtu == b->mtu && a->ivl == b->ivl && a->replace_subnet == b->replace_subnet;
+}
+
+/* The RG calls odi init makes, against libmib's Init_rg_api,
+ * Init_RG_ELan and RTK_RG_gatewayService_add and the librtk wrappers
+ * (2IY3): rtdrv.c and boot.c give the addresses. */
+static void test_rtdrv_rg(void)
+{
+	static const struct rt_rg_init stock = { 1, 1, 1, 0, 4001, 4002, 4000, 4005, 4012 };
+	static const uint8_t mac[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x01 };
+	struct rtio_rw io = { { NULL, rgio_get }, rgio_set };
+	uint8_t b[RT_BUF_MAX];
+	struct rt_rg_init ri;
+	struct rt_rg_lan l, l2;
+
+	/* every rtk_rg_* call is a getsockopt in and out ('r') */
+	CHECK(rt_calls[RT_RG_INIT_SET].opt == 13219 && rt_calls[RT_RG_INIT_SET].len == 156 &&
+	      rt_calls[RT_RG_INIT_SET].dir == 'r');
+	CHECK(rt_calls[RT_RG_LAN_ADD].opt == 13220 && rt_calls[RT_RG_LAN_ADD].len == 76 &&
+	      rt_calls[RT_RG_LAN_ADD].dir == 'r');
+	CHECK(rt_calls[RT_RG_GWSVC_ADD].opt == 13308 && rt_calls[RT_RG_GWSVC_ADD].len == 16 &&
+	      rt_calls[RT_RG_GWSVC_ADD].dir == 'r');
+	CHECK(RT_RG_LAN_CONF == 72 && RT_RG_INTF_LANCONF == 0x24);
+
+	/* initParam: word 0 is igmpSnooping 31:30, macBasedTag 29,
+	 * wanPortGponMode 28, ivlMulticast 27; then the five VLANs */
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_init(b, &stock);
+	BUF_IS(b, RT_RG_INIT_SET, { 0, 0x70000000 }, { 4, 4001 }, { 8, 4002 }, { 0xc, 4000 },
+	       { 0x10, 4005 }, { 0x14, 4012 });
+	{
+		static const struct rt_rg_init all = { 3, 1, 1, 1, 1, 2, 3, 4, 5 };
+
+		rt_enc_rg_init(b, &all);
+		BUF_IS(b, RT_RG_INIT_SET, { 0, 0xf8000000 }, { 4, 1 }, { 8, 2 }, { 0xc, 3 },
+		       { 0x10, 4 }, { 0x14, 5 });
+		rt_dec_rg_init(b, &ri);
+		CHECK(!memcmp(&ri, &all, sizeof(ri)));
+	}
+	rt_enc_rg_init(b, &stock);
+	rt_dec_rg_init(b, &ri);
+	CHECK(!memcmp(&ri, &stock, sizeof(ri)));
+
+	/* lanIntfConf: 72 bytes, the index @0x48 */
+	memset(&l, 0, sizeof(l));
+	l.ip_version = 2;
+	memcpy(l.gmac, mac, 6);
+	l.ip = 0xc0a80101;
+	l.mask = 0xffffff00;
+	l.port_mask = 0x19;
+	l.untag_mask = 0x01;
+	l.vlan = 4009;
+	l.vlan_pri = -1;
+	l.mtu = 1500;
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_lan(b, &l, -1);
+	BUF_IS(b, RT_RG_LAN_ADD, { 0, 2 }, { 4, 0x02aabbcc }, { 8, 0xdd010000 },
+	       { 0xc, 0xc0a80101 }, { 0x10, 0xffffff00 }, { 0x28, 0x19 }, { 0x2c, 1 },
+	       { 0x30, 4009 }, { 0x38, 0xffffffff }, { 0x3c, 1500 }, { 0x48, 0xffffffff });
+	rt_dec_rg_lan(b, &l2);
+	CHECK(rg_lan_eq(&l, &l2) && rt_dec_rg_lan_idx(b) == -1);
+	/* the fields stock leaves 0, each at its own offset */
+	{
+		static const uint8_t v6[16] = { 0x20, 0x01, 0x0d, 0xb8, [15] = 1 };
+
+		memset(&l, 0, sizeof(l));
+		memcpy(l.ipv6, v6, 16);
+		l.ipv6_prefix = 64;
+		l.vlan_pri_enable = 1;
+		l.ivl = 1;
+		l.replace_subnet = 1;
+		rt_enc_rg_lan(b, &l, 3);
+		BUF_IS(b, RT_RG_LAN_ADD, { 0x14, 0x20010db8 }, { 0x20, 1 }, { 0x24, 64 },
+		       { 0x34, 1 }, { 0x40, 1 }, { 0x44, 1 }, { 0x48, 3 });
+		rt_dec_rg_lan(b, &l2);
+		CHECK(rg_lan_eq(&l, &l2) && rt_dec_rg_lan_idx(b) == 3);
+	}
+
+	/* gatewayServicePortRegister: valid @0, u16 port @4, type @8 */
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_gwsvc(b, 53, 1);
+	BUF_IS(b, RT_RG_GWSVC_ADD, { 0, 1 }, { 4, 0x00350000 }, { 8, 1 });
+	rt_enc_rg_gwsvc(b, 0x1234, 2);
+	BUF_IS(b, RT_RG_GWSVC_ADD, { 0, 1 }, { 4, 0x12340000 }, { 8, 2 });
+
+	/* aclFilterAndQos_add: 416 bytes + index @0x1a0 = 424; every field
+	 * at its own offset (the bits are boot.c's to choose) */
+	CHECK(rt_calls[RT_RG_ACL_ADD].opt == 13250 && rt_calls[RT_RG_ACL_ADD].len == 424 &&
+	      rt_calls[RT_RG_ACL_ADD].dir == 'r' && RT_RG_ACL_IDX == 0x1a0);
+	CHECK(rt_calls[RT_RG_METER_SET].opt == 13253 && rt_calls[RT_RG_METER_SET].len == 12 &&
+	      rt_calls[RT_RG_METER_SET].dir == 's');
+	{
+		struct rt_rg_acl a;
+		static const uint8_t m[6] = { 1, 2, 3, 4, 5, 6 }, mm[6] = { 7, 8, 9, 10, 11, 12 };
+		uint8_t v6[16], v6m[16];
+		int i;
+
+		for (i = 0; i < 16; i++) {
+			v6[i] = (uint8_t)(0x10 + i);
+			v6m[i] = (uint8_t)(0x30 + i);
+		}
+		memset(&a, 0, sizeof(a));
+		a.fields_hi = 0x11111111;
+		a.fields_lo = 0x22222222;
+		a.weight = 400;
+		a.port_mask = 5;
+		a.ethertype = 0x86dd;
+		memcpy(a.dmac, m, 6);
+		a.sport_lo = 0x0102;
+		a.sport_hi = 0x0304;
+		a.dport_lo = 0x0506;
+		a.dport_hi = 0x0708;
+		memcpy(a.dip6, v6, 16);
+		a.ipv4_tagif = 0x0a0b;
+		a.ipv6_tagif = 0x0c0d;
+		memcpy(a.dmac_mask, mm, 6);
+		a.ethertype_mask = 0xffff;
+		memcpy(a.dip6_mask, v6m, 16);
+		a.action = 3;
+		a.qos_actions = 0xa0;
+		a.share_meter = 14;
+		a.priority = 7;
+		memset(b, 0xee, sizeof(b));
+		rt_enc_rg_acl(b, &a);
+		/* dmac @0x6a..0x6f, dip6 @0xf6..0x105, dmac mask @0x11a..0x11f */
+		BUF_IS(b, RT_RG_ACL_ADD, { 0, 0x11111111 }, { 4, 0x22222222 }, { 0xc, 400 },
+		       { 0x10, 5 }, { 0x34, 0x86dd }, { 0x68, 0x0102 }, { 0x6c, 0x03040506 },
+		       { 0xc0, 0x01020304 }, { 0xc4, 0x05060708 }, { 0xf4, 0x1011 },
+		       { 0xf8, 0x12131415 }, { 0xfc, 0x16171819 }, { 0x100, 0x1a1b1c1d },
+		       { 0x104, 0x1e1f0000 }, { 0x10c, 0x0a0b0c0d }, { 0x118, 0x0708 },
+		       { 0x11c, 0x090a0b0c }, { 0x124, 0xffff }, { 0x140, 0x30313233 },
+		       { 0x144, 0x34353637 }, { 0x148, 0x38393a3b }, { 0x14c, 0x3c3d3e3f },
+		       { 0x154, 3 }, { 0x158, 0xa0 }, { 0x160, 0x0e000007 });
+	}
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_meter(b, 14, 80, 1);
+	BUF_IS(b, RT_RG_METER_SET, { 0, 14 }, { 4, 80 }, { 8, 1 });
+
+	/* intfInfo_find: the index in and out @0x188 */
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_intf_find(b, 2);
+	BUF_IS(b, RT_RG_INTF_FIND, { 0x188, 2 });
+	rt_put32(b + 0x188, 0xffffffff);
+	CHECK(rt_dec_rg_intf_idx(b) == -1);
+
+	/* an 'r' call goes out as a getsockopt with the whole struct and
+	 * comes back with it; the get and set paths refuse it, and it
+	 * refuses a get or a set */
+	memset(&rgio, 0, sizeof(rgio));
+	rt_enc_rg_lan(b, &l, -1);
+	CHECK(rt_do_rg(&io, RT_RG_LAN_ADD, b) == 0);
+	CHECK(rgio.gets == 1 && rgio.sets == 0 && rgio.opt == 13220 && rgio.len == 76);
+	CHECK(rt_be32(rgio.in + 0x48) == 0xffffffff && rt_be32(rgio.in + 0x44) == 1);
+	CHECK(rt_dec_rg_lan_idx(b) == 5);
+	rt_enc_rg_init(b, &stock);
+	CHECK(rt_do_rg(&io, RT_RG_INIT_SET, b) == 0 && rgio.opt == 13219 && rgio.len == 156);
+	CHECK(rt_be32(rgio.in) == 0x70000000);
+	rt_enc_rg_gwsvc(b, 123, 1);
+	CHECK(rt_do_rg(&io, RT_RG_GWSVC_ADD, b) == 0 && rgio.opt == 13308 && rgio.len == 16);
+	CHECK(rgio.gets == 3);
+	CHECK(rt_do_get(&io.ro, RT_RG_LAN_ADD, b) == -22);
+	CHECK(rt_do_set(&io, RT_RG_INIT_SET, b) == -22);
+	CHECK(rt_do_rg(&io, RT_RG_INIT_GET, b) == -22);
+	CHECK(rt_do_rg(&io, RT_STORM_EN_SET, b) == -22);
+	CHECK(rgio.gets == 3 && rgio.sets == 0);
+}
+
 static void test_rtdrv(void)
 {
 	uint8_t b[RT_BUF_MAX], en[RT_STORM_NTYPES];
@@ -762,6 +966,7 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_PON_LED_SET, { 0, 0 });
 	rt_enc_pon_led_set(b, 5);
 	BUF_IS(b, RT_PON_LED_SET, { 0, 5 });
+	test_rtdrv_rg();
 	memset(b, 0, sizeof(b));
 	rt_put32(b + 0x38, 3000);
 	rt_put32(b + 0x2c, 64);
