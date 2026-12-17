@@ -497,8 +497,9 @@ In order:
     stick](#trial-guard-and-watchdog)).
 14. **Daemons** (`inittab`). `odi daemon` and `odi sshd` are respawned by
     init: the log ring and remote syslog, NTP, the PON link watch with the
-    CDR reset, storm-control re-assertion after OMCI provisioning (the Calix
-    case, [calix-axos.md](calix-axos.md)), the `apply --confirm` deadline,
+    CDR reset, the management trap and storm-control re-assertion after OMCI
+    provisioning (the Calix case, [calix-axos.md](calix-axos.md)), the
+    `apply --confirm` deadline,
     restarting `omci_app` if it dies; dropbear in the foreground, key-only.
 15. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
     (decided: physical access to the serial pins is already full control).
@@ -608,6 +609,45 @@ the LAN interface, as `startup`'s `RTK_RG_gatewayService_add`. Stock
 registers 53, 123, 5060 and 67; `odi` registers 53 (DNS) and 123 (NTP), the
 two its clients use: it runs no SIP and no DHCP.
 
+**The management trap** (not in stock: the bridge-mode fix for a Calix
+line, [calix-axos.md](calix-axos.md#dfp-34x-2iy3)). In bridge mode `pf_rg`'s
+`omci_MaintainVlanTable` (`pf_rtl96xx_ActiveBdgConn` +0x164, only in
+bridge or hybrid mode, on every bridge connection change) moves the LAN
+port's untagged ingress out of VLAN 4009: the port's PVID becomes the CPU
+port's or the service VLAN's. br0's MAC is then no longer a known L2
+address for frames from the host, so they count as unknown unicast. On a
+Calix line the OLT's `Dot1RateLimiter` becomes 0-kbps unknown-unicast and
+broadcast meters on that port (`pf_rtl96xx_SetDot1RateLimiter`, the
+TrafficDescriptor's CIR, 0 on Calix). Every frame to the stick is then
+dropped, 3–8 s after the PON comes up. The 2C3 keeps management because its
+`pf_rtk` pins br0's MAC with a static L2 entry on the CPU port.
+
+`odi init` adds one ACL right after the gateway service ports:
+
+- `rtk_rg_aclFilterAndQos_add`, filter: ingress port mask 0x1 (the LAN
+  port) and the destination MAC = br0's MAC (mask ff:ff:ff:ff:ff:ff).
+- Weight 500, above the control-packet rules' 400.
+- Action 4, trap to the protocol stack.
+
+That sends frames to the stick to the CPU whatever the VLAN or the meter.
+`odi daemon` walks RG's ACL table every 10 s with
+`rtk_rg_aclFilterAndQos_find` (get 13251, 424 bytes, the index in and out
+@0x1a0; it answers the rule at that index or the next one). If the rule is
+missing, for example after an OMCI connection change, the daemon adds it
+again. After three checks in a row that don't find it, it stops checking
+and says so, so a table that can't hold the rule doesn't get a new copy
+every 10 s.
+
+Which action reaches Linux, 4 or the plain trap 2, only a stick can show.
+The debug build reads it from `/var/config/odi-debug/trap-action`, which
+holds `2`, `4` or `off` (no rule, no check). Without that file, and in
+every normal build, the action is 4.
+
+ARP stays out of the trap. The router's ARP request for the stick is a
+broadcast and still meets the 0-kbps broadcast meter, so on a Calix line
+the router needs a static ARP entry for the stick
+([calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
+
 A call that fails is reported on the console with the SDK's code, the rest
 of `odi init` still runs, and it exits non-zero; if management is then
 unreachable, the boot is not healthy and counts towards [safe
@@ -707,7 +747,8 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
-| 10 s | storm-control port enables differ from the config → re-asserted (`switch.enforce_storm_control`) |
+| 10 s | the [management trap](#rg-init-and-the-lan-interface) missing from RG's ACL table → added again; after 3 checks in a row without it, no longer checked |
+| 10 s | storm control differs from the config → re-asserted (`switch.enforce_storm_control`). It compares each port/type enable, the meter index of each enabled one, the per-type global enables, and each meter's rate and mode. Calix's `Dot1RateLimiter` can change any of these: an RG share meter at 0 kbps on the LAN port |
 | 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
 | 60 s | the fake-hwclock: the clock saved if a day has passed ([No RTC](#no-rtc-what-the-clock-says)) |
 | 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to the log and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
@@ -1637,6 +1678,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | Squashfs block cache share of the slab (1 MiB SSH image vs 256 KiB stock) | `grep -E 'MemFree\|Slab\|SUnreclaim' /proc/meminfo; cat /proc/slabinfo` on each bank |
 | RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
 | `odi init`'s RG init and LAN interfaces match stock's ([RG init](#rg-init-and-the-lan-interface)) | the `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` blocks of `odi probe` on the stock bank and on the `odi` bank, compared ([Testing on a stick](#testing-on-a-stick)) |
+| The management trap keeps the stick reachable in bridge mode on a Calix line, and which action does it (4, trap to the protocol stack, or 2) ([RG init](#rg-init-and-the-lan-interface)) | a debug image with `odi-debug/trap-action` at `4`, then `2`. Each time, start with the fibre out and the router's static ARP entry in place. Ping the stick through the PON coming up, and `odi log \| grep 'management trap'` afterwards |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |

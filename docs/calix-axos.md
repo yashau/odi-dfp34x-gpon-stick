@@ -141,28 +141,74 @@ reboot
 upstream. On the router, run the WAN client (PPPoE, DHCP, ...) directly on the
 interface facing the stick, with no VLAN interface.
 
-## DFP-34X-2IY3 (untested)
+## DFP-34X-2IY3
 
-Not yet tried on a Calix line. What carries over, judging from the 2C3 and the
-2IY3 on a Huawei OLT:
+What carries over from the 2C3, and what the 2IY3 on a Huawei OLT showed:
 
 - `DEVICE_TYPE 0` (bridge), as on any OLT.
 - VLAN: PVID mode with the PON-side VLAN and an untagged router, as above. The
   2IY3 uses the same mode on Huawei.
 - `OMCI_FAKE_OK=1` is already the 2IY3 default.
-- Storm control: the 2IY3's OMCI driver handles `Dot1RateLimiter`, so expect
-  the same 0 kbps meters on port 0, and the same `diag storm-control set`
-  commands to clear them.
 
-Two differences:
+**Stock firmware loses management in bridge mode.** On a Calix line (2026-12-18),
+stock `V1.1.4-250620` with `DEVICE_TYPE 0` answered on its management address
+with the fibre out. It went silent 3–8 s after the fibre went in, and sent no
+frames at all on the host link, which stayed up. Router mode (`DEVICE_TYPE 1`)
+on the same line stayed reachable, but passes no traffic. Keep the stock
+fallback bank in router mode on this line.
 
-- The 2IY3 already has broadcast and unknown-unicast storm control enabled on
-  port 0 by default, at meter 15 (1000 packets/s). The 2C3 watchdog disables
-  anything enabled; [examples/calix-axos-2iy3-rc.local](../examples/calix-axos-2iy3-rc.local)
-  only acts when the meter's rate is 0.
-- Stock 2IY3 firmware has no boot hook. The watchdog needs the
-  [SSH firmware](ssh-firmware.md), which adds `rc40`. Leave out the 2C3
-  script's `LAN_SDS_MODE` block: the 2IY3 numbers its modes differently.
+The cause, from the stock binaries (static analysis, not yet proven on a stick):
+
+- In bridge mode only, `pf_rg` rewrites the VLAN table on every bridge
+  connection change (`omci_MaintainVlanTable`). That moves the LAN port's
+  untagged frames out of VLAN 4009, where br0's MAC is known, so frames to the
+  stick count as unknown unicast.
+- The OLT's `Dot1RateLimiter` becomes 0-kbps unknown-unicast and broadcast
+  meters on the LAN port, as on the 2C3. Those drop every frame to the stick,
+  unicast included.
+- The 2C3 keeps unicast because its `pf_rtk` pins br0's MAC with a static L2
+  entry. Its broadcasts are dropped all the same (above).
+
+`odi` does two things about it:
+
+- **The management trap.** An RG ACL sends frames from the LAN port to br0's
+  MAC to the CPU, whatever the VLAN or the meter. `odi init` adds it, and
+  `odi daemon` adds it again within 10 s if OMCI removes it
+  ([custom-firmware.md](custom-firmware.md#rg-init-and-the-lan-interface)).
+- **`switch.enforce_storm_control = true`.** It re-asserts the configured
+  storm control every 10 s when OMCI changes a port's enable, its meter
+  index, or the meter's rate (the 0-kbps meter). That lets the router's
+  broadcasts through again: PPPoE PADI, DHCP and ARP. On `odi` it does the
+  job of the
+  [examples/calix-axos-2iy3-rc.local](../examples/calix-axos-2iy3-rc.local)
+  watchdog.
+
+```sh
+odi set switch.enforce_storm_control true
+odi config apply
+```
+
+**Add a static ARP entry for the stick on the router.** The trap matches
+frames addressed to br0's MAC. The router's ARP request for the stick is a
+broadcast, which the 0-kbps broadcast meter drops for as long as it is in
+place: at least until `enforce_storm_control`'s next pass, and for good with it
+off. Without an ARP entry the router never learns the MAC, and management fails
+even with the trap. On a MikroTik, with the stick's management address and the
+MAC `odi init` logs on its `management trap:` line (br0's MAC, the identity
+MAC):
+
+```
+/ip arp add address=192.168.1.1 mac-address=02:AA:BB:CC:DD:01 interface=sfp1
+```
+
+Use the stick's own address, its own MAC, and your router's interface. Remove
+the entry if the stick's MAC changes.
+
+Still open: whether the trap's action 4 (trap to the protocol stack) or 2 (trap)
+gets the frames to Linux. That is a trial with the debug image
+([custom-firmware.md, Verify on a stick](custom-firmware.md#verify-on-a-stick)).
+Trapping ARP by its target IP, so that no static entry is needed, is a later
+change.
 
 ## Timing
 
