@@ -312,13 +312,14 @@ if [ "$(wc -l <"$T/out")" = 16 ]; then ok; else bad "flash all: $(wc -l <"$T/out
 has '^PORT_REMAPPING=00,01,00,00$' "$T/out"
 run 0 flash get HW_HWVER
 has '^HW_HWVER=RTL960x$' "$T/out"
-# generic mode: versions from the U-Boot env, /etc/version for the unset one
+# generic mode: versions from the U-Boot env; the unset one is stock
+# 2IY3's version, not the image's /etc/version (V2.0.0-odi here)
 run 0 set omci.olt_mode generic
 run 0 config apply --yes
 fl get OMCI_SW_VER1
 has '^OMCI_SW_VER1=V1$' "$T/out"
 fl get OMCI_SW_VER2
-has '^OMCI_SW_VER2=V2.0.0-odi$' "$T/out"
+has '^OMCI_SW_VER2=V1.1.4-250620$' "$T/out"
 
 # -- odi import: into the pending config, for review
 run 0 set identity.gpon_sn ABCD12345678

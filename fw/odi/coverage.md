@@ -146,7 +146,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | uboot-env | running bank (odi system firmware status) | sw_active |
 | both | uboot-env | committed bank; set only by odi system firmware install --commit | sw_commit |
 | both | uboot-env | one-shot trial bank; set only by odi system firmware install | sw_tryactive |
-| both | uboot-env | bank 0 version (OMCI software image ME); writing it for a new bank is a Todo | sw_version0 |
+| both | uboot-env | bank 0 version (OMCI software image ME); left alone (owner): the OLT keeps seeing stock's string; a 0 reads as stock 2IY3's V1.1.4-250620 | sw_version0 |
 | both | uboot-env | as sw_version0 | sw_version1 |
 | both | uboot-env | bank 0 validity (omci_app) | sw_valid0 |
 | both | uboot-env | as sw_valid0 | sw_valid1 |

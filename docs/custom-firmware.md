@@ -370,7 +370,7 @@ resident for it.
 
 | Mode | `OMCI_SW_VER1`, `OMCI_SW_VER2` | `OMCC_VER` |
 |---|---|---|
-| `generic` (0) | U-Boot `sw_version0`, `sw_version1`; a `0` (unset, which `chk_swver.sh` fills in) is `/etc/version` | 0x80 |
+| `generic` (0) | U-Boot `sw_version0`, `sw_version1`; a `0` or unset one is stock 2IY3's `V1.1.4-250620` (what `chk_swver.sh` fills in), never `0` and never odi's version (decision 30) | 0x80 |
 | `huawei` (1) | `V1R007C00S001` both | 0x86 |
 | `zte` (2) | `V1.7.1` both | 0xa0 |
 | `custom` (3) | `V1.7.1` both (editable in stock) | 0x80 |
@@ -459,7 +459,8 @@ In order:
    next; don't start `sfpapp` (in-band LOID and factory-reset commands only).
 7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
-   shim answers `/etc/version` for a `0` instead (generic OLT mode).
+   shim answers stock 2IY3's version, `V1.1.4-250620`, a constant in `odi`,
+   for a `0` instead (generic OLT mode, decision 30).
 8. **RG and OMCI driver.** `/proc/rg/layer2LookupMissFlood2CPU=1`,
    `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`; `insmod
    omcidrv.ko`; `insmod pf_rg.ko`. **Todo**: `rtk_rg_initParam_set` with the
@@ -530,7 +531,7 @@ ttyS0::respawn:-/bin/sh
 | `/bin/dropbear`, `/bin/dropbearkey` | what `odi sshd` and `odi init` run |
 | `/lib/modules/omcidrv.ko`, `pf_rg.ko` | loaded by `odi init` |
 | `/etc/omci_mib.cfg`, `/etc/omci_custom_opt.conf` | copied to `/var/config` by `odi init` |
-| `/etc/version` | the image version (`flash` shim, generic OLT mode) |
+| `/etc/version` | the stock image version (`odi show`, SNMP, metrics) |
 | `/etc/odi/authorized_keys` | baked-in keys |
 | `/.ssh/authorized_keys` | link to `/var/run/odi/authorized_keys` (root's home is `/`) |
 | `/etc/resolv.conf` | link to `/var/run/odi/resolv.conf`, which `odi daemon` writes ([DNS](#dns)) |
@@ -1489,8 +1490,9 @@ guard       armed: reboots in 141 s unless healthy (timeout 180 s)
 
 then `guard       stood down: the boot was healthy`, `guard       stopped:
 committed` or `guard       rebooting: <reason>`.
-**Todo**: `sw_version<bank>` for the new bank (what the OMCI software-image ME
-reports) is not written; see the open questions in the PR.
+`sw_version<bank>` (what the OMCI software-image ME reports in generic
+mode) is left alone: the OLT keeps seeing stock's version string, never
+odi's (decision 30).
 
 The config is shared, so both banks must accept the same `odi.toml`: the
 schema only grows, and unknown keys are kept and reported, not rejected.
@@ -2221,6 +2223,9 @@ Settled for the trial guard, logging and time:
     The 2C3's `startup` does something different (port 2 only, forward or
     drop from its IGMP snooping setting), so the write is the 2IY3's. A
     failed write is an init failure.
+
+Settled by the owner (stock behaviour kept):
+
 29. **`odi init` makes stock's PON LED spec write, with no key.** On both
     sticks stock `startup` calls `startPON` right after `startDaemon` and
     before the laser pins (2IY3 402c98, 2C3 402f70); it reads
@@ -2233,6 +2238,14 @@ Settled for the trial guard, logging and time:
     the same point, after `omci_app`, just before the laser pins.
     `pon.led_spec` stays not offered. Stock prints a failure and carries
     on; in `odi init` it is an init failure.
+30. **The OLT sees stock's software version, never odi's.** `odi system
+    firmware install` leaves U-Boot's `sw_version0/1` alone, and the
+    `flash` shim answers a `0` or unset one (stock `chk_swver.sh` fills
+    both when both are `0`) with stock 2IY3's `V1.1.4-250620`, a constant
+    in `odi`, not the image's `/etc/version`. The ISP's OLT already
+    accepted stock's string; a new one could trip the OLT's version checks
+    or upgrade pushes. `omci.sw_version` overrides it when an ISP needs a
+    specific one.
 
 ## Building
 

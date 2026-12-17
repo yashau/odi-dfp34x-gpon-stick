@@ -1179,33 +1179,39 @@ static void test_versions(void)
 {
 	static const char *const env[2] = { "V9.1", "V9.2" };
 	static const char *const env0[2] = { "0", "0" };
+	static const char *const env1[2] = { "V9.1", NULL };
 	struct omci_vers v;
 	char err[200];
 
 	cfg_init(&c1);
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V9.1");
 	CHECK_STR(v.sw[1], "V9.2");
 	CHECK(v.omcc == 0x80);
-	/* chk_swver.sh: 0 means "the image's /etc/version" */
-	omci_versions(&c1, env0, "R1", &v);
-	CHECK_STR(v.sw[0], "R1");
-	CHECK_STR(v.sw[1], "R1");
-	omci_versions(&c1, NULL, NULL, &v);
-	CHECK_STR(v.sw[0], "");
+	/* both 0 (chk_swver.sh's case), one 0, unset or unreadable: stock
+	 * 2IY3's version, never 0 and never odi's */
+	omci_versions(&c1, env0, &v);
+	CHECK_STR(v.sw[0], "V1.1.4-250620");
+	CHECK_STR(v.sw[1], "V1.1.4-250620");
+	omci_versions(&c1, env1, &v);
+	CHECK_STR(v.sw[0], "V9.1");
+	CHECK_STR(v.sw[1], "V1.1.4-250620");
+	omci_versions(&c1, NULL, &v);
+	CHECK_STR(v.sw[0], "V1.1.4-250620");
+	CHECK_STR(v.sw[1], "V1.1.4-250620");
 
 	set1(&c1, "omci.olt_mode", "huawei", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V1R007C00S001");
 	CHECK_STR(v.sw[1], "V1R007C00S001");
 	CHECK(v.omcc == 0x86);
 	set1(&c1, "omci.olt_mode", "zte", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V1.7.1");
 	CHECK_STR(v.sw[1], "V1.7.1");
 	CHECK(v.omcc == 0xa0);
 	set1(&c1, "omci.olt_mode", "custom", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "V1.7.1");
 	CHECK(v.omcc == 0x80);
 
@@ -1213,12 +1219,12 @@ static void test_versions(void)
 	set1(&c1, "omci.olt_mode", "huawei", err, sizeof(err));
 	CHECK(set2(&c1, "omci.sw_version", "A1", "") == 0);
 	set1(&c1, "omci.omcc_version", "160", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "A1");
 	CHECK_STR(v.sw[1], "V1R007C00S001");
 	CHECK(v.omcc == 160);
 	set1(&c1, "omci.olt_mode", "generic", err, sizeof(err));
-	omci_versions(&c1, env, "R1", &v);
+	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "A1");
 	CHECK_STR(v.sw[1], "V9.2");
 }
@@ -1231,7 +1237,7 @@ static const char *fget(const char *key, const struct cfg *c, const struct xmlva
 	struct omci_vers v;
 	static const char *const env[2] = { "V9.1", "V9.2" };
 
-	omci_versions(c, env, "R1", &v);
+	omci_versions(c, env, &v);
 	if (flash_get(key, c, &v, x, out, sizeof(out)))
 		return "(fail)";
 	return out;
