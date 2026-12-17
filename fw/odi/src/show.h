@@ -33,8 +33,8 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out);
  * comes up, one compact line each: PVIDs (switch and RG) of the LAN and
  * CPU ports, VLAN membership/untag/FID (switch and RG) of VIDs 4009,
  * 4001, 66 and the LAN PVID, the VLAN function, br0's MAC in the L2
- * table, RG storm control and its meters, the RG ACLs and interfaces (a
- * checksum each: their layout is not known). */
+ * table, RG storm control and its meters, the RG interfaces (as LAN
+ * interfaces) and the RG ACLs (a checksum each: layout not known). */
 void probe_bridge(const struct hw_ro *h, FILE *out);
 
 #endif

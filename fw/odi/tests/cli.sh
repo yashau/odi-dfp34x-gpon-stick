@@ -344,6 +344,14 @@ has 'rtk_rg_aclFilterAndQos_find(index 0 @0x1a0)  get opt 13251 len 424: ok' "$T
 has '^bridge capture ' "$T/out"
 has '^vlan 66 member=9 ' "$T/out"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$T/out"
+# RG decoded as odi init sets it (the fake answers stock's values)
+has '^    value igmp_snooping=1 mac_based_tag=1 wan_gpon_mode=1 ivl_multicast=0 (@0x0)$' "$T/out"
+has '^    value fwd_vlan cpu=4001 cpu_svlan=4002 proto_block=4000 bind_internet=4005 bind_other=4012 ' "$T/out"
+has '^    value index=0 as a LAN interface (@0x24..): ip_version=2 mac=00:e0:4c:86:70:01 ip=192.168.1.1 mask=255.255.255.0$' "$T/out"
+has '^    value ports=0x19 untagged=0x9 vlan=4009 pri_enable=0 pri=-1 mtu=1500 ivl=0$' "$T/out"
+# the walk asks for index 1 next and stops at its error
+has 'rtk_rg_intfInfo_find(index 1 @0x188)  get opt 13235 len 396: RT_ERR' "$T/out"
+lacks 'index 2 @0x188' "$T/out"
 run 0 probe -v
 lacks '^set' "$T/log"
 run 0 show counters pon --clear

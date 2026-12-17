@@ -233,6 +233,7 @@ has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$F2"
 has '^l2 br0 vid 1: ' "$F2"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$F2"
 has '^rg-acl 0 sum=' "$F2"
+has '^rg-intf 0 vlan=4009 ports=0x19 ' "$F2"
 c=$(grep -c '^mib lan .* tpD=11$' "$F2")
 if [ "$c" = 61 ]; then ok; else bad "port counters in $c fast snapshots, want 61"; fi
 lacks '^mib pon ' "$F2"

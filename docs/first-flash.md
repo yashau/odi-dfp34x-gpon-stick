@@ -408,8 +408,10 @@ output to a file (names in brackets). Mask identities before sending.
    as in `rootfs.bin.manifest`; `0`; and a log of
    `odi init: <step>` lines ending in `odi init: done, 0 failures`. On the
    first boot the config step says `odi init:   imported N stock settings
-   into /var/config/odi.toml`. Lines marked `(Todo)` or `not updated (ABI
-   unverified)` are known gaps, not failures. The `odi init: laser pins`
+   into /var/config/odi.toml`. Lines marked `(Todo)` are known gaps, not
+   failures. The `odi init: RG and OMCI driver` and `odi init: management`
+   steps show no `failed` line, and the management step names `RG LAN
+   interface 0:` with the management address. The `odi init: laser pins`
    step has no `CRIT:` line under it (decision 17 in custom-firmware.md).
 
 2. Status [`status.txt`]:
@@ -660,8 +662,11 @@ old 'rm -f /var/config/odi.boots /var/config/odi.toml; ls /var/config'
 Keep `odi-debug/` if it is there: the boot numbers carry on, and the ring
 drops the oldest boots by itself.
 
-**Without RG** (only when asked to): `odi init` then leaves `pf_rg.ko` and
-every `/proc/rg` setting alone and loads only `omcidrv.ko`, to tell whether
+**Without RG** (only when asked to): `odi init` then leaves `pf_rg.ko`,
+every `/proc/rg` setting and every RG call alone (`rtk_rg_initParam_set`,
+the control-packet ACLs and their share meter, the RG LAN interface, the
+gateway service ports), keeps br0 for management and loads only
+`omcidrv.ko`, to tell whether
 RG is what breaks the boot. Switch it on from the old firmware before the
 trial, and off again afterwards:
 

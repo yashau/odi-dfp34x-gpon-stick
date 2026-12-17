@@ -175,20 +175,25 @@ c=$(grep -c '^rg-meter 30 rate=2000 ifg=1$' "$T/out")
 if [ "$c" = 1 ]; then ok; else bad "rg-meter 30 printed $c times, want 1"; fi
 has '^rg-acl 0 sum=[0-9a-f]\{8\}$' "$T/out"
 lacks '^rg-acl 1 ' "$T/out"
-has '^rg-intf 0 sum=[0-9a-f]\{8\}$' "$T/out"
+has '^rg-intf 0 vlan=4009 ports=0x19 untag=0x9 ivl=0 ip=192.168.1.1/255.255.255.0 mtu=1500$' "$T/out"
 lacks '^rg-intf 1 ' "$T/out"
 has '^mib pon inU=' "$T/out"
 has '^mib cpu inU=' "$T/out"
 run 2 debug-probe
 run 2 debug-probe other
 
-# -- skip-rg: no /proc/rg writes and no pf_rg.ko, omcidrv still loaded
+# -- skip-rg: no /proc/rg writes, no RG calls (initParam_set, the ACLs and
+# their share meter, the LAN interface, the gateway service ports) and no
+# pf_rg.ko; omcidrv still loaded, br0 still up
 boot
 : >"$D/skip-rg"
 run 0 init
-has 'debug: skip-rg: no /proc/rg writes, no pf_rg.ko' "$D/boot-2.log"
+has 'debug: skip-rg: no /proc/rg writes, no RG calls, no pf_rg.ko' "$D/boot-2.log"
 lacks 'pf_rg.ko' "$T/log"
 lacks '/proc/rg/' "$T/log"
+lacks '^rg ' "$T/log"
+lacks '^set 13253 ' "$T/log"
+has '^bridge br0 eth0.2' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 rm -f "$D/skip-rg"
 
