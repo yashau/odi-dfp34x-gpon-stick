@@ -48,10 +48,9 @@ static long root_file(const char *path, char *buf, unsigned long cap);
  * first). */
 static int rg_fail(int k)
 {
-	static unsigned calls[RT_NCALLS];
 	const char *f = getenv("FAKE_RG_FAIL");
 	size_t len = strlen(rt_calls[k].name);
-	unsigned nth = ++calls[k];
+	unsigned nth = ++fake.rg_calls[k];
 
 	if (!f || strncmp(f, rt_calls[k].name, len))
 		return 0;

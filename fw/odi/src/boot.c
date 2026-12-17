@@ -619,7 +619,8 @@ static int rg_lan_save(const int32_t *idx, int n)
 int rg_lan_set(const struct hw *h, const struct cfg *c, const unsigned char *macp, const char *pfx,
 	       FILE *o)
 {
-	int32_t old[RG_LAN_MAX * 2], now[RG_LAN_MAX * 2];
+	/* now[i] is written before it is read: n counts what is set */
+	int32_t old[RG_LAN_MAX * 2], now[RG_LAN_MAX * 2] = { 0 };
 	uint8_t buf[RT_BUF_MAX];
 	unsigned char mac[6];
 	char e[48];

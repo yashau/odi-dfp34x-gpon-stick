@@ -880,7 +880,7 @@ FAKE_RG_FAIL=rtk_rg_interface_del@1 run 1 config apply --confirm 5m
 has 'rtk_rg_interface_del 2 failed: RT_ERR' "$T/out"
 rg_is "del 2,del 3,del 4,add 0a010301 00000064,add c0a86401 00000fa9,add ac100001 00000fa9,del 2,del 0,del 1,del 2,$old_set" 'failed delete'
 recorded '3,4,5,'
-rm -rf "$R/sys"
+rm -rf "${R:?}/sys"
 
 # -- a failing RG call is reported, the rest still runs, init exits 1
 for call in rtk_rg_initParam_set rtk_rg_aclFilterAndQos_add rtk_rg_shareMeter_set rtk_rg_lanInterface_add rtk_rg_gatewayServicePortRegister_add; do
