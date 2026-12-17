@@ -137,7 +137,15 @@ i=0
 for l in \$(cat "$T/dmesg.n"); do i=\$((i + 1)); echo "[\$i.000000] kernel line \$i"; done
 EOF
 printf '#!/bin/sh\necho "ip $*"\n' > "$T/stub/ip"
-printf '#!/bin/sh\necho "bridge name br0"\n' > "$T/stub/brctl"
+cat > "$T/stub/brctl" <<'EOF'
+#!/bin/sh
+if [ "$1" = showmacs ]; then
+	echo "port no	mac addr		is local?	ageing timer"
+	echo "  1	02:aa:bb:cc:dd:01	yes		   0.00"
+else
+	echo "bridge name br0"
+fi
+EOF
 printf '#!/bin/sh\necho "eth0 Link encap:Ethernet"\n' > "$T/stub/ifconfig"
 printf '#!/bin/sh\necho 42\n' > "$T/stub/pidof"
 chmod 755 "$T/stub/"*
@@ -234,6 +242,7 @@ with=$(awk '/^== \[/ { t = $2; gsub(/[][]/, "", t) } /^rss kB/ && t + 0 <= 180 {
 if [ "$with" = "10.00 70.00 130.00 " ]; then ok; else bad "RSS in the snapshots at $with, want 10, 70 and 130 s"; fi
 has '^rg proc_to_pipe=1 $' "$S2"
 has '^bridge name br0$' "$S2"
+has '^  1	02:aa:bb:cc:dd:01	yes	' "$S2"
 # the state once (it never changes here), ifconfig at the start and at 180 s
 c=$(grep -c '^-- state changed:$' "$S2")
 if [ "$c" = 1 ]; then ok; else bad "state printed $c times, want 1"; fi

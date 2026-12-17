@@ -155,6 +155,9 @@ state() {
 	ip -o addr 2>&1
 	ip neigh 2>&1
 	brctl show 2>&1
+	# br0's MAC needs a "local yes" row: Linux 2.6.30's bridge receives
+	# unicast only for a port's own MAC (odi init sets it on eth0.2)
+	brctl showmacs br0 2>&1
 	if [ -d "$P/rg" ]; then
 		for k in layer2LookupMissFlood2CPU proc_to_pipe port_range_used_by_ps; do
 			echo "rg $k=$(head -c 64 "$P/rg/$k" 2>/dev/null | tr '\n' ' ')"
