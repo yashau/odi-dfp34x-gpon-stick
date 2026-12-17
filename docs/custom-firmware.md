@@ -163,9 +163,10 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_switch_maxPktLenByPort_get/set(port, len)` | get, set | 12127 | 656 | port @0x240, len @0x24c |
 | `rtk_switch_maxPktLenLinkSpeed_set(speed, len)` | set | 12124 | 656 | @0x248, @0x24c; `diag` says "Not support" on this chip, so `odi` uses `ByPort` |
 | `rtk_pon_led_SpecType_set(type)` | set | 13719 | 12 | type @0 |
-| `rtk_rg_initParam_get/set` | get | 13218 / 13219 | 156 | replayed, see below |
-| `rtk_rg_lanInterface_add` | get | 13220 | 76 | interface index returned @0x48 |
-| `rtk_rg_intfInfo_find` | get | 13235 | 396 | index @0x188 |
+| `rtk_rg_initParam_get/set` | get | 13218 / 13219 | 156 | [RG init](#rg-init-and-the-lan-interface) |
+| `rtk_rg_lanInterface_add(&conf, &idx)` | get | 13220 | 76 | the 72-byte `conf`, then the index in and out @0x48 ([RG init](#rg-init-and-the-lan-interface)) |
+| `rtk_rg_intfInfo_find(&info, &idx)` | get | 13235 | 396 | index in and out @0x188; a LAN interface's `conf` @0x24 |
+| `rtk_rg_gatewayServicePortRegister_add(&svc, &idx)` | get | 13308 | 16 | valid @0, port (u16) @4, type @8, index out @0xc |
 | `rtk_port_adminEnable_get(port, &en)` | get | 11442 | 260 | port @0, enable @0x18 |
 | `rtk_port_adminEnable_set(port, en)` | set | 11439 | 260 | port @0, enable @0x18; the [host link drop](#host-link-drop) |
 
@@ -404,9 +405,10 @@ What bypassing loses, and how it's covered:
 | Stock behaviour lost | Covered by |
 |---|---|
 | `checkomci`'s `OMCI_OLT_MODE` → `OMCI_SW_VER1/2` table | `odi` renders the same table (`omci.olt_mode`), overridable per key |
-| `Init_rg_api`: RG init params | **Todo**: replay the 156-byte struct read from a stock boot with `rtk_rg_initParam_get` (`odi probe` dumps it) |
+| `Init_rg_api`: RG init params | `odi init` sets stock's factory values ([RG init](#rg-init-and-the-lan-interface)) |
 | `Init_rg_api`: storm control (last shared meter at 1000 pps, packet mode, unknown unicast, unknown multicast and broadcast on ports 0–2) | `switch.storm_control` |
-| `Init_RG_ELan`: RG LAN interface | **Todo**: `rtk_rg_lanInterface_add`, struct read back from a stock boot with `rtk_rg_intfInfo_find` (`odi probe` dumps it); management is on `br0` only until then |
+| `Init_RG_ELan`: RG LAN interface | `odi init`, one interface per management address ([RG init](#rg-init-and-the-lan-interface)) |
+| `startup`'s gateway service ports (53, 123, 5060, 67) | `odi init`: 53 and 123, the two `odi` uses |
 | `startup`'s bridge, port mapping, `/proc` writes | `odi init` (below) |
 | `pondetect`'s CDR reset | `odi` daemon |
 | Fiber Reset (replug 5–6 times → factory defaults) | gone, deliberately |
@@ -458,20 +460,20 @@ In order:
 7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers `/etc/version` for a `0` instead (generic OLT mode).
-8. **RG and OMCI driver.** `/proc/rg/layer2LookupMissFlood2CPU=1`,
-   `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`; `insmod
-   omcidrv.ko`; `insmod pf_rg.ko`. **Todo**: `rtk_rg_initParam_set` with the
-   struct captured from a stock boot (`odi probe`); skipped, and said so on
-   the console, until then.
+8. **RG and OMCI driver.** In `Init_rg_api`'s order:
+   `/proc/rg/layer2LookupMissFlood2CPU=1`, `rtk_rg_initParam_set`,
+   `port_range_used_by_ps=10000 12000`, `proc_to_pipe=1`, storm control;
+   then `insmod omcidrv.ko`; `insmod pf_rg.ko`
+   ([RG init](#rg-init-and-the-lan-interface)).
 9. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
    stock XML's `ELAN_MAC_ADDR`, else the kernel's), forward delay 0;
-   `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; `management.address`
+   `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; an RG LAN
+   interface for each management address and the gateway service ports
+   ([RG init](#rg-init-and-the-lan-interface)); `management.address`
    on `br0`, or on `br0.<vid>` if `management.vlan` is set, and each of
    `management.extra_addresses` on the untagged alias `br0:<n>`; `0` into
-   `/proc/power_flag`. **Todo**: the RG LAN interface
-   (`rtk_rg_lanInterface_add`) once its layout is verified on a stick
-   (decided: `br0` only for now).
-10. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
+   `/proc/power_flag`.
+10. **Switch.** Frame size: a direct call. **Todo**: IP
    multicast lookup-miss flooding on ports 0 and 2, PON LED spec.
 11. **OMCI.** Write `/var/config/omci_custom_opt.conf` from
    `omci.feature_options` and `/var/config/omci_mib.cfg` as the image's file
@@ -498,6 +500,71 @@ In order:
     restarting `omci_app` if it dies; dropbear in the foreground, key-only.
 15. **Console.** `inittab` respawns a root shell on `ttyS0` with no password
     (decided: physical access to the serial pins is already full control).
+
+### RG init and the LAN interface
+
+RG, the Realtek gateway engine in this kernel, decides what reaches the CPU.
+With no LAN interface it answers ARP for `br0`'s address itself and drops the
+IP traffic to it, so the stick shows a link and nothing more. `odi init`
+makes the three calls stock makes, with stock's values. Every `rtk_rg_*`
+call in `librtk` is a `getsockopt` that carries the whole struct in and
+copies it back (option, length and the copy are the same in all three
+wrappers); `odi` does the same.
+
+**`rtk_rg_initParam_set`** (get 13219, 156 bytes), as `libmib`
+`Init_rg_api` builds it from stock's factory values; the 33 callback
+pointers after the VLANs stay 0:
+
+| Offset | Value | From |
+|---|---|---|
+| @0 | `0x70000000`: bits 31:30 IGMP snooping 1, bit 29 MAC-based tag decision 1, bit 28 GPON WAN 1, bit 27 IVL multicast 0 | `MP_MODE` 4 (& 4), `MAC_BASED_TAG_DECISION` 1, `PON_MODE` 1 |
+| @0x4..@0x14 | 4001, 4002, 4000, 4005, 4012 | `FWD_CPU_VLAN_ID`, `FWD_CPU_SVLAN_ID`, `FWD_PROTO_BLOCK_VLAN_ID`, `FWD_BIND_INTERNET_VLAN_ID`, `FWD_BIND_OTHER_VLAN_ID` |
+
+It runs where `Init_rg_api` runs it: after `layer2LookupMissFlood2CPU`,
+before the port range, `proc_to_pipe`, storm control and the two `insmod`s.
+`Init_rg_api` then adds control-packet ACLs and a loopback-detect queue;
+`odi` doesn't.
+
+**`rtk_rg_lanInterface_add`** (get 13220: the 72-byte `conf` and the index
+@0x48, -1 in, the new index out), as `Init_RG_ELan(0, 0)` builds it:
+
+| Offset | Field | Stock (`Init_RG_ELan`) | `odi` |
+|---|---|---|---|
+| @0 | IP version | `LAN_IP_VERSION1` 2 (v4 and v6) | 2 |
+| @0x4 | MAC (6 bytes) | `ELAN_MAC_ADDR` | `br0`'s MAC |
+| @0xc, @0x10 | IPv4 address, mask | `LAN_IP_ADDR`, `LAN_SUBNET` | the address and its prefix |
+| @0x14, @0x24 | IPv6 address, prefix | `br0`'s, from `getifip6` | 0 (`odi` manages over IPv4 only) |
+| @0x28 | port mask | LAN port (port 0) \| 0x18 = 0x19 | 0x19 |
+| @0x2c | untagged ports | LAN port = 0x01 | 0x01; 0 on `management.vlan` |
+| @0x30 | VLAN | `LAN_VLAN_ID1`, forced to 4009 | 4009; `management.vlan` if set |
+| @0x34, @0x38 | priority enable, priority | 0, -1 | 0, -1 |
+| @0x3c | MTU | 1500 | 1500 |
+| @0x40, @0x44 | IVL, replace subnet | 0, 0 | 0, 0 |
+
+Stock adds one interface, for `LAN_IP_ADDR`. `odi` adds one for
+`management.address` (tagged with `management.vlan` on the host port if
+that is set, else untagged on 4009), then one for each of
+`management.extra_addresses`, untagged on 4009. It runs where stock's
+`startup` runs it: after `br0` gets `eth0.2`, its MAC and
+`dev_port_mapping`, before the address goes on `br0`.
+
+**`rtk_rg_gatewayServicePortRegister_add`** (get 13308: valid 1 @0, the
+port as a 16-bit number @4, type 1 @8, the index out @0xc), right after
+the LAN interface, as `startup`'s `RTK_RG_gatewayService_add`. Stock
+registers 53, 123, 5060 and 67; `odi` registers 53 (DNS) and 123 (NTP), the
+two its clients use: it runs no SIP and no DHCP.
+
+A call that fails is reported on the console with the SDK's code, the rest
+of `odi init` still runs, and it exits non-zero; if management is then
+unreachable, the boot is not healthy and counts towards [safe
+mode](#safe-mode). `odi config apply` of a `management.*` key changes
+`br0` at once but not the RG LAN interfaces, which keep the boot-time
+addresses until the next boot (**Todo**); `odi` says so when it applies.
+
+`odi probe` reads both back (`rtk_rg_initParam_get`, and
+`rtk_rg_intfInfo_find` from index 0 on) and decodes them, so the same lines
+from a stock boot and an `odi` boot can be compared
+([Verify on a stick](#verify-on-a-stick)).
 
 ### odi init and odi daemon
 
@@ -911,9 +978,9 @@ How `odi` implements the model (decisions taken while building it):
   last meter (`deviceInfo_get`'s count − 1), sets the global
   `stormControlEnable` bytes with a read-modify-write, then each port's meter
   index and enable.
-- `management.*` sets `br0`'s VLAN and address. It does **not** update the RG
-  LAN interface (`rtk_rg_lanInterface_add`): decided, `br0` only until its
-  layout is verified on a stick (**Todo**); `odi` says so when it applies.
+- `management.*` sets `br0`'s VLAN and address at once. The RG LAN
+  interfaces `odi init` added keep the boot-time addresses until the next
+  boot (**Todo**: replace them live); `odi` says so when it applies.
 
 The rendered `flash get` answers are exactly the keys listed in
 [the mib store](#the-vendor-mib-store-bypassed); anything else returns the
@@ -953,9 +1020,9 @@ calls above. v1 = exposed in the first release.
 | `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
 | `host.sds_mode` | `LAN_SDS_MODE`; `auto` is stock `boa`'s host search | `/proc/lan_sds/lan_sds_cfg`; `auto`: `odi daemon` with `rtk_port_link_get` | reboot + confirm | yes |
 | `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
-| `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0` (RG LAN interface: Todo) | live + confirm | yes |
-| `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>` | live + confirm | yes |
-| `management.extra_addresses` | `LAN_IP_ADDR2`, `LAN_SUBNET2` (`LAN_ENABLE_IP2`) | untagged aliases `br0:0`..`br0:3` | live + confirm | yes |
+| `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0`; RG LAN interface at boot | live + confirm | yes |
+| `management.vlan` | `LAN_VLAN_ID1` | `br0.<vid>`; the RG LAN interface's VLAN at boot | live + confirm | yes |
+| `management.extra_addresses` | `LAN_IP_ADDR2`, `LAN_SUBNET2` (`LAN_ENABLE_IP2`) | untagged aliases `br0:0`..`br0:3`; an RG LAN interface each at boot | live + confirm | yes |
 | `management.dns` | — | odi's DNS client, `/etc/resolv.conf` | live | yes |
 | `log.ring_kb`, `targets`, `format`, `level`, `hostname` | (`syslogd -C64`) | `odi daemon` | live | yes |
 | `ntp.servers`, `interval`, `step_ms` | `NTP_*` (stock never ran it on this image) | `odi daemon` | live | yes |
@@ -1501,7 +1568,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | How much RAM the dropped daemons really use | `for p in $(pidof configd systemd boa udhcpd dnsmasq spppd sfpapp pondetect inetd omci_app); do grep -E 'Name\|VmRSS\|VmData' /proc/$p/status; done` |
 | Squashfs block cache share of the slab (1 MiB SSH image vs 256 KiB stock) | `grep -E 'MemFree\|Slab\|SUnreclaim' /proc/meminfo; cat /proc/slabinfo` on each bank |
 | RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
-| RG init parameters and LAN interface can be captured and replayed (Todo for `odi init`) | the `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` blocks of `odi probe` on the stock bank, compared across two boots. These are the only RG calls `odi` makes: `librtk` issues every `rtk_rg_*` call as a `getsockopt`, the mutating ones too (`rtk_rg_lanInterface_add` is get 13220), so the direction says nothing about safety |
+| `odi init`'s RG init and LAN interfaces match stock's ([RG init](#rg-init-and-the-lan-interface)) | the `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` blocks of `odi probe` on the stock bank and on the `odi` bank, compared ([Testing on a stick](#testing-on-a-stick)) |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
@@ -1587,6 +1654,8 @@ what `odi` decodes.
 | `shareMeter_get`, `shareMeterMode_get` | `diag meter get entry <N>` | same rate and unit for the meter shown |
 | `stormControlEnable_get` | `diag storm-control get broadcast` and the other types | each type's enable bit matches |
 | `stormControlPortEnable_get`, `MeterIdx_get` | `diag storm-control get <type> port 0` | same enable state and meter index |
+| `rg_initParam_get` | — (run `odi probe` on both banks) | on stock and on `odi`: `igmp_snooping=1 mac_based_tag=1 wan_gpon_mode=1 ivl_multicast=0`, `fwd_vlan cpu=4001 cpu_svlan=4002 proto_block=4000 bind_internet=4005 bind_other=4012`, and no other nonzero word in `raw` |
+| `rg_intfInfo_find` | — (run `odi probe` on both banks) | on stock, index 0 is `ip_version=2`, the `ELAN_MAC_ADDR`, `LAN_IP_ADDR`/`LAN_SUBNET`, `ports=0x19 untagged=0x1 vlan=4009 pri=-1 mtu=1500`; on `odi` with the same address the same, except the IPv6 words at @0x38..@0x48 of `raw` (0 on `odi`). With `management.vlan` or `extra_addresses`, one block per address as in [RG init](#rg-init-and-the-lan-interface) |
 | U-Boot environment | `nv getenv sw_active`; `nv getenv sw_commit` | the same two values `odi` printed |
 
 **What a mismatch means.** Write down the block, its `raw` line and `diag`'s
@@ -2050,8 +2119,12 @@ the router's LAN (with an address free there, e.g. `<router-lan>.250/24`).
 
 **1. Set.** `odi set management.extra_addresses <router-lan>.250/24; odi
 config apply --confirm 5m`. Expected: `ip addr show br0` lists the address
-with the label `br0:0`, and the router's LAN reaches it (`ping`, SSH to
-it). Then `odi config confirm`.
+with the label `br0:0`. Then `odi config confirm`, `odi config save`
+and reboot: RG learns the address at boot only ([RG
+init](#rg-init-and-the-lan-interface)). Expected after the reboot: `odi
+probe` shows an `rtk_rg_intfInfo_find` block for it, and the router's LAN
+reaches it (`ping`, SSH to it). Whether it already answers before the
+reboot is worth noting.
 
 **2. Roll back.** `odi unset management.extra_addresses; odi config apply
 --confirm 2m`, then do not confirm. Expected: the address is gone at once,
@@ -2134,9 +2207,9 @@ Settled by the coordinator (technical):
     `LAN_SDS_MODE` into `auto`: stock `boa` keeps searching from it.
 13. **SerDes modes 2, 5 and 6 stay `mode2`, `mode5`, `mode6`** until a stick
     shows what they do; forced 2.5G (4) is not offered (lockout risk).
-14. **Management is on `br0` only** for now. The RG LAN interface update
-    comes once its layout is verified on a stick (Todo above; `odi probe`
-    captures it).
+14. **The RG LAN interface is set at boot only.** `odi init` adds one per
+    management address; a live `management.*` change reaches `br0` at once
+    and RG at the next boot (Todo above).
 15. **Storm control covers the LAN and PON ports only.**
 16. **`odi system firmware install` takes only images built here, with no
     override.** An image without a valid manifest for this device is refused
