@@ -15,7 +15,7 @@ struct fake {
 		uint8_t buf[RT_BUF_MAX];
 	} sets[FAKE_MAXSETS];
 	int nsets, ngets;
-	char log[FAKE_MAXLOG][256];
+	char log[FAKE_MAXLOG][512];
 	int nlog;
 	int nwrites;    /* every logged call, past the log's end too */
 	int restarts, reboots;

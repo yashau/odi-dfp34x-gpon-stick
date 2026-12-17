@@ -49,7 +49,7 @@ static long root_file(const char *path, char *buf, unsigned long cap);
  * with an RT_ERR code. A LAN interface gets the next index. */
 static int fk_rg(int k, uint8_t *b)
 {
-	char line[200];
+	char line[640];
 	const char *f = getenv("FAKE_RG_FAIL");
 	unsigned o;
 	int n = 0;
@@ -192,7 +192,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(l + 0x0c, 0xc0a80101);
 		rt_put32(l + 0x10, 0xffffff00);
 		rt_put32(l + 0x28, 0x19);
-		rt_put32(l + 0x2c, 0x01);
+		rt_put32(l + 0x2c, 0x09);
 		rt_put32(l + 0x30, 4009);
 		rt_put32(l + 0x38, 0xffffffff);
 		rt_put32(l + 0x3c, 1500);
@@ -302,6 +302,14 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 		if (getenv("FAKE_GPIO_FAIL"))
 			return 3; /* an RT_ERR code */
 	}
+	if (k == RT_RG_METER_SET) { /* the RG meter: $FAKE_RG_FAIL as an 'r' call */
+		const uint8_t *m = buf;
+
+		logf_("rg rtk_rg_shareMeter_set %u %u %u", rt_be32(m), rt_be32(m + 4),
+		      rt_be32(m + 8));
+		if (getenv("FAKE_RG_FAIL") && !strcmp(getenv("FAKE_RG_FAIL"), rt_calls[k].name))
+			return 0x1003;
+	}
 	if (k == RT_L2_LMISS_SET)
 		logf_("lookup-miss port %u type %u action %u", rt_be32((const uint8_t *)buf + 0x34),
 		      rt_be32((const uint8_t *)buf + 0x3c), rt_be32((const uint8_t *)buf + 0x40));
@@ -347,7 +355,8 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 		return r;
 	if (!strcmp(path, "/proc/lan_sds/lan_sds_cfg"))
 		s = "1\n";
-	else if (!strcmp(path, "/sys/class/net/br0/address")) /* the kernel's MAC */
+	else if (!strcmp(path, "/sys/class/net/br0/address") ||
+		 !strcmp(path, "/sys/class/net/eth0/address")) /* the kernel's MAC */
 		s = "00:e0:4c:86:70:01\n";
 	else if (!strcmp(path, "/etc/omci_mib.cfg"))
 		s = "# image omci_mib.cfg\n";
