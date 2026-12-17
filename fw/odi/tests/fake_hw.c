@@ -43,14 +43,30 @@ static void logf_(const char *fmt, ...)
 
 static long root_file(const char *path, char *buf, unsigned long cap);
 
+/* $FAKE_RG_FAIL=<wrapper name> fails every call of that RG wrapper;
+ * <wrapper name>@<n> only its n-th call in this process (1 = the
+ * first). */
+static int rg_fail(int k)
+{
+	static unsigned calls[RT_NCALLS];
+	const char *f = getenv("FAKE_RG_FAIL");
+	size_t len = strlen(rt_calls[k].name);
+	unsigned nth = ++calls[k];
+
+	if (!f || strncmp(f, rt_calls[k].name, len))
+		return 0;
+	if (!f[len])
+		return 1;
+	return f[len] == '@' && str_num(f + len + 1, 0, 1000000) == nth;
+}
+
 /* An RG call that changes state ('r'): recorded like a set, logged as
  * its nonzero big-endian words (every other byte is zero, so the line
- * is the exact buffer). $FAKE_RG_FAIL=<wrapper name> fails that call
- * with an RT_ERR code. A LAN interface gets the next index. */
+ * is the exact buffer). $FAKE_RG_FAIL fails it with an RT_ERR code. A
+ * LAN interface gets the next index. */
 static int fk_rg(int k, uint8_t *b)
 {
 	char line[640];
-	const char *f = getenv("FAKE_RG_FAIL");
 	unsigned o;
 	int n = 0;
 
@@ -65,7 +81,7 @@ static int fk_rg(int k, uint8_t *b)
 			n += snprintf(line + n, sizeof(line) - (size_t)n, " @%x=%08x", o,
 				      rt_be32(b + o));
 	logf_("rg %s%s", rt_calls[k].name, line);
-	if (f && !strcmp(f, rt_calls[k].name))
+	if (rg_fail(k))
 		return 0x1003;
 	if (k == RT_RG_LAN_ADD)
 		rt_put32(b + RT_RG_LAN_CONF, (uint32_t)fake.rg_idx++);
@@ -301,7 +317,8 @@ static int rt_target(int k, const uint8_t *b, char *key, size_t cap)
 	case RT_CDR_RESET:
 	case RT_STAT_RESET:
 	case RT_GPON_DEACT:
-	case RT_GPON_ACT: return 0;
+	case RT_GPON_ACT:
+	case RT_RG_INTF_DEL: return 0; /* like the RG adds: not tracked */
 	case RT_METER_SET:
 	case RT_METER_MODE_SET: snprintf(key, cap, "rt%d idx %u", k, rt_be32(b + 0x1c)); break;
 	case RT_STORM_PORT_SET:
@@ -360,7 +377,12 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 
 		logf_("rg rtk_rg_shareMeter_set %u %u %u", rt_be32(m), rt_be32(m + 4),
 		      rt_be32(m + 8));
-		if (getenv("FAKE_RG_FAIL") && !strcmp(getenv("FAKE_RG_FAIL"), rt_calls[k].name))
+		if (rg_fail(k))
+			return 0x1003;
+	}
+	if (k == RT_RG_INTF_DEL) { /* as an 'r' call: logged, $FAKE_RG_FAIL */
+		logf_("rg rtk_rg_interface_del %d", (int)rt_be32((const uint8_t *)buf));
+		if (rg_fail(k))
 			return 0x1003;
 	}
 	if (k == RT_L2_LMISS_SET)

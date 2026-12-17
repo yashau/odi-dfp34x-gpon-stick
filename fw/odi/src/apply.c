@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "boot.h"
 #include "omci.h"
 #include "util.h"
 
@@ -598,12 +599,14 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 	if (HAS(BK_SSHKEYS))
 		bad += apply_sshkeys(to, out) != 0;
 	if (HAS(BK_MGMT)) {
+		/* the RG LAN interfaces, then br0, as odi init orders them;
+		 * not for management.gateway alone. br0's MAC (identity.mac)
+		 * changes only at a boot, so the management trap stays. */
+		if (!cfg_key_equal(from, to, K("management.address")) ||
+		    !cfg_key_equal(from, to, K("management.vlan")) ||
+		    !cfg_key_equal(from, to, K("management.extra_addresses")))
+			bad += rg_lan_set(hw, to, NULL, "  ", out) != 0;
 		bad += apply_mgmt(from, to, hw, out) != 0;
-		/* odi init adds the RG LAN interfaces at boot (boot.c); a
-		 * live change does not replace them yet, so RG keeps
-		 * handing the CPU the boot-time addresses only. */
-		fprintf(out, "  note: the RG LAN interface keeps the boot-time management "
-			     "settings until the next boot (Todo)\n");
 	}
 	if (HAS(BK_OMCI))
 		bad += apply_omci(to, hw, out) != 0;

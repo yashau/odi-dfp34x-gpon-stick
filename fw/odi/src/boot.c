@@ -537,9 +537,11 @@ static int step_rg_acls(const struct hw *h, FILE *o, const unsigned char *macp)
 #define RG_LAN_PORTS (1u << RT_PORT_LAN)
 #define RG_EXTRA_PORTS 0x18u
 #define RG_UNTAG_PORTS (RG_LAN_PORTS | RG_ACL_CPU)
+/* management.address and up to 4 extra addresses */
+#define RG_LAN_MAX 5
 
-static int rg_lan_add(const struct hw *h, FILE *o, const unsigned char mac[6], const char *cidr,
-		      int vlan)
+static int rg_lan_add(const struct hw *h, FILE *o, const char *pfx, const unsigned char mac[6],
+		      const char *cidr, int vlan, int32_t *idx, int *n)
 {
 	struct rt_rg_lan c;
 	uint8_t buf[RT_BUF_MAX];
@@ -548,7 +550,7 @@ static int rg_lan_add(const struct hw *h, FILE *o, const unsigned char mac[6], c
 	int p, rc;
 
 	if (parse_cidr(cidr, &a, &p)) {
-		fprintf(o, "odi init:   RG LAN interface for %s: not an address; failed\n", cidr);
+		fprintf(o, "%sRG LAN interface for %s: not an address; failed\n", pfx, cidr);
 		return 1;
 	}
 	memset(&c, 0, sizeof(c));
@@ -565,35 +567,91 @@ static int rg_lan_add(const struct hw *h, FILE *o, const unsigned char mac[6], c
 	c.mtu = 1500;
 	rt_enc_rg_lan(buf, &c, -1);
 	if ((rc = rt_do_rg(&h->rt, RT_RG_LAN_ADD, buf))) {
-		fprintf(o, "odi init:   rtk_rg_lanInterface_add %s vlan %u failed: %s\n", cidr,
-			c.vlan, rt_strerr(rc, e, sizeof(e)));
+		fprintf(o, "%srtk_rg_lanInterface_add %s vlan %u failed: %s\n", pfx, cidr, c.vlan,
+			rt_strerr(rc, e, sizeof(e)));
 		return 1;
 	}
-	fprintf(o, "odi init:   RG LAN interface %d: %s, vlan %u, %s\n", rt_dec_rg_lan_idx(buf),
-		cidr, c.vlan, vlan ? "tagged on the host port" : "untagged on the host port");
+	idx[(*n)++] = rt_dec_rg_lan_idx(buf);
+	fprintf(o, "%sRG LAN interface %d: %s, vlan %u, %s\n", pfx, rt_dec_rg_lan_idx(buf), cidr,
+		c.vlan, vlan ? "tagged on the host port" : "untagged on the host port");
 	return 0;
 }
 
-/* Stock startup -> Init_RG_ELan (402420): one interface, LAN_IP_ADDR.
- * odi adds one for every address that must reach the CPU:
- * management.address (tagged on management.vlan if that is set, else
- * untagged), then each of management.extra_addresses, untagged. A
- * second subnet on a VLAN goes in with replace_subnet 0, which diag's
- * help calls "add new subnet". */
-static int step_rg_lan(const struct hw *h, FILE *o, const struct cfg *c, const unsigned char *macp)
+/* The indices in P_RGLAN, one per line (stock: /var/rg_lan_inf_idx). */
+static int rg_lan_load(int32_t *idx, int cap)
 {
-	unsigned char mac[6];
-	int k = K("management.extra_addresses"), fails = 0;
-	unsigned i;
+	char line[32];
+	FILE *f = fopen(odi_path(P_RGLAN), "r");
+	int n = 0;
 
-	if (dev_mac(h, macp, "/sys/class/net/br0/address", mac)) {
-		fprintf(o, "odi init:   br0's MAC unknown: RG LAN interface not added; failed\n");
-		return 1;
+	if (!f)
+		return 0;
+	while (n < cap && fgets(line, sizeof(line), f))
+		if (line[0] >= '0' && line[0] <= '9')
+			idx[n++] = (int32_t)str_num(line, 0, INT32_MAX);
+	fclose(f);
+	return n;
+}
+
+static int rg_lan_save(const int32_t *idx, int n)
+{
+	char t[RG_LAN_MAX * 2 * 12];
+	size_t o = 0;
+	int i;
+
+	if (!n)
+		return unlink(odi_path(P_RGLAN)) < 0 && errno != ENOENT ? -1 : 0;
+	for (i = 0; i < n; i++)
+		o += (size_t)snprintf(t + o, sizeof(t) - o, "%d\n", (int)idx[i]);
+	return atomic_write(odi_path(P_RGLAN), t, o) < 0 ? -1 : 0;
+}
+
+/* Stock startup -> Init_RG_ELan (402420), which first deletes the LAN
+ * interfaces an earlier call added (RG_Del_All_LAN_Interfaces, libmib
+ * 334f0: rtk_rg_interface_del for each index in /var/rg_lan_inf_idx),
+ * then adds one, LAN_IP_ADDR, and records its index. odi does the same
+ * with P_RGLAN, and adds one interface for every address that must
+ * reach the CPU: management.address (tagged on management.vlan if that
+ * is set, else untagged), then each of management.extra_addresses,
+ * untagged. A second subnet on a VLAN goes in with replace_subnet 0,
+ * which diag's help calls "add new subnet". An interface whose delete
+ * fails stays recorded, so the next call tries it again. */
+int rg_lan_set(const struct hw *h, const struct cfg *c, const unsigned char *macp, const char *pfx,
+	       FILE *o)
+{
+	int32_t old[RG_LAN_MAX * 2], now[RG_LAN_MAX * 2];
+	uint8_t buf[RT_BUF_MAX];
+	unsigned char mac[6];
+	char e[48];
+	int k = K("management.extra_addresses"), nold = rg_lan_load(old, RG_LAN_MAX * 2), n = 0;
+	int fails = 0, i, rc;
+	unsigned x;
+
+	for (i = 0; i < nold; i++) {
+		rt_enc_rg_intf_del(buf, old[i]);
+		if ((rc = rt_do_set(&h->rt, RT_RG_INTF_DEL, buf))) {
+			fprintf(o, "%srtk_rg_interface_del %d failed: %s\n", pfx, (int)old[i],
+				rt_strerr(rc, e, sizeof(e)));
+			if (n < RG_LAN_MAX)
+				now[n++] = old[i];
+			fails++;
+		} else {
+			fprintf(o, "%sRG LAN interface %d deleted\n", pfx, (int)old[i]);
+		}
 	}
-	fails += rg_lan_add(h, o, mac, cfg_str(c, K("management.address")),
-			    (int)cfg_int(c, K("management.vlan")));
-	for (i = 0; i < cfg_list_n(c, k); i++)
-		fails += rg_lan_add(h, o, mac, cfg_list_item(c, k, i), 0);
+	if (dev_mac(h, macp, "/sys/class/net/br0/address", mac)) {
+		fprintf(o, "%sbr0's MAC unknown: RG LAN interface not added; failed\n", pfx);
+		fails++;
+	} else {
+		fails += rg_lan_add(h, o, pfx, mac, cfg_str(c, K("management.address")),
+				    (int)cfg_int(c, K("management.vlan")), now, &n);
+		for (x = 0; x < cfg_list_n(c, k); x++)
+			fails += rg_lan_add(h, o, pfx, mac, cfg_list_item(c, k, x), 0, now, &n);
+	}
+	if (rg_lan_save(now, n)) {
+		fprintf(o, "%s%s: %s\n", pfx, odi_path(P_RGLAN), strerror(errno));
+		fails++;
+	}
 	return fails;
 }
 
@@ -832,7 +890,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	} else {
 		fails += wproc(h, o, "/sys/class/net/br0/bridge/forward_delay", "0");
 		fails += wproc(h, o, "/proc/rtl8686gmac/dev_port_mapping", "0 eth0.2");
-		fails += step_rg_lan(h, o, c, macp);
+		fails += rg_lan_set(h, c, macp, "odi init:   ", o);
 		fails += step_rg_gwsvc(h, o);
 		fails += step_mgmt_trap(h, o, macp);
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
