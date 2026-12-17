@@ -13,6 +13,21 @@ WORK=${WORK:-/var/tmp/fw-work} # scratch inside the container
 # setting dropbear was first proven with on the stick.
 RLX_CFLAGS="-march=mips1 -msoft-float -fno-expensive-optimizations"
 
+# Whether a version has the form fw/build.sh stamps when ODI_VERSION is not
+# given: <fw/VERSION>+g<12 hex digits of the commit>, .dirty appended for a
+# dirty tree, or <fw/VERSION>+unknown without git. ODI_VERSION_FROM (git,
+# nogit or env) says how build.sh got it; any other version is accepted.
+# Its variables are prefixed: the scripts sourcing this share its scope.
+version_format_ok() { # <version>
+	_vf_base=$(sed 's/\./\\./g' "$FW/VERSION")
+	case ${ODI_VERSION_FROM:-env} in
+	git) _vf_re="$_vf_base\+g[0-9a-f]{12}(\.dirty)?" ;;
+	nogit) _vf_re="$_vf_base\+unknown" ;;
+	*) return 0 ;;
+	esac
+	printf '%s\n' "$1" | grep -qxE "$_vf_re"
+}
+
 # Version of a package from fw/sources: src_version busybox -> 1.38.0
 src_version() {
 	sed -n "s/^$1-\\([0-9][0-9.]*\\)\\.tar\\.[a-z0-9]* .*/\\1/p" "$FW/sources"

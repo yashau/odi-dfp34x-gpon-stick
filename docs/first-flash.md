@@ -206,7 +206,9 @@ T=60 old '/var/tmp/odi probe' > probe.txt
 T=60 old '/var/tmp/odi probe -v' > probe-v.txt
 ```
 
-Expected: `odi <commit>` (the commit you built), then `probe.txt` with one
+Expected: `odi <fw/VERSION>+g<commit>` (for example
+`odi 0.1.0+g411080a1b2c3`: the first 12 hex digits of the commit you built,
+`.dirty` after it if the tree had changes), then `probe.txt` with one
 block per call. Compare each block with its `diag` command exactly as the
 table in [custom-firmware.md, Testing on a stick](custom-firmware.md#testing-on-a-stick)
 says (one `diag` call per SSH call, full command lines only), and fill in a
