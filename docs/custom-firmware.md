@@ -1379,7 +1379,7 @@ a sidecar `<rootfs.bin>.manifest` next to it:
 ```
 # odi image manifest (fw/scripts/assemble-rootfs.sh)
 device = "dfp-34x-2iy3"
-version = "<git describe>"
+version = "<fw/VERSION>+g<12 hex digits>"  # e.g. 0.1.0+g411080a1b2c3
 commit = "<40 hex digits>"
 build_time = <SOURCE_DATE_EPOCH: the commit's time>
 payload_sha256 = "<sha256 of the tree>"
@@ -2205,6 +2205,8 @@ are committed) and packs it with `-comp lzma -b 131072 -all-root -no-xattrs`,
 reproducibly. [first-flash.md](first-flash.md) takes an image from a backup
 to a committed bank on a stick. Built images stay with whoever
 built them: they are never published or committed ([Decisions](#decisions)).
+The version is `fw/VERSION` (semver, bumped by hand) plus the commit, as in
+`0.1.0+g411080a1b2c3` ([fw/README.md, Versioning](../fw/README.md#versioning)).
 `make -C fw/odi test` builds `odi` against a fake backend and runs the unit
 and CLI tests under ASan and UBSan on the host; `tests/boot.sh` runs `odi
 init`, `odi daemon`, the `flash` shim, `odi import` and `odi system firmware`

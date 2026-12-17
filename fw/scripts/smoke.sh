@@ -54,6 +54,8 @@ t_odi_help() { odi --help 2>&1 | bb head -n 1; }
 t_odi_set() { odi set identity.gpon_sn ABCD12345678 > /dev/null && odi config show pending; }
 t_odi_default() { odi config show --all | bb grep '^address = '; }
 check "odi --version" "odi ${ODI_VERSION:-dev}" odi --version
+t_odi_vformat() { v=$(odi --version) && version_format_ok "${v#odi }" && echo "${v#odi }"; }
+check "odi --version format ($(cat "$FW/VERSION")+g<sha>)" "${ODI_VERSION:-dev}" t_odi_vformat
 check "odi --help" "usage:" t_odi_help
 check "odi set + config show" "$(printf '[identity]\ngpon_sn = "ABCD12345678"')" t_odi_set
 check "odi config show --all" 'address = "192.168.1.1/24"  # default' t_odi_default
