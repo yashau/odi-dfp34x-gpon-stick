@@ -67,13 +67,13 @@ boot_clock() { echo $((100000000 - $(date +%s) * 1000000)) >"$R/fake/clock"; }
 command -v python3 >/dev/null || { echo "lognet: python3 is needed" >&2; exit 1; }
 mkdir -p "$R/fake" "$T/cfg" "$T/run"
 python3 -I "$HERE/fakenet.py" --dir "$T/net" --name time.test=127.0.0.1 \
-	--name logs.test=127.0.0.1 >"$T/net.out" 2>&1 &
+	--name logs.test=127.0.0.1 --name traps.test=127.0.0.1 >"$T/net.out" 2>&1 &
 npid=$!
 i=0
 while [ ! -s "$T/net/ports" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
 port() { sed -n "s/^$1=//p" "$T/net/ports"; }
 P_ntp=$(port ntp) P_kod=$(port kod) P_silent=$(port silent) P_dns=$(port dns)
-P_syslog=$(port syslog)
+P_syslog=$(port syslog) P_trap=$(port trap) P_free=$(port free)
 : "${P_ntp:?fakenet did not start}"
 
 # -- the first boot: kernel lines from before the daemon, a KoD server
@@ -205,6 +205,66 @@ has 'odi daemon: started' "$T/out"
 count 2 'odi daemon: started' "$T/out"
 stop_daemon
 if [ "$(wc -l <"$S")" -gt "$before" ]; then ok; else bad "nothing sent after the restart"; fi
+
+# -- SNMP traps to a receiver named by host name: resolved, then sent; a
+# name that does not resolve is logged once and gets nothing
+rm -rf "${T:?}/run" && mkdir -p "$T/run"
+cat >"$T/cfg/odi.toml" <<EOF
+[management]
+dns = ["127.0.0.1:$P_dns"]
+
+[snmp]
+enable = true
+community = "c0mm"
+listen = "127.0.0.1"
+port = $P_free
+trap_receivers = ["traps.test:$P_trap"]
+EOF
+start_daemon
+# coldStart (snmpTrapOID 1.3.6.1.6.3.1.1.5.1), held until traps.test resolves
+wait_for '06092b0601060301010501' "$T/net/trap.log"
+count 1 '63306d6d' "$T/net/trap.log" # community c0mm, sent once
+has 'traps.test ' "$T/net/dns.log"
+# traps: <n> lines in trap.log, up to 15 s
+traps() {
+	i=0
+	while [ "$(cat "$T/net/trap.log" 2>/dev/null | grep -c 63306d6d)" -lt "$1" ]; do
+		i=$((i + 1))
+		if [ $i -gt 150 ]; then bad "timed out waiting for $1 traps"; return 1; fi
+		sleep 0.1
+	done
+	ok
+}
+# logged <n> <pattern>: n lines in odi log, up to 15 s; the agent logs an
+# event in the same pass that sends its trap, before it does
+logged() {
+	i=0
+	while timeout 30 "$ODI" log >"$T/out" 2>&1 </dev/null; [ "$(grep -c -- "$2" "$T/out")" -lt "$1" ]; do
+		i=$((i + 1))
+		if [ $i -gt 150 ]; then bad "timed out waiting for $1 log lines with $2"; return 1; fi
+		sleep 0.1
+	done
+	ok
+}
+echo 2 >"$R/fake/pon_state" # gponDown
+traps 2
+run 0 log
+lacks 'trapReceiver\|does not resolve' "$T/out"
+echo 5 >"$R/fake/pon_state" # gponUp
+traps 3
+run 0 set snmp.trap_receivers "nx.test:$P_trap"
+run 0 config apply
+logged 1 'trap receiver nx.test does not resolve (no such name)'
+rm -f "$T/net/trap.log"
+echo 2 >"$R/fake/pon_state"
+logged 2 'GPON down'
+echo 5 >"$R/fake/pon_state"
+logged 2 'GPON up'
+sleep 0.5 # a datagram sent would be in by now
+if [ -e "$T/net/trap.log" ]; then bad "a trap went to nx.test"; else ok; fi
+run 0 log
+count 1 'trap receiver nx.test does not resolve (no such name)' "$T/out"
+stop_daemon
 
 # -- a server that never answers; no resolver for a name
 rm -rf "${T:?}/run" && mkdir -p "$T/run"

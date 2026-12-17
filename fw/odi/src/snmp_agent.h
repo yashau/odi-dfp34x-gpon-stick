@@ -26,6 +26,9 @@ int agent_fd(void);
 /* The socket is readable: answer what is queued (bounded). */
 void agent_input(void);
 void agent_stop(const struct hw *h, FILE *o);
+/* The daemon's DNS client, for trap receivers given as host names. */
+struct dnsc;
+void agent_dns(struct dnsc *d);
 
 /* Value checks for the registry. */
 int chk_community(const char *s, char *m, size_t cap);
@@ -36,7 +39,7 @@ int chk_dbm(const char *s, char *m, size_t cap);
 /* "a.b.c.d" or "a.b.c.d/n" -> network and mask (host order). 0 or -1. */
 int parse_source(const char *s, uint32_t *net, uint32_t *mask);
 /* "a.b.c.d" or "a.b.c.d:port" (default 162). 0 or -1. */
-int parse_receiver(const char *s, uint32_t *addr, unsigned *port);
+int parse_receiver(const char *s, char *host, size_t hcap, unsigned *port);
 /* "-28" or "-28.5" (dBm, -50..10) -> 0.01 dBm. 0 or -1. */
 int parse_dbm(const char *s, int *cdbm);
 
