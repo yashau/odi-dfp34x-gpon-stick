@@ -26,6 +26,15 @@ This:
 6. tests the image assembler on a synthetic stock rootfs
    (`fw/scripts/test-image.sh`).
 
+`ODI_DEBUG=1 fw/build.sh` (and `ODI_DEBUG=1 fw/build-image.sh ...`) builds
+the debug flavour instead: odi built with `make DEBUG=1`, versioned
+`<VERSION>-debug+g<commit>`, and an image with `fw/image/debug` laid over
+`fw/image/root` (a persistent boot log for trial boots; see
+[first-flash.md, Debug image](../docs/first-flash.md#debug-image)). Without
+it the build is the normal one, byte for byte. Step 2 also runs
+`fw/scripts/test-debug.sh`, the debug image's script against odi's debug
+host build, in either flavour.
+
 `fw/build.sh image` only makes the image; `fw/build.sh tag` prints its tag;
 `fw/build.sh vars` prints the version, commit and timestamp a build embeds.
 Downloads are cached in `fw/dl/`. CI (`.github/workflows/ci.yml`) runs the same
@@ -74,7 +83,7 @@ fw/lint.sh fuzz FUZZER=xml FUZZ_TIME=3600   # one long fuzzing run
 
 | Target | What it does |
 | --- | --- |
-| `test` | unit and the shell suites (`SUITES`: `tests/cli.sh`, `boot.sh`, `guard.sh`) with GCC ASan+UBSan (no recovery), `_FORTIFY_SOURCE=3`, `-fstack-protector-strong`; replays every fuzz seed; checks `coverage.tsv` (`tests/coverage.sh`). `fw/build.sh` runs it too. |
+| `test` | unit and the shell suites (`SUITES`: `tests/cli.sh`, `boot.sh`, `guard.sh`, `lognet.sh`, `debug.sh`) with GCC ASan+UBSan (no recovery), `_FORTIFY_SOURCE=3`, `-fstack-protector-strong`; replays every fuzz seed; checks `coverage.tsv` (`tests/coverage.sh`). `fw/build.sh` runs it too. |
 | `analyze` | GCC `-fanalyzer` on every file, built both with fake and with real hardware. |
 | `tidy` | clang-tidy with `fw/odi/.clang-tidy`. Each disabled check has a comment saying why. |
 | `scan` | clang's scan-build with the security, unix and nullability checkers. |
@@ -83,6 +92,7 @@ fw/lint.sh fuzz FUZZER=xml FUZZ_TIME=3600   # one long fuzzing run
 | `test-clang`, `test-msan`, `test-valgrind` | the suites under clang ASan+UBSan (with implicit-conversion, local-bounds, nullability), MSan, and Valgrind memcheck (leaks, fds, origins). `sanitize` runs all three. |
 | `fuzz-ci`, `fuzz`, `afl` | libFuzzer harnesses `fuzz/fuzz_*.c`, one per untrusted-input parser: TOML config, vendor XML import, U-Boot env, the RTDRV and procfs decoders, CLI argv, SNMP request datagrams, image manifests, `/metrics` HTTP requests. `fuzz_apply` runs the config life cycle: `odi init` on an arbitrary `odi.toml`, then `config apply` of an arbitrary `pending.toml` (and `applied.toml`); it checks that an invalid config changes nothing, that `applied.toml` ends equal to what was applied, and that a second apply writes no hardware. `fuzz` runs one for as long as you like, `afl` runs it under AFL++. |
 | `cov` | llvm-cov over the host suites: `build/cov/report.txt`, `build/cov/html/`. Fails when the lines of `src/` covered fall below `COV_MIN` (80 %). |
+| `DEBUG=1 <target>` | any of the above on the debug build (`-DODI_DEBUG`, `src/dbg.c`). `test` also runs every suite on a debug `odi-host` (`test-debug`), and `lint` runs the analysers on the debug build too (`lint-debug`). |
 
 Results land in `fw/odi/build/` (git-ignored). Fuzzers keep the inputs they
 find in `build/fuzz/corpus/<name>/` and write crashes to
@@ -95,7 +105,9 @@ replays it from then on. The checked-in seeds are small, made-up inputs.
 refuses that call. With GCC and the clang-format from mise on the host,
 `make -C fw/odi test format-check` runs without Docker.
 
-CI runs each group as its own job: static, sanitize, fuzz and coverage. A
+CI runs each group as its own job: static, sanitize, fuzz and coverage,
+plus static-debug (`lint-debug`) and sanitize-debug (`DEBUG=1 sanitize
+fuzz-replay`). A
 weekly workflow (`.github/workflows/fuzz-weekly.yml`, also run by hand) fuzzes
 every harness for 30 minutes (`fuzz-ci FUZZ_TIME=1800`). The
 format check runs in the lint job, with mise. The

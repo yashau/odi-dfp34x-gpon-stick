@@ -2,6 +2,9 @@
 # Assemble the custom firmware's rootfs (docs/custom-firmware.md): the keep
 # set from the owner's stock rootfs dump, our BusyBox, dropbear and odi from
 # $OUT, and fw/image/root. Runs in the builder container (fw/build-image.sh).
+# ODI_DEBUG=1 assembles the debug image (docs/first-flash.md, "Debug
+# image"): fw/image/debug over fw/image/root, and $OUT/odi must be the debug
+# build; without it $OUT/odi must not be.
 #
 #   assemble-rootfs.sh <stock-rootfs-dump> <authorized_keys> <rootfs.bin>
 #
@@ -47,6 +50,12 @@ done
 echo "$COMMIT" | grep -qxE '[0-9a-f]{40}' || fail "ODI_COMMIT is not 40 hex digits: $COMMIT"
 echo "$VERSION" | grep -qxE '[A-Za-z0-9._+-]{1,64}' || fail "ODI_VERSION is not a plain version: $VERSION"
 echo "$EPOCH" | grep -qxE '[0-9]{1,12}' || fail "SOURCE_DATE_EPOCH is not a number: $EPOCH"
+# Only a debug odi has the debug-log command (its usage line is the mark).
+case ${ODI_DEBUG:-} in
+"") ! grep -qF 'usage: odi debug-log' "$OUT/odi" || fail "$OUT/odi is a debug build; this is a normal image" ;;
+1) grep -qF 'usage: odi debug-log' "$OUT/odi" || fail "$OUT/odi is not a debug build (ODI_DEBUG=1 fw/build.sh)" ;;
+*) fail "ODI_DEBUG is 1 or unset, not '$ODI_DEBUG'" ;;
+esac
 sh "$FW/scripts/check-keys.sh" "$KEYS" || fail "authorized_keys rejected"
 
 # 1. The keep set, and nothing else, from the dump.
@@ -79,6 +88,11 @@ ln -s odi "$R/bin/flash"            # flash shim (omci_app runs "flash get ...")
 cp -R "$FW/image/root/." "$R/"
 (cd "$FW/image/root" && find . -type f) | while read -r f; do chmod 644 "$R/$f"; done
 chmod 755 "$R/etc/init.d/rcS" "$R/etc/scripts/fwu_starter.sh"
+if [ "${ODI_DEBUG:-}" = 1 ]; then
+	cp -R "$FW/image/debug/." "$R/"
+	(cd "$FW/image/debug" && find . -type f) | while read -r f; do chmod 644 "$R/$f"; done
+	chmod 755 "$R/etc/init.d/rcS" "$R/etc/odi/debug.sh"
+fi
 ln -s /bin/odi "$R/etc/scripts/flash"   # flash shim
 mkdir -p "$R/etc/odi"
 tr -d '\r' < "$KEYS" > "$R/etc/odi/authorized_keys"

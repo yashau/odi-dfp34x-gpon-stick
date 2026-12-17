@@ -13,6 +13,7 @@
 
 #include "clock.h"
 #include "ctl.h"
+#include "dbg.h"
 #include "fw.h"
 #include "show.h"
 #include "util.h"
@@ -227,6 +228,14 @@ static void guard_loop(const struct hw *h)
 				  "odi: trial guard: %s; rebooting to the committed bank "
 				  "(trial bank %d)",
 				  why, g.bank);
+#ifdef ODI_DEBUG
+			{
+				char r[160];
+
+				snprintf(r, sizeof(r), "trial guard: %s", why);
+				dbg_reboot(r);
+			}
+#endif
 			sys_reboot(h);
 			return;
 		}

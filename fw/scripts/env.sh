@@ -15,11 +15,13 @@ RLX_CFLAGS="-march=mips1 -msoft-float -fno-expensive-optimizations"
 
 # Whether a version has the form fw/build.sh stamps when ODI_VERSION is not
 # given: <fw/VERSION>+g<12 hex digits of the commit>, .dirty appended for a
-# dirty tree, or <fw/VERSION>+unknown without git. ODI_VERSION_FROM (git,
+# dirty tree, or <fw/VERSION>+unknown without git; -debug after
+# <fw/VERSION> in a debug build (ODI_DEBUG=1). ODI_VERSION_FROM (git,
 # nogit or env) says how build.sh got it; any other version is accepted.
 # Its variables are prefixed: the scripts sourcing this share its scope.
 version_format_ok() { # <version>
 	_vf_base=$(sed 's/\./\\./g' "$FW/VERSION")
+	[ "${ODI_DEBUG:-}" != 1 ] || _vf_base=$_vf_base-debug
 	case ${ODI_VERSION_FROM:-env} in
 	git) _vf_re="$_vf_base\+g[0-9a-f]{12}(\.dirty)?" ;;
 	nogit) _vf_re="$_vf_base\+unknown" ;;

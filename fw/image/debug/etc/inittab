@@ -1,0 +1,9 @@
+::sysinit:/etc/init.d/rcS
+::respawn:/etc/odi/debug.sh run /bin/odi daemon
+::respawn:/etc/odi/debug.sh run /bin/odi sshd
+ttyS0::respawn:-/bin/sh
+::restart:/bin/init
+::shutdown:/etc/odi/debug.sh note inittab: shutdown, a reboot through init
+::shutdown:/bin/odi clock save
+::shutdown:/bin/sync
+::shutdown:/bin/umount -a -r

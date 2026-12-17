@@ -66,7 +66,9 @@ jobs:
           key: ${{ steps.image.outputs.tag }}
 
   # fw/odi's checks, one job each so they run in parallel; every one fails
-  # on any finding. Locally: sh fw/lint.sh <targets> (fw/README.md).
+  # on any finding. Locally: sh fw/lint.sh <targets> (fw/README.md). The
+  # *-debug ones check the debug build (make DEBUG=1, docs/first-flash.md
+  # "Debug image"); sanitize's make test runs its suites under ASan too.
   odi:
     needs: lint-image
     runs-on: ubuntu-24.04
@@ -83,6 +85,10 @@ jobs:
             targets: fuzz-ci
           - check: coverage
             targets: cov
+          - check: static-debug
+            targets: lint-debug
+          - check: sanitize-debug
+            targets: DEBUG=1 sanitize fuzz-replay
     name: odi (${{ matrix.check }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,6 +181,10 @@ jobs:
           name: fw-out
           path: fw/out/
           retention-days: 14
+      # The debug flavour (docs/first-flash.md, "Debug image"): its odi,
+      # and the image assembler test of its image.
+      - name: Build the debug flavour
+        run: ODI_DEBUG=1 sh fw/build.sh
 
   reference:
     runs-on: ubuntu-24.04

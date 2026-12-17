@@ -51,6 +51,27 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * sticks' librtk.so agree, and both diags issue it (`port get status
 	 * port`). */
 	[RT_PORT_LINK_GET] = { "rtk_port_link_get", 'g', 11419, 260, 1 },
+	/* Read only, for what bridge mode does to management when the PON
+	 * comes up (odi probe; the debug image's fast window). Options,
+	 * lengths and offsets from the 2IY3's stock librtk.so wrappers; no
+	 * stick has run them yet. rtk_rg_portBasedCVlanId_get: port @0,
+	 * pvid @4. rtk_vlan_port_get: vid @0, member @0x10, untag @0x14.
+	 * rtk_vlan_fid_get: vid @0, fid @0x8. vlanFunctionEnable: @0x2c.
+	 * rtk_rg_cvlan_get: vid @0, isIVL @4, member @8, untag @12,
+	 * customer @24. rtk_l2_addr_get: rtk_l2_ucastAddr_t @0x140 (vid,
+	 * mac @0x144, fid @0x150, flags @0x15c, index @0x16c). The RG finds
+	 * take the index to start at and return the entry found:
+	 * stormControl (valid @0, port @4, type @8, meter @0xc, index
+	 * @0x10), aclFilterAndQos (index @0x1a0). rtk_rg_shareMeter_get: idx
+	 * @0, rate @4, ifg @8. */
+	[RT_RG_PVID_GET] = { "rtk_rg_portBasedCVlanId_get", 'g', 13301, 8, 0 },
+	[RT_VLAN_PORT_GET] = { "rtk_vlan_port_get", 'g', 12421, 132, 0 },
+	[RT_VLAN_FID_GET] = { "rtk_vlan_fid_get", 'g', 12419, 132, 0 },
+	[RT_VLAN_EN_GET] = { "rtk_vlan_vlanFunctionEnable_get", 'g', 12429, 132, 0 },
+	[RT_RG_CVLAN_GET] = { "rtk_rg_cvlan_get", 'g', 13239, 28, 0 },
+	[RT_L2_ADDR_GET] = { "rtk_l2_addr_get", 'g', 10841, 516, 0 },
+	[RT_RG_STORM_FIND] = { "rtk_rg_stormControl_find", 'g', 13288, 20, 0 },
+	[RT_RG_METER_GET] = { "rtk_rg_shareMeter_get", 'g', 13289, 12, 0 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
 	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
 	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },

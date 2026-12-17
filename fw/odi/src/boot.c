@@ -14,6 +14,7 @@
 #include "clock.h"
 #include "guard.h"
 #include "ctl.h"
+#include "dbg.h"
 #include "import.h"
 #include "omci.h"
 #include "reg.h"
@@ -173,6 +174,28 @@ static int wproc(const struct hw *h, FILE *o, const char *path, const char *val)
 		return bad(o, path, rc);
 	return 0;
 }
+
+#ifdef ODI_DEBUG
+/* Debug build, right after the trial guard is forked: the kernel feeds
+ * the hardware watchdog U-Boot arms for a trial boot once this flag is
+ * set (stock sets it late in its boot), so the guard's timeout decides
+ * the trial rather than a watchdog reset. */
+static int dbg_watchdog_early(const struct hw *h, FILE *o)
+{
+	static const char flag[] = "/proc/watchdog/watchdog_flag";
+	char was[16];
+	long n = h->read_file(h->ctx, flag, was, sizeof(was) - 1);
+
+	if (n <= 0 || n >= (long)sizeof(was)) {
+		snprintf(was, sizeof(was), "unreadable");
+	} else {
+		was[n] = 0;
+		was[strcspn(was, "\n")] = 0;
+	}
+	fprintf(o, "odi init:   debug: %s was %s; set to 1 now\n", flag, was);
+	return wproc(h, o, flag, "1");
+}
+#endif
 
 static int hexval(char c)
 {
@@ -755,14 +778,28 @@ static int init_steps(const struct hw *h, FILE *o)
 	char e[160], num[16], why[128];
 	unsigned char mac[6], *macp = NULL;
 	int fails = 0, cfg_ok, safe = 0, r;
+#ifdef ODI_DEBUG
+	int skip_rg;
+#endif
 
 	setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts", 0);
 	if (ensure_dir(odi_path(P_RUNDIR)))
 		return bad(o, odi_path(P_RUNDIR), errno);
 	fails += step_guard(h, o);
+#ifdef ODI_DEBUG
+	fails += dbg_watchdog_early(h, o);
+#endif
 
 	cfg_ok = step_config_fs(h, o) == 0;
 	fails += !cfg_ok;
+#ifdef ODI_DEBUG
+	if (!cfg_ok) {
+		dbg_off();
+	} else if (dbg_open()) {
+		fprintf(o, "odi init:   debug: no persistent log this boot: %s\n", strerror(errno));
+		dbg_off();
+	}
+#endif
 	unlink(odi_path(P_SAFE));
 	if (cfg_ok && (safe = safe_boot(o, why, sizeof(why)))) {
 		fprintf(o, "odi init:   SAFE MODE: %s\n", why);
@@ -797,6 +834,9 @@ static int init_steps(const struct hw *h, FILE *o)
 	 * 37494 the control-packet ACLs), then
 	 * insdrv.sh (omcidrv.ko, pf_rg.ko). */
 	STEP(o, "RG and OMCI driver");
+#ifdef ODI_DEBUG
+	skip_rg = dbg_skip_rg();
+#endif
 	/* br0's MAC, which the first ACL matches: identity.mac, or with
 	 * auto the stock XML's ELAN_MAC_ADDR, else the kernel's */
 	if (!strcmp(cfg_str(c, K("identity.mac")), "auto")) {
@@ -810,6 +850,22 @@ static int init_steps(const struct hw *h, FILE *o)
 	} else if (!parse_mac(cfg_str(c, K("identity.mac")), mac)) {
 		macp = mac;
 	}
+#ifdef ODI_DEBUG
+	/* Debug build: odi-debug/skip-rg boots without RG, to test it: no
+	 * /proc/rg writes, no RG calls (initParam_set, the control-packet
+	 * ACLs and their share meter here; the LAN interface, the gateway
+	 * service ports and the management trap below, and the daemon's
+	 * trap check), no pf_rg.ko. Storm control is the switch's. */
+	if (skip_rg) {
+		fprintf(
+		    o,
+		    "odi init:   debug: skip-rg: no /proc/rg writes, no RG calls, no pf_rg.ko\n");
+		fails += apply_storm(c, &h->rt, o) != 0;
+		if ((r = h->insmod(h->ctx, ODI_MODDIR "/omcidrv.ko")))
+			fails += bad(o, "insmod omcidrv.ko", r);
+		goto rg_done;
+	}
+#endif
 	fails += wproc(h, o, "/proc/rg/layer2LookupMissFlood2CPU", "1");
 	fails += step_rg_init(h, o);
 	fails += wproc(h, o, "/proc/rg/port_range_used_by_ps", "10000 12000");
@@ -820,6 +876,9 @@ static int init_steps(const struct hw *h, FILE *o)
 		fails += bad(o, "insmod omcidrv.ko", r);
 	if ((r = h->insmod(h->ctx, ODI_MODDIR "/pf_rg.ko")))
 		fails += bad(o, "insmod pf_rg.ko", r);
+#ifdef ODI_DEBUG
+rg_done:
+#endif
 
 	/* Management, in stock startup's order: br0 with eth0.2 and its
 	 * MAC (402088..402294), dev_port_mapping (4022f8), the RG LAN
@@ -832,9 +891,14 @@ static int init_steps(const struct hw *h, FILE *o)
 	} else {
 		fails += wproc(h, o, "/sys/class/net/br0/bridge/forward_delay", "0");
 		fails += wproc(h, o, "/proc/rtl8686gmac/dev_port_mapping", "0 eth0.2");
-		fails += step_rg_lan(h, o, c, macp);
-		fails += step_rg_gwsvc(h, o);
-		fails += step_mgmt_trap(h, o, macp);
+#ifdef ODI_DEBUG
+		if (!skip_rg)
+#endif
+		{
+			fails += step_rg_lan(h, o, c, macp);
+			fails += step_rg_gwsvc(h, o);
+			fails += step_mgmt_trap(h, o, macp);
+		}
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
 	}
 	fails += wproc(h, o, "/proc/power_flag", "0");
@@ -910,6 +974,9 @@ static ssize_t tee_write(void *c, const char *b, size_t n)
 			continue;
 		}
 		tee_buf[tee_n] = 0;
+#ifdef ODI_DEBUG
+		dbg_init_line(tee_buf);
+#endif
 		kmsg_line(strstr(tee_buf, "SAFE MODE")                           ? 2
 			  : strstr(tee_buf, "failed") || strstr(tee_buf, "NOT ") ? 3
 										 : 6,
@@ -937,6 +1004,13 @@ int odi_init(const struct hw *h, FILE *out)
 	/* The guard reboots a trial boot at once for anything but 0. */
 	fflush(o);
 	fflush(out);
+#ifdef ODI_DEBUG
+	/* before the guard hears it: a failure makes it reboot at once */
+	if (rc < 0)
+		dbg_note("debug: odi init finished: init-done 255 (stopped early)");
+	else
+		dbg_note("debug: odi init finished: init-done %d (%d failures)", rc, rc);
+#endif
 	guard_init_done(rc < 0 ? 255 : rc);
 	if (o != out)
 		fclose(o);

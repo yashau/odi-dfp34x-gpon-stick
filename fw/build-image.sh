@@ -11,6 +11,7 @@
 # tools/flash-inactive-bank.sh, and writes the image's tree to
 # <rootfs.bin>.tree and its manifest (what /etc/odi/manifest says, plus the
 # image's size, sha256 and padded MD5) to <rootfs.bin>.manifest.
+# ODI_DEBUG=1 builds the debug image (docs/first-flash.md, "Debug image").
 set -eu
 
 [ $# -eq 3 ] || { echo "usage: $0 <stock-rootfs-dump.bin> <authorized_keys> <rootfs.bin>" >&2; exit 2; }
@@ -32,6 +33,7 @@ IMAGE=$(sh "$FW/build.sh" tag)
 eval "$(sh "$FW/build.sh" vars)"
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/var/tmp \
 	-e ODI_VERSION="$ODI_VERSION" -e ODI_COMMIT="$ODI_COMMIT" -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+	-e ODI_DEBUG="${ODI_DEBUG:-}" \
 	-v "$FW:/repo/fw:ro" -v "$FW/out:/fwout:ro" \
 	-v "$IN_DIR:/in:ro" -v "$KEY_DIR:/key:ro" -v "$OUT_DIR:/img" \
 	-e IN_FILE="$IN_FILE" -e KEY_FILE="$KEY_FILE" -e OUT_FILE="$OUT_FILE" \

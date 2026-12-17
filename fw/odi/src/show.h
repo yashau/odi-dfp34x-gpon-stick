@@ -29,5 +29,12 @@ int show_omci(const struct hw_ro *h, const struct cfg *c, FILE *out);
 /* Every RTDRV get the design uses, raw bytes next to decoded values.
  * Never calls setsockopt: it only has a struct hw_ro. */
 int probe_run(const struct hw_ro *h, int verbose, FILE *out);
+/* The reads that decide what bridge mode does to management when the PON
+ * comes up, one compact line each: PVIDs (switch and RG) of the LAN and
+ * CPU ports, VLAN membership/untag/FID (switch and RG) of VIDs 4009,
+ * 4001, 66 and the LAN PVID, the VLAN function, br0's MAC in the L2
+ * table, RG storm control and its meters, the RG interfaces (as LAN
+ * interfaces) and the RG ACLs, the management trap among them. */
+void probe_bridge(const struct hw_ro *h, FILE *out);
 
 #endif
