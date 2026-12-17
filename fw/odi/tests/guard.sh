@@ -140,11 +140,52 @@ has '^state=armed$' "$T/run/trial-guard"
 lacks '^reboot' "$T/log"
 run 0 system firmware status
 has '^guard       armed: reboots in 1[0-9][0-9] s unless healthy (timeout 180 s)$' "$T/out"
-has '^  health    init ok, ssh ok, daemon missing, omci_app ok$' "$T/out"
+has '^  health    init ok, ssh ok, daemon missing, omci_app ok, host link ok$' "$T/out"
 sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
 wait_state rebooting
 has '^why=not healthy after 180 s: odi daemon not running$' "$T/run/trial-guard"
 has '^reboot' "$T/log"
+
+# -- the host link (port 0 up and the SerDes status 0x111, as the
+# daemon's SerDes search reads it) never comes up: rebooted at the
+# deadline, saying what the read saw
+boot
+daemon_up
+FAKE_HOST_DOWN=1 FAKE_OMCI=1 run 0 init
+sleep 0.5
+has '^state=armed$' "$T/run/trial-guard"
+FAKE_HOST_DOWN=1 run 0 system firmware status
+has '^  health    init ok, ssh ok, daemon ok, omci_app ok, host link down (port down)$' "$T/out"
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+has '^why=not healthy after 180 s: no host link (port down)$' "$T/run/trial-guard"
+has '^reboot' "$T/log"
+# the port says up but the SerDes does not; the port can't be read
+boot
+daemon_up
+FAKE_SDS_SEQ=d FAKE_OMCI=1 run 0 init
+sleep 0.5
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+has '^why=not healthy after 180 s: no host link (port up, SerDes status 0x00000000)$' "$T/run/trial-guard"
+boot
+daemon_up
+FAKE_LINK_FAIL=1 FAKE_OMCI=1 run 0 init
+sleep 0.5
+sed -i 's/^armed=.*/armed=-1000/' "$T/run/trial-guard"
+wait_state rebooting
+has '^why=not healthy after 180 s: no host link (port unreadable)$' "$T/run/trial-guard"
+
+# -- the host link comes up late, but in the window: armed while it is
+# down (the guard reads every 100 ms here), healthy once it is up
+boot
+daemon_up
+FAKE_PORT_SEQ=dddddddddddddddu FAKE_OMCI=1 run 0 init
+sleep 0.5
+has '^state=armed$' "$T/run/trial-guard"
+lacks '^reboot' "$T/log"
+wait_state healthy
+lacks '^reboot' "$T/log"
 
 # -- omci_app required by default; system.trial_omci = false drops it
 boot

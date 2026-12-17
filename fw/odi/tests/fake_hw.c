@@ -101,6 +101,14 @@ static int fk_acl_find(uint8_t *b)
 
 	if (fake.acl_gone == 2 || getenv("FAKE_RG_ACL_GONE") || want < 0)
 		return 0x1003;
+	if (fake.acl_gone == 3) {
+		memset(b, 0, RT_RG_ACL_IDX);
+		rt_put32(b + 0x04, RT_ACL_F_INGRESS_PORT);
+		rt_put32(b + 0x10, 1);
+		rt_put32(b + 0x154, RT_ACL_QOS);
+		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)INT32_MAX);
+		return 0;
+	}
 	if (want == 0 && !fake.acl_gone) {
 		memset(b, 0, RT_RG_ACL_IDX);
 		rt_put32(b + 0x04, 0x81);

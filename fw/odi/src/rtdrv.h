@@ -20,6 +20,7 @@
 #ifndef ODI_RTDRV_H
 #define ODI_RTDRV_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define RT_BUF_MAX 656
@@ -391,6 +392,19 @@ int rt_trcv(const struct rtio *io, int type, uint8_t raw[24]);
 int rt_stat(const struct rtio *io, int port, int idx, uint64_t *v);
 int rt_meters(const struct rtio *io, uint32_t *n);
 int rt_storm_en_get(const struct rtio *io, uint8_t en[RT_STORM_NTYPES]);
+
+/* The host link as stock boa reads it (2IY3 40c110..40c148), for the
+ * daemon's SerDes search and the trial guard. rt_host_port: port 0's
+ * link (libmib rtk_port_get_lan_phyStatus: PORT_REMAPPING's first byte,
+ * 0), *up 1 or 0. rt_host_sds: boa's sfp_port_linkstatus_get (40b2c4),
+ * the SerDes status register read twice, *v the second read (the first
+ * clears a latched state); linked when it holds RT_SDS_LINK_UP.
+ * rt_host_link: both, the register only when the port says up; 1
+ * linked, 0 not (a failed read counts as no link, as in boa), what it
+ * saw into why. */
+int rt_host_port(const struct rtio *io, int *up);
+int rt_host_sds(const struct rtio *io, uint32_t *v);
+int rt_host_link(const struct rtio *io, char *why, size_t cap);
 
 /* "ok", "errno text" or "RT_ERR 0x..": for messages. */
 const char *rt_strerr(int rc, char *buf, unsigned cap);

@@ -31,7 +31,8 @@ struct fake {
 	int rg_idx;     /* the next RG LAN interface index */
 	unsigned rg_calls[RT_NCALLS]; /* calls of each RG wrapper ($FAKE_RG_FAIL=<call>@<n>) */
 	int rg_acl;     /* RG ACLs added; the next one's index is rg_acl + 1 */
-	int acl_gone; /* 1: the trap at RG ACL index 0 is gone; 2: every ACL ($FAKE_RG_ACL_GONE) */
+	int acl_gone; /* 1: the trap at RG ACL index 0 is gone; 2: every ACL ($FAKE_RG_ACL_GONE);
+		       * 3: every find answers a QoS rule at index INT32_MAX */
 	uint32_t meter_rate; /* every shared meter's rate; 0 = 1000 (or $FAKE_METER_RATE) */
 	int storm_idx; /* every port/type's meter index; 0 = 7 (or $FAKE_STORM_IDX) */
 	/* the last value written to each hardware target (fake_hw.c) */

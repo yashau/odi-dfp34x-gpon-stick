@@ -15,6 +15,7 @@
 #include "ctl.h"
 #include "dbg.h"
 #include "fw.h"
+#include "rtdrv.h"
 #include "show.h"
 #include "util.h"
 
@@ -38,7 +39,7 @@ int guard_trial(const struct hw_ro *h, int *bank, char *err, size_t cap)
 
 int guard_load(struct gstate *g)
 {
-	char line[192];
+	char line[320];
 	FILE *f = fopen(odi_path(P_GUARD), "r");
 	int k;
 
@@ -81,7 +82,7 @@ int guard_load(struct gstate *g)
 
 int guard_save(const struct gstate *g)
 {
-	char t[400];
+	char t[512];
 	int n = snprintf(t, sizeof(t),
 			 "state=%s\nbank=%d\narmed=%lld\ntimeout=%u\nomci=%d\nport=%d\n"
 			 "initpid=%d\nwhy=%s\n",
@@ -141,6 +142,7 @@ void guard_health(const struct hw_ro *h, const struct gstate *g, struct ghealth 
 	x->ssh = listening(h, g->port);
 	x->daemon = daemon_pid() > 0;
 	x->omci = h->find_pid(h->ctx, "omci_app") > 0;
+	x->link = rt_host_link(&h->rt, x->link_why, sizeof(x->link_why));
 }
 
 static void missing(const struct gstate *g, const struct ghealth *x, char *out, size_t cap)
@@ -158,12 +160,15 @@ static void missing(const struct gstate *g, const struct ghealth *x, char *out, 
 	ADD(x->daemon, "odi daemon not running");
 	ADD(!g->omci || x->omci, "omci_app not running");
 #undef ADD
+	/* the last one: o is not needed after it */
+	if (!x->link && o < cap)
+		snprintf(out + o, cap - o, "%sno host link (%s)", o ? ", " : "", x->link_why);
 }
 
 int guard_decide(const struct gstate *g, const struct ghealth *x, int init_gone, long long now,
 		 char *why, size_t cap)
 {
-	char m[128];
+	char m[224];
 
 	if (x->init_done && x->init_rc != 0) {
 		snprintf(why, cap, "odi init exited with status %d", x->init_rc);
@@ -173,7 +178,7 @@ int guard_decide(const struct gstate *g, const struct ghealth *x, int init_gone,
 		snprintf(why, cap, "odi init died before finishing");
 		return GA_REBOOT;
 	}
-	if (x->init_done && x->ssh && x->daemon && (!g->omci || x->omci))
+	if (x->init_done && x->ssh && x->daemon && (!g->omci || x->omci) && x->link)
 		return GA_OK;
 	if (now >= g->armed + (long long)g->timeout) {
 		missing(g, x, m, sizeof(m));
@@ -191,7 +196,7 @@ static void guard_loop(const struct hw *h)
 	struct timespec ts;
 	struct gstate g;
 	struct ghealth x;
-	char err[128], why[128];
+	char err[128], why[256];
 	int good = 0, bank, a;
 
 	ts.tv_sec = ms / 1000;
@@ -230,7 +235,7 @@ static void guard_loop(const struct hw *h)
 				  why, g.bank);
 #ifdef ODI_DEBUG
 			{
-				char r[160];
+				char r[280];
 
 				snprintf(r, sizeof(r), "trial guard: %s", why);
 				dbg_reboot(r);
@@ -332,12 +337,14 @@ void guard_status(const struct hw_ro *h, int running, int commit, FILE *o)
 		guard_health(h, &g, &x);
 		fprintf(o, "guard       armed: reboots in %lld s unless healthy (timeout %u s)\n",
 			left > 0 ? left : 0, g.timeout);
-		fprintf(o, "  health    init %s, ssh %s, daemon %s, omci_app %s%s\n",
+		fprintf(o,
+			"  health    init %s, ssh %s, daemon %s, omci_app %s%s, host link %s%s%s\n",
 			!x.init_done ? "running"
 			: x.init_rc  ? "failed"
 				     : "ok",
 			x.ssh ? "ok" : "missing", x.daemon ? "ok" : "missing",
-			x.omci ? "ok" : "missing", g.omci ? "" : " (not required)");
+			x.omci ? "ok" : "missing", g.omci ? "" : " (not required)",
+			x.link ? "ok" : "down (", x.link ? "" : x.link_why, x.link ? "" : ")");
 		break;
 	}
 	case G_HEALTHY: fprintf(o, "guard       stood down: the boot was healthy\n"); break;

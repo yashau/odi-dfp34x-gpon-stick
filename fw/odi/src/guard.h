@@ -33,11 +33,13 @@ struct gstate {
 	int omci;            /* omci_app required */
 	int port;            /* ssh.port */
 	int initpid;
-	char why[128];       /* G_REBOOT: the reason */
+	char why[256];       /* G_REBOOT: the reason */
 };
 
 struct ghealth {
 	int init_done, init_rc, ssh, daemon, omci;
+	int link;           /* the host link, read as the SerDes search does */
+	char link_why[48];  /* what the read saw (rt_host_link) */
 };
 
 enum { GA_WAIT, GA_OK, GA_REBOOT };
