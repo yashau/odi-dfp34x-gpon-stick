@@ -864,6 +864,14 @@ static void test_rtdrv_rg(void)
 	rt_put32(b + 0x188, 0xffffffff);
 	CHECK(rt_dec_rg_intf_idx(b) == -1);
 
+	/* interface_del: a set, 13219 (initParam_set's number on the get
+	 * side), the index alone */
+	CHECK(rt_calls[RT_RG_INTF_DEL].opt == 13219 && rt_calls[RT_RG_INTF_DEL].len == 4 &&
+	      rt_calls[RT_RG_INTF_DEL].dir == 's');
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_intf_del(b, 3);
+	BUF_IS(b, RT_RG_INTF_DEL, { 0, 3 });
+
 	/* an 'r' call goes out as a getsockopt with the whole struct and
 	 * comes back with it; the get and set paths refuse it, and it
 	 * refuses a get or a set */
