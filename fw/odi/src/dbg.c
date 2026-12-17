@@ -61,19 +61,22 @@ static unsigned this_boot(void)
 	return n;
 }
 
-/* boot-<n>.log, snap-<n>.log, with or without .gz: 1 and *n set. */
+/* boot-<n>.log, snap-<n>.log (1), the same with .gz (2): *n set; 0 for
+ * any other name. */
 static int ring_name(const char *name, unsigned *n)
 {
-	char kind[8], rest[8];
-	unsigned v;
-	int k = sscanf(name, "%4[a-z]-%6u.log%7s", kind, &v, rest);
+	const char *p = name + 5;
+	unsigned long v = 0;
 
-	if (k < 2 || (strcmp(kind, "boot") && strcmp(kind, "snap")))
+	if (strncmp(name, "boot-", 5) && strncmp(name, "snap-", 5))
 		return 0;
-	if (k == 3 && strcmp(rest, ".gz"))
+	if (*p < '0' || *p > '9')
 		return 0;
-	*n = v;
-	return 1;
+	for (; *p >= '0' && *p <= '9'; p++)
+		if ((v = v * 10 + (unsigned long)(*p - '0')) > 999999)
+			return 0;
+	*n = (unsigned)v;
+	return !strcmp(p, ".log") ? 1 : !strcmp(p, ".log.gz") ? 2 : 0;
 }
 
 /* Bytes in regular files under odi-debug. With old (the ring, at boot):
@@ -84,10 +87,11 @@ static int ring_name(const char *name, unsigned *n)
 static unsigned long total_size(unsigned *old)
 {
 	char d[256];
-	struct dirent *e;
+	const struct dirent *e;
 	struct stat st;
 	unsigned long t = 0;
 	unsigned n;
+	int fd, ring;
 	DIR *dir;
 
 	dpath(d, sizeof(d), NULL);
@@ -95,13 +99,15 @@ static unsigned long total_size(unsigned *old)
 		*old = 0;
 	if (!(dir = opendir(d)))
 		return 0;
+	if ((fd = dirfd(dir)) < 0) {
+		closedir(dir);
+		return 0;
+	}
 	while ((e = readdir(dir))) {
-		if (fstatat(dirfd(dir), e->d_name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
+		if (fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
 			continue;
-		if (old && ring_name(e->d_name, &n)) {
-			size_t l = strlen(e->d_name);
-
-			t += (unsigned long)st.st_size / (strcmp(e->d_name + l - 4, ".log") ? 1 : 4);
+		if (old && (ring = ring_name(e->d_name, &n))) {
+			t += (unsigned long)st.st_size / (ring == 1 ? 4 : 1);
 			if (!*old || n < *old)
 				*old = n;
 			continue;

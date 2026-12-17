@@ -120,9 +120,9 @@ has 'insmod /lib/modules/pf_rg.ko' "$T/log"
 # -- odi debug-log: text and stdin into boot-<n>.log (stamped), snapshots raw
 run 0 debug-log boot "rcS: odi init exit 0"
 has '^\[ *[0-9.]*\] rcS: odi init exit 0$' "$B1"
-printf 'line a\nline b\n' | "$ODI" debug-log boot >/dev/null 2>&1 && ok || bad "debug-log boot stdin"
+if printf 'line a\nline b\n' | "$ODI" debug-log boot >/dev/null 2>&1; then ok; else bad "debug-log boot stdin"; fi
 has '\] line b$' "$B1"
-printf '== snapshot\neth0 1 2\n' | "$ODI" debug-log snap >/dev/null 2>&1 && ok || bad "debug-log snap"
+if printf '== snapshot\neth0 1 2\n' | "$ODI" debug-log snap >/dev/null 2>&1; then ok; else bad "debug-log snap"; fi
 has '^eth0 1 2$' "$D/snap-1.log"
 run 2 debug-log
 run 2 debug-log other
