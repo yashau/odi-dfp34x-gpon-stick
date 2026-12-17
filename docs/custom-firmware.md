@@ -1687,21 +1687,33 @@ partition, before the watchdog flag). The guard checks every 5 seconds:
 | SSH | something listens on `ssh.port` (`/proc/net/tcp`, `tcp6`) |
 | `odi daemon` | its pid in `/var/run/odi/daemon.pid` is alive |
 | `omci_app` | running (`system.trial_omci`, default on: without it the stick does no PON) |
+| Host link | up: port 0's link AND the SerDes status register `0x021a78` reading `0x111` on the second of two reads, stock boa's two-part check, which the daemon's host SerDes search also makes ([odi init and odi daemon](#odi-init-and-odi-daemon)) |
 
-- All four at two checks in a row: the guard stands down. The trial keeps
+- All five at two checks in a row: the guard stands down. The trial keeps
   running; `odi system firmware install --commit` makes it permanent, and a
   power cycle before that still returns to the committed bank.
 - `odi init` exits non-zero, or dies before writing its status: reboot at
   the next check, without waiting.
 - Not healthy `system.trial_timeout` seconds (default 180) after the guard
   started: reboot. The reason goes to the kernel log and
-  `/var/run/odi/trial-guard`.
+  `/var/run/odi/trial-guard`. For the host link it says what the read
+  saw: `no host link (port down)`, `(port unreadable)`, `(port up,
+  SerDes status 0x...)` or `(port up, SerDes status unreadable)`.
 - `odi system firmware install --commit` stops an armed guard; so does a
   `sw_commit` that names the running bank (the environment is re-read at
   every check).
 
 A reboot from the guard lands on the committed bank: U-Boot already reset
 `sw_tryactive` to 2 before booting the trial.
+
+The host link is required because a trial that never links to the host
+carries no traffic and cannot be reached to commit it, which is no better
+than a broken userland (decision 31). Only the link counts, not frames: a
+host that links but sends nothing is still healthy. The `auto` search
+boots in 0 and steps every 21 s through 1, 3, 4 and 7, so it reaches 7,
+the last, about 84 s after `odi daemon` starts, inside the default 180 s.
+A trial on a bench with no host plugged in rolls back; plug the host in
+first.
 
 Why 180 seconds: nothing the guard checks needs the PON to range. The stock
 firmware's full time to service after a power cycle is about 3 minutes
@@ -1717,7 +1729,7 @@ cycle takes to come back. `system.trial_timeout` takes 60 to 3600 seconds.
 ```
 trial       yes: bank 1 runs once; a reboot returns to bank 0
 guard       armed: reboots in 141 s unless healthy (timeout 180 s)
-  health    init ok, ssh ok, daemon ok, omci_app missing
+  health    init ok, ssh ok, daemon ok, omci_app missing, host link down (port down)
   keep it:  odi system firmware install --commit
 ```
 
@@ -2028,7 +2040,8 @@ timeout 10 tools/stick-ssh.sh 'odi system firmware status; cat /var/run/odi/tria
 ```
 
 Expected: `trial       yes`, then `guard       armed` with every health
-item `ok` except possibly `omci_app` in the first seconds, and soon after
+item `ok` except possibly `omci_app` and `host link` in the first seconds
+(the host link can take up to one pass of the SerDes search), and soon after
 `guard       stood down: the boot was healthy`. Then
 `odi system firmware install --commit` prints `committed` (and `trial guard
 stopped` if it was still armed), and `status` shows `trial       no`.
@@ -2044,7 +2057,10 @@ timeout 10 tools/stick-ssh.sh 'odi system firmware status'
 ```
 
 Expected: `guard       armed: reboots in N s`, with `daemon missing` in the
-health line and every other item `ok`. About 180 s after the trial's
+health line and every other item `ok` (`host link ok`: with no `odi daemon`
+there is no SerDes search, so this needs a host that links in the boot's
+mode, 0 with `auto`; if it does not, the line also says `host link down`
+and the reason below ends with `no host link (...)`). About 180 s after the trial's
 `odi init` started, the stick reboots by itself and comes back on the
 committed bank (`cat /proc/cmdline` shows the committed `root=31:<N>`, and
 `odi system firmware status` shows `trial       no`). With the console
@@ -2492,6 +2508,16 @@ Settled by the owner (stock behaviour kept):
     accepted stock's string; a new one could trip the OLT's version checks
     or upgrade pushes. `omci.sw_version` overrides it when an ISP needs a
     specific one.
+
+Settled by the owner (trial guard):
+
+31. **A trial is healthy only with the host link up within the guard
+    window.** The guard's health also requires the host link, read as the
+    daemon's SerDes search reads it (port 0 up AND the second read of
+    `0x021a78` == `0x111`, stock boa's check). Link only, not received
+    frames. A trial that never links to the host is rolled back at
+    `system.trial_timeout` with `no host link (<what the read saw>)` as
+    the reason ([The trial guard](#the-trial-guard)).
 
 ## Building
 

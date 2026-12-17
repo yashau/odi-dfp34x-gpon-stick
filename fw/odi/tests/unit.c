@@ -1855,6 +1855,34 @@ static int net_pid(void *ctx, const char *comm)
 	return strcmp(comm, "omci_app") ? 0 : omci_pid;
 }
 
+/* The host link for the guard: port 0's link (link_port: 1 up, 0 down,
+ * -1 the call fails) and the SerDes status register (link_reg, or
+ * link_reg_fail); counts the register reads. */
+static int link_port = 1, link_reg_fail, link_reg_reads;
+static uint32_t link_reg = RT_SDS_LINK_UP;
+
+static int link_get(void *ctx, int opt, void *vbuf, unsigned len)
+{
+	uint8_t *b = vbuf;
+
+	(void)ctx;
+	(void)len;
+	if (opt == rt_calls[RT_PORT_LINK_GET].opt) {
+		if (link_port < 0)
+			return -5;
+		rt_put32(b + 4, (uint32_t)link_port);
+		return 0;
+	}
+	if (opt == rt_calls[RT_REG_GET].opt) {
+		link_reg_reads++;
+		if (rt_be32(b) != RT_SDS_LINK_REG || link_reg_fail)
+			return -5;
+		rt_put32(b + 4, link_reg);
+		return 0;
+	}
+	return -22;
+}
+
 static void test_guard(void)
 {
 	static const char hdr[] =
@@ -1864,10 +1892,11 @@ static void test_guard(void)
 	struct hw_ro h = { 0 };
 	struct gstate g;
 	struct ghealth x;
-	char why[128];
+	char why[256];
 
 	h.read_file = net_read;
 	h.find_pid = net_pid;
+	h.rt.get = link_get;
 	memset(&g, 0, sizeof(g));
 	g.st = G_ARMED;
 	g.armed = 1000;
@@ -1907,6 +1936,33 @@ static void test_guard(void)
 	guard_health(&h, &g, &x);
 	CHECK(x.ssh == 0);
 
+	/* the host link: port 0 up AND the second register read 0x111, as
+	 * the daemon's SerDes search reads it */
+	link_reg_reads = 0;
+	guard_health(&h, &g, &x);
+	CHECK(x.link == 1 && link_reg_reads == 2);
+	CHECK_STR(x.link_why, "port up, SerDes status 0x00000111");
+	link_port = 0;
+	link_reg_reads = 0;
+	guard_health(&h, &g, &x);
+	CHECK(x.link == 0 && link_reg_reads == 0);
+	CHECK_STR(x.link_why, "port down");
+	link_port = -1;
+	guard_health(&h, &g, &x);
+	CHECK(x.link == 0);
+	CHECK_STR(x.link_why, "port unreadable");
+	link_port = 1;
+	link_reg = 0x101;
+	guard_health(&h, &g, &x);
+	CHECK(x.link == 0);
+	CHECK_STR(x.link_why, "port up, SerDes status 0x00000101");
+	link_reg_fail = 1;
+	guard_health(&h, &g, &x);
+	CHECK(x.link == 0);
+	CHECK_STR(x.link_why, "port up, SerDes status unreadable");
+	link_reg_fail = 0;
+	link_reg = RT_SDS_LINK_UP;
+
 	/* decisions */
 	memset(&x, 0, sizeof(x));
 	CHECK(guard_decide(&g, &x, 0, 1010, why, sizeof(why)) == GA_WAIT);
@@ -1918,6 +1974,15 @@ static void test_guard(void)
 	CHECK_STR(why, "odi init exited with status 1");
 	x.init_rc = 0;
 	x.ssh = x.daemon = x.omci = 1;
+	/* no host link: not healthy; rebooted at the deadline, saying why */
+	snprintf(x.link_why, sizeof(x.link_why), "port down");
+	CHECK(guard_decide(&g, &x, 1, 1010, why, sizeof(why)) == GA_WAIT);
+	CHECK(guard_decide(&g, &x, 1, 1179, why, sizeof(why)) == GA_WAIT);
+	CHECK(guard_decide(&g, &x, 1, 1180, why, sizeof(why)) == GA_REBOOT);
+	CHECK_STR(why, "not healthy after 180 s: no host link (port down)");
+	/* the link comes up late, but in the window */
+	x.link = 1;
+	CHECK(guard_decide(&g, &x, 1, 1179, why, sizeof(why)) == GA_OK);
 	CHECK(guard_decide(&g, &x, 1, 1010, why, sizeof(why)) == GA_OK);
 	CHECK(guard_decide(&g, &x, 1, 5000, why, sizeof(why)) == GA_OK); /* healthy wins over late */
 	x.omci = 0;
@@ -1928,10 +1993,11 @@ static void test_guard(void)
 	CHECK(guard_decide(&g, &x, 1, 1180, why, sizeof(why)) == GA_OK);
 	x.ssh = x.daemon = 0;
 	x.init_done = 0;
+	x.link = 0;
 	CHECK(guard_decide(&g, &x, 0, 1180, why, sizeof(why)) == GA_REBOOT);
 	CHECK_STR(why,
 		  "not healthy after 180 s: odi init not finished, nothing listening on the SSH "
-		  "port, odi daemon not running");
+		  "port, odi daemon not running, no host link (port down)");
 }
 
 /* The guard's state file round-trips. armed is monotonic seconds and may
