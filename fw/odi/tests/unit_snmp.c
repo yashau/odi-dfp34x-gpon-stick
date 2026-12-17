@@ -5,6 +5,7 @@
 #include <sys/un.h>
 
 #include "../src/ctl.h"
+#include "../src/dns.h"
 #include "../src/events.h"
 #include "../src/log.h"
 #include "../src/snmp_agent.h"
@@ -769,7 +770,7 @@ static void test_linkdrop(void)
 
 static void test_snmp_cfg(void)
 {
-	char m[160];
+	char m[160], h[DNS_NAME_MAX + 1];
 	uint32_t a, k;
 	unsigned p;
 	int v;
@@ -782,12 +783,19 @@ static void test_snmp_cfg(void)
 	CHECK(parse_dbm("-28.55", &v) == -1 && parse_dbm("-2a", &v) == -1 &&
 	      parse_dbm("-28.", &v) == -1 && parse_dbm("99999999999", &v) == -1);
 	CHECK(chk_dbm("", m, sizeof(m)) == 0 && chk_dbm("x", m, sizeof(m)) == -1);
-	CHECK(parse_receiver("10.0.2.1", &a, &p) == 0 && a == 0x0a000201 && p == 162);
-	CHECK(parse_receiver("10.0.2.1:1162", &a, &p) == 0 && p == 1162);
-	CHECK(parse_receiver("10.0.2.1:0", &a, &p) == -1 &&
-	      parse_receiver("10.0.2.1:65536", &a, &p) == -1 &&
-	      parse_receiver("10.0.2.1:", &a, &p) == -1 &&
-	      parse_receiver("0.0.0.0", &a, &p) == -1 && parse_receiver("host:162", &a, &p) == -1);
+	CHECK(parse_receiver("10.0.2.1", h, sizeof(h), &p) == 0 && !strcmp(h, "10.0.2.1") && p == 162);
+	CHECK(parse_receiver("10.0.2.1:1162", h, sizeof(h), &p) == 0 && p == 1162);
+	CHECK(parse_receiver("traps.example.net:1162", h, sizeof(h), &p) == 0 &&
+	      !strcmp(h, "traps.example.net") && p == 1162);
+	CHECK(parse_receiver("nms", h, sizeof(h), &p) == 0 && !strcmp(h, "nms") && p == 162);
+	CHECK(parse_receiver("10.0.2.1:0", h, sizeof(h), &p) == -1 &&
+	      parse_receiver("10.0.2.1:65536", h, sizeof(h), &p) == -1 &&
+	      parse_receiver("10.0.2.1:", h, sizeof(h), &p) == -1 &&
+	      parse_receiver("0.0.0.0", h, sizeof(h), &p) == -1 &&
+	      parse_receiver(":162", h, sizeof(h), &p) == -1 &&
+	      parse_receiver("bad host", h, sizeof(h), &p) == -1);
+	CHECK(chk_receiver("nms.example.net", m, sizeof(m)) == 0 &&
+	      chk_receiver("nms example", m, sizeof(m)) == -1);
 	CHECK(parse_source("10.0.2.0/24", &a, &k) == 0 && a == 0x0a000200 && k == 0xffffff00u);
 	CHECK(parse_source("10.0.2.7/24", &a, &k) == 0 && a == 0x0a000200);
 	CHECK(parse_source("10.0.2.7", &a, &k) == 0 && k == 0xffffffffu);
@@ -814,10 +822,13 @@ static void test_snmp_cfg(void)
 		CHECK(cfg_validate(&c1, m, sizeof(m)) == 0);
 	}
 	{
-		const char *t = "[snmp]\ntrap_receivers = [\"example.org\"]\n";
+		const char *t = "[snmp]\ntrap_receivers = [\"example.org\", \"10.0.2.1:1162\"]\n";
+		const char *bad = "[snmp]\ntrap_receivers = [\"example org\"]\n";
 
 		cfg_init(&c1);
-		CHECK(cfg_load_text(&c1, t, strlen(t), "t", NULL, m, sizeof(m)) == -1);
+		CHECK(cfg_load_text(&c1, t, strlen(t), "t", NULL, m, sizeof(m)) == 0);
+		cfg_init(&c1);
+		CHECK(cfg_load_text(&c1, bad, strlen(bad), "t", NULL, m, sizeof(m)) == -1);
 	}
 	CHECK(ev_power_cdbm(0) == -4000 && ev_power_cdbm(10000) == 0 &&
 	      ev_power_cdbm(100) == -2000 && ev_power_cdbm(20000) == 301);

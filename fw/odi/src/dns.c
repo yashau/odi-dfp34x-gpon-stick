@@ -473,3 +473,12 @@ int dns_resolve_once(const struct cfg *c, const char *name, int timeout_ms, unsi
 	snprintf(err, cap, "%s: %s", name, r == 1 ? "no answer in time" : why);
 	return -1;
 }
+
+void dns_expire(struct dnsc *d, const char *name)
+{
+	int k;
+
+	for (k = 0; k < DNS_MAX_NAMES; k++)
+		if (d->e[k].name[0] && same_name(d->e[k].name, name))
+			d->e[k].next_ms = 0;
+}

@@ -431,6 +431,7 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 	if (load_applied(&ca) < 0)
 		cfg_init(&ca);
 	dns_init(&dns);
+	agent_dns(&dns);
 	sntp_init(&ntp);
 	ntp.on_sync = on_sync;
 	tstate_load(&t);
