@@ -20,19 +20,30 @@
 #                      resident memory (every 60 s), what changed in the
 #                      links, addresses, bridge, storm control, VLANs and
 #                      RG, new kernel lines.
+#                    - once the host link is up (odi debug-probe state's
+#                      "host up" line; noted in boot-<n>.log, with a
+#                      snapshot at once), the regular snapshots go to
+#                      link-<n>.log and add the kernel's network path:
+#                      eth0, eth0.2 and br0's MAC, flags and counters,
+#                      the IP/ICMP/UDP counters, and when they changed,
+#                      routes, ARP, the rp_filter/arp_* sysctls and
+#                      /proc/rtl8686gmac. A full link-<n>.log hands over
+#                      to snap-<n>.log.
 #   debug.sh note <text...>   one stamped line into boot-<n>.log (held in
 #                    RAM until odi init has opened it)
 #   debug.sh run <program> [args...]   inittab's respawn lines: a line
 #                    saying it starts, then exec
 #
 # Every append goes through `odi debug-log`, which fsyncs it and keeps
-# the caps (64 KiB in all; per boot 16 KiB of boot log, 16 KiB of regular
-# snapshots and 16 KiB of fast ones: fw/odi/src/dbg.h) and the 64 KiB
-# free-space margin. The DEBUG_* variables below exist for the host test
+# the caps (64 KiB in all; per boot 16 KiB each of boot log, regular
+# snapshots, fast ones and snapshots after the host link: fw/odi/src/dbg.h;
+# the boot log's and link-<n>.log's room is kept from the others) and the
+# 64 KiB free-space margin. The DEBUG_* variables below exist for the host test
 # (fw/scripts/test-debug.sh).
 export PATH="${DEBUG_PATH:-/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts}"
 ODI=${ODI:-/bin/odi}
 P=${DEBUG_PROC:-/proc}
+SYS=${DEBUG_SYS:-/sys}
 RUN=${DEBUG_RUN:-/var/run/odi}
 D=${DEBUG_DIR:-/var/config/odi-debug}
 TMPF=${DEBUG_TMP:-/var/tmp}/odi-snap
@@ -44,6 +55,9 @@ END=${DEBUG_END:-1800}
 TICK=${DEBUG_TICK:-1}         # s between GPON state reads
 WINDOW=${DEBUG_WINDOW:-30}    # s of 1 s snapshots after an O-state change
 OMCI="devMode wanInfo veip l2 uniQos macFilter"
+SNMP="Ip:InReceives Ip:InHdrErrors Ip:InAddrErrors Ip:InDiscards Ip:InDelivers \
+Ip:OutRequests Icmp:InMsgs Icmp:InEchos Icmp:OutMsgs Icmp:OutEchoReps Udp:InDatagrams \
+Udp:NoPorts Udp:InErrors Udp:OutDatagrams"
 MARGIN_KB=64                  # free space gzip must leave (odi keeps its own)
 
 up() { cut -d' ' -f1 "$P/uptime"; }
@@ -60,9 +74,9 @@ free_kb() {
 # whole file's size to spare: gzip writes the .gz before it deletes the
 # original.
 compress_old() { # <this boot>
-	for f in "$D"/boot-*.log "$D"/snap-*.log "$D"/fast-*.log; do
+	for f in "$D"/boot-*.log "$D"/snap-*.log "$D"/fast-*.log "$D"/link-*.log; do
 		[ -f "$f" ] || continue
-		case ${f##*/} in "boot-$1.log" | "snap-$1.log" | "fast-$1.log") continue ;; esac
+		case ${f##*/} in "boot-$1.log" | "snap-$1.log" | "fast-$1.log" | "link-$1.log") continue ;; esac
 		kb=$(( ($(wc -c < "$f") + 1023) / 1024 ))
 		if [ "$(free_kb)" -lt $((MARGIN_KB + kb)) ]; then
 			note "debug.sh: ${f##*/} not gzipped: not enough free space"
@@ -208,8 +222,60 @@ trap_new() {
 	rm -f "$TMPF.log" "$TMPF.trap"
 }
 
-# A regular snapshot, into snap-<n>.log.
-regular() { # <uptime> <s> <first: 1 or 0> <pon state line>
+# The kernel's view of the management path, after the host link came
+# up. Every snapshot: per device MAC, flags and counters (sysfs; 2.6.30
+# has no rx_otherhost), and the IP, ICMP and UDP counters of
+# /proc/net/snmp.
+netpath() {
+	# (names of their own: the caller's s and st are its loop's)
+	for d in eth0 eth0.2 br0; do
+		dv=$SYS/class/net/$d
+		[ -d "$dv" ] || { echo "path $d: none"; continue; }
+		ds=$dv/statistics
+		echo "path $d mac=$(cat "$dv/address" 2>/dev/null) flags=$(cat "$dv/flags" 2>/dev/null)" \
+			"rx=$(cat "$ds/rx_packets" 2>/dev/null) rxdrop=$(cat "$ds/rx_dropped" 2>/dev/null)" \
+			"tx=$(cat "$ds/tx_packets" 2>/dev/null) txdrop=$(cat "$ds/tx_dropped" 2>/dev/null)" \
+			"txerr=$(cat "$ds/tx_errors" 2>/dev/null)"
+	done
+	# /proc/net/snmp: a header line, then a value line, per protocol
+	awk -v want="$SNMP" 'BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) ok[w[i]] = 1 }
+		!($1 in seen) { seen[$1] = 1; for (i = 2; i <= NF; i++) h[$1, i] = $i; next }
+		{ l = ""; for (i = 2; i <= NF; i++) if (($1 h[$1, i]) in ok) l = l " " h[$1, i] "=" $i
+			if (l != "") print "snmp " substr($1, 1, length($1) - 1) l }' "$P/net/snmp" 2>/dev/null
+}
+
+# What changes rarely on that path: printed when it differs from the last
+# post-link snapshot.
+netstate() {
+	ip route 2>&1
+	sed 1d "$P/net/arp" 2>/dev/null | sed 's/^/arp /'
+	for d in all br0 eth0.2; do
+		l="sysctl $d"
+		for k in rp_filter arp_ignore arp_filter accept_local; do
+			l="$l $k=$(cat "$P/sys/net/ipv4/conf/$d/$k" 2>/dev/null || echo -)"
+		done
+		echo "$l"
+	done
+	if [ -d "$P/rtl8686gmac" ]; then
+		l="rtl8686gmac:"
+		for f in "$P"/rtl8686gmac/*; do [ -e "$f" ] && l="$l ${f##*/}"; done
+		echo "$l"
+		echo "dev_port_mapping: $(head -c 256 "$P/rtl8686gmac/dev_port_mapping" 2>/dev/null | tr '\n' ' ')"
+	fi
+}
+
+netchanged() { # <first: 1 or 0>
+	netstate > "$TMPF.net.new"
+	if [ "$1" = 1 ] || ! cmp -s "$TMPF.net.new" "$TMPF.net"; then
+		echo "-- path changed:"
+		cat "$TMPF.net.new"
+	fi
+	mv "$TMPF.net.new" "$TMPF.net"
+}
+
+# A regular snapshot, into snap-<n>.log (link-<n>.log once the host link
+# is up).
+regular() { # <uptime> <s> <first: 1 or 0> <pon state line> <link: 0, 1 first, 2>
 	echo "== [$1] snapshot"
 	echo "$4"
 	netdev
@@ -224,13 +290,18 @@ regular() { # <uptime> <s> <first: 1 or 0> <pon state line>
 		mib 'lan|pon|cpu'
 		rss
 	fi
-	changed "$3"
+	# the whole state at the start and when the host link came up
+	if [ "$3" = 1 ] || [ "$5" = 1 ]; then changed 1; else changed 0; fi
 	if [ "$3" = 1 ] || { [ "$2" -ge "$FAST_END" ] && [ ! -f "$TMPF.late" ]; }; then
 		[ "$3" = 1 ] || : > "$TMPF.late"
 		echo "-- ifconfig -a:"
 		ifconfig -a 2>&1
 	fi
 	kmsg_new "$3"
+	if [ "$5" != 0 ]; then
+		netpath
+		if [ "$5" = 1 ]; then netchanged 1; else netchanged 0; fi
+	fi
 }
 
 # A fast-window snapshot, into fast-<n>.log. /proc/omci for the first
@@ -259,12 +330,18 @@ snap() {
 	note "debug.sh: snapshots start (boot $n)"
 	compress_old "$n"
 	rm -f "$TMPF".*
-	first=1 prev='' next=0 from=0 until=-1
+	first=1 prev='' next=0 from=0 until=-1 link=0
 	while :; do
 		t=$(up)
 		s=${t%.*}
-		st=$("$ODI" debug-probe state 2>&1 | head -n 1)
+		"$ODI" debug-probe state > "$TMPF.st" 2>&1
+		st=$(head -n 1 "$TMPF.st")
+		host=$(sed -n 2p "$TMPF.st")
 		o=$(echo "$st" | cut -d' ' -f2)
+		if [ "$link" = 0 ] && [ "${host%% *}" = host ] && [ "$(echo "$host" | cut -d' ' -f2)" = up ]; then
+			note "debug.sh: $host: snapshots into link-$n.log from now"
+			link=1 next=0
+		fi
 		if [ -z "$prev" ]; then
 			note "pon: $st"
 		elif [ "$o" != "$prev" ]; then
@@ -276,9 +353,12 @@ snap() {
 			fast "$t" $((s - from)) "$st" > "$TMPF.out" 2>&1
 			"$ODI" debug-log fast < "$TMPF.out" > /dev/null 2>&1
 		elif [ "$s" -ge "$next" ]; then
-			regular "$t" "$s" "$first" "$st" > "$TMPF.out" 2>&1
-			"$ODI" debug-log snap < "$TMPF.out" > /dev/null 2>&1
+			regular "$t" "$s" "$first" "$st" "$link" > "$TMPF.out" 2>&1
+			if [ "$link" = 0 ] || ! "$ODI" debug-log link < "$TMPF.out" > /dev/null 2>&1; then
+				"$ODI" debug-log snap < "$TMPF.out" > /dev/null 2>&1
+			fi
 			first=0
+			[ "$link" = 0 ] || link=2
 			if [ "$s" -lt "$FAST_END" ]; then next=$((s + FAST)); else next=$((s + SLOW)); fi
 		fi
 		[ "$s" -lt "$END" ] || break

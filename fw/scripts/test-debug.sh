@@ -94,6 +94,35 @@ echo "devMode: bridge" > "$P/omci/devMode"
 echo "veip: 1" > "$P/omci/veip"
 echo 10 > "$P/watchdog/wdg_timeout"
 echo 1 > "$P/rg/proc_to_pipe"
+# the network path: sysfs per device, /proc/net/snmp and arp, sysctls,
+# rtl8686gmac
+for d in eth0 eth0.2 br0; do
+	mkdir -p "$T/sys/class/net/$d/statistics"
+	echo 02:aa:bb:cc:dd:01 > "$T/sys/class/net/$d/address"
+	echo 0x1003 > "$T/sys/class/net/$d/flags"
+	for k in rx_packets rx_dropped tx_packets tx_dropped tx_errors; do
+		echo 5 > "$T/sys/class/net/$d/statistics/$k"
+	done
+done
+echo 00:00:00:01:00:02 > "$T/sys/class/net/eth0.2/address"
+echo 70 > "$T/sys/class/net/eth0.2/statistics/rx_packets"
+cat > "$P/net/snmp" <<'EOF'
+Ip: Forwarding DefaultTTL InReceives InHdrErrors InAddrErrors ForwDatagrams InUnknownProtos InDiscards InDelivers OutRequests
+Ip: 2 64 34 0 0 0 0 0 34 6
+Icmp: InMsgs InErrors InEchos OutMsgs OutEchoReps
+Icmp: 0 0 0 0 0
+IcmpMsg: InType3
+IcmpMsg: 0
+Tcp: RtoAlgorithm RtoMin
+Tcp: 1 200
+Udp: InDatagrams NoPorts InErrors OutDatagrams
+Udp: 30 4 0 6
+EOF
+printf 'IP address       HW type     Flags       HW address            Mask     Device\n192.168.1.2      0x1         0x2         02:aa:bb:cc:dd:99     *        br0\n' > "$P/net/arp"
+mkdir -p "$P/sys/net/ipv4/conf/all" "$P/sys/net/ipv4/conf/br0" "$P/rtl8686gmac"
+echo 0 > "$P/sys/net/ipv4/conf/all/rp_filter"
+echo 1 > "$P/sys/net/ipv4/conf/br0/arp_ignore"
+echo "0 eth0.2" > "$P/rtl8686gmac/dev_port_mapping"
 cat > "$T/stub/sleep" <<EOF
 #!/bin/sh
 awk -v d="\$1" '{ printf "%.2f %s\n", \$1 + d, \$2 }' "$P/uptime" > "$P/uptime.new" && mv "$P/uptime.new" "$P/uptime"
@@ -116,7 +145,14 @@ chmod 755 "$T/stub/"*
 export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_LOG="$T/log" ODI_NO_TIMER=1
 export ODI_BAKED_KEYS="$T/baked_keys" ODI_FAKE_ROOT="$R" ODI_DEVLOG="$T/devlog" ODI_GUARD_TICK_MS=100
 export ODI DEBUG_PROC="$P" DEBUG_RUN="$T/run" DEBUG_DIR="$D" DEBUG_TMP="$T/tmp"
-export DEBUG_PATH="$T/stub:$PATH" DEBUG_FREE_KB=1000 DEBUG_WAIT=3
+export DEBUG_PATH="$T/stub:$PATH" DEBUG_FREE_KB=1000 DEBUG_WAIT=3 DEBUG_SYS="$T/sys"
+# odi as debug.sh sees it: the host link down until 330 fake seconds
+cat > "$T/odi-host-link" <<EOF
+#!/bin/sh
+[ "\$(cut -d. -f1 "$P/uptime")" -ge 330 ] || export FAKE_HOST_DOWN=1
+exec "$ODI" "\$@"
+EOF
+chmod 755 "$T/odi-host-link"
 # a fresh boot: RAM gone (the guard stopped first)
 boot() {
 	[ -f "$T/run/trial-guard" ] && sed -i 's/^state=armed$/state=committed/' "$T/run/trial-guard"
@@ -164,8 +200,8 @@ init
 # the daemon finds the management trap gone (OMCI) and adds it again,
 # 3 times, then stops checking
 FAKE_RG_ACL_GONE=1 timeout 30 "$ODI" daemon --passes 30 > /dev/null 2>&1 < /dev/null
-if DEBUG_END=400 timeout 300 sh "$DBG" snap; then ok; else bad "snap failed"; fi
-S2=$D/snap-2.log F2=$D/fast-2.log
+if ODI=$T/odi-host-link DEBUG_END=400 timeout 300 sh "$DBG" snap; then ok; else bad "snap failed"; fi
+S2=$D/snap-2.log F2=$D/fast-2.log L2=$D/link-2.log
 # boot 1's files gzipped (stock has no gunzip: docs say how to read them)
 absent "$D/boot-1.log"
 absent "$D/snap-1.log"
@@ -260,6 +296,38 @@ size=$(wc -c < "$S2")
 if [ "$size" -le 16384 ]; then ok; else bad "snap-2.log is $size bytes, cap 16384"; fi
 size=$(wc -c < "$F2")
 if [ "$size" -le 32768 ]; then ok; else bad "fast-2.log is $size bytes, cap 32768"; fi
+# the host link up at 330 s: noted, a snapshot at once and the regular
+# ones after it into link-2.log, with the network path; none before it
+has '\] debug.sh: host up (port up, SerDes status 0x00000111): snapshots into link-2.log from now$' "$D/boot-2.log"
+c=$(grep -c 'debug.sh: host up' "$D/boot-2.log")
+if [ "$c" = 1 ]; then ok; else bad "host link noted $c times, want 1"; fi
+has '^== \[330.00\] snapshot$' "$L2"
+has '^== \[390.00\] snapshot$' "$L2"
+lacks '^== \[300.00\] snapshot$' "$L2"
+lacks '^== \[330.00\] snapshot$' "$S2"
+lacks '^path ' "$S2"
+has '^path eth0.2 mac=00:00:00:01:00:02 flags=0x1003 rx=70 rxdrop=5 tx=5 txdrop=5 txerr=5$' "$L2"
+has '^path br0 mac=02:aa:bb:cc:dd:01 ' "$L2"
+c=$(grep -c '^path eth0 ' "$L2")
+if [ "$c" = 2 ]; then ok; else bad "path lines in $c link snapshots, want 2"; fi
+has '^snmp Ip InReceives=34 InHdrErrors=0 InAddrErrors=0 InDiscards=0 InDelivers=34 OutRequests=6$' "$L2"
+has '^snmp Icmp InMsgs=0 InEchos=0 OutMsgs=0 OutEchoReps=0$' "$L2"
+has '^snmp Udp InDatagrams=30 NoPorts=4 InErrors=0 OutDatagrams=6$' "$L2"
+lacks '^snmp Tcp' "$L2"
+lacks '^snmp IcmpMsg' "$L2"
+# the rarely changing part once (it never changes here), and the whole
+# state again at the link
+c=$(grep -c '^-- path changed:$' "$L2")
+if [ "$c" = 1 ]; then ok; else bad "path state printed $c times, want 1"; fi
+has '^-- state changed:$' "$L2"
+has '^ip route$' "$L2"
+has '^arp 192.168.1.2 ' "$L2"
+has '^sysctl all rp_filter=0 arp_ignore=- arp_filter=- accept_local=-$' "$L2"
+has '^sysctl br0 rp_filter=- arp_ignore=1 ' "$L2"
+has '^rtl8686gmac: dev_port_mapping$' "$L2"
+has '^dev_port_mapping: 0 eth0.2 $' "$L2"
+size=$(wc -c < "$L2")
+if [ "$size" -le 16384 ]; then ok; else bad "link-2.log is $size bytes, cap 16384"; fi
 has '\] debug.sh: snapshots end$' "$D/boot-2.log"
 absent "$T/tmp/odi-snap.out"
 
