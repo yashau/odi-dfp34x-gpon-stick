@@ -300,7 +300,7 @@ both	mib-cs	OMCI_VENDOR_PRODUCT_CODE	a	identity.vendor_product_code	-	-	-	-	-	-	
 both	mib-cs	OMCI_WAN_QOS_QUEUE_NUM	a	omci.wan_qos_queues	-	-	-	-	-	-	-
 both	mib-hs	OUI	d	-	-	-	-	-	-	-	TR-069 DeviceInfo OUI (web GPON page); no OMCI reader
 both	mib-hs	PON_DETECT_ENABLE	d	-	-	-	-	-	-	-	GPON/EPON auto-detect + reboot: off by design
-both	mib-hs	PON_LED_SPEC	d	-	-	-	-	-	-	-	not offered (owner): an SFP stick has no LED anyone sees
+both	mib-hs	PON_LED_SPEC	d	-	-	-	-	-	-	-	not offered (owner); fixed: odi init writes stock's default 0 (startup: PON LED spec)
 both	mib-hs	PON_MODE	d	-	-	-	-	-	-	-	always GPON (EPON/fibre modes need hardware/firmware this image drops)
 both	mib-hs	PON_VENDOR_ID	a	identity.vendor_id	-	-	-	-	-	-	-
 2iy3	mib-cs	PORT_FW_ENABLE	d	-	-	-	-	-	-	-	router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs)
@@ -508,7 +508,7 @@ both	uboot-env	<rest of the environment>	d	-	-	-	-	-	-	-	not in the dumps; audit
 2iy3	boot	Init_rg_api storm control	a	switch.storm_control.broadcast,switch.storm_control.unknown_unicast,switch.storm_control.unknown_multicast,switch.storm_control.multicast,switch.storm_control.unit,switch.storm_control.ports	-	-	-	-	-	-	last shared meter, 1000 pps, ports 0-2
 both	boot	startup: br0, eth0.2, ELAN MAC	a	identity.mac	-	-	-	-	-	-	the management bridge
 both	boot	startup: LAN IP on br0	a	management.address	-	-	-	-	-	-	-
-both	boot	startup: PON LED spec	d	-	-	-	-	-	-	-	not offered (owner): an SFP stick has no LED anyone sees
+both	boot	startup: PON LED spec	d	-	-	-	-	-	-	-	fixed: odi init makes the same write, rtk_pon_led_SpecType_set(0), just before the laser pins (the PON LED outputs may drive SFP pins such as LOS)
 2iy3	boot	startup: ip-mcast lookup-miss flood-in-vlan on ports 0, 2	d	-	-	-	-	-	-	-	fixed: odi init makes the same two writes (unknown IPv4 multicast floods in the VLAN)
 both	boot	startup: phy-force-power-down disable on all ports	d	-	-	-	-	-	-	-	no copper PHY on either stick; a no-op kept out (verify nothing changes on a stick)
 both	boot	startup: /var/passwd from SUPER_NAME/USER_NAME	d	-	-	-	-	-	-	-	odi is key-only SSH plus the console shell
@@ -1099,7 +1099,7 @@ both	rtdrv	rtk_pkt_rxDump_clear	d	-	-	-	-	-	-	-	debug packet TX/RX dump
 both	rtdrv	rtk_pkt_rxDump_get	d	-	-	-	-	-	-	-	debug packet TX/RX dump
 both	rtdrv	rtk_pkt_rxFifoDump_get	d	-	-	-	-	-	-	-	debug packet TX/RX dump
 both	rtdrv	rtk_pkt_tx_send	d	-	-	-	-	-	-	-	debug packet TX/RX dump
-both	rtdrv	rtk_pon_led_SpecType_set	d	-	-	-	-	-	-	-	not offered (owner): an SFP stick has no LED anyone sees
+both	rtdrv	rtk_pon_led_SpecType_set	d	-	-	-	-	-	-	-	fixed: odi init writes stock startup's type 0; no key
 both	rtdrv	rtk_pon_led_status_set	d	-	-	-	-	-	-	-	LED state driven by the stack
 both	rtdrv	rtk_ponmac_bwThreshold_get	c	-	-	-	-	-	-	-	PON MAC state (odi show pon/optics)
 both	rtdrv	rtk_ponmac_bwThreshold_set	d	-	-	-	-	-	-	-	T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows

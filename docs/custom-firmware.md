@@ -83,14 +83,16 @@ every program finds the `flash` script. Then `inittab` respawns `login` on
 
 4. **rc10, rc14**: router sysctls (`ip_forward=1`, IPv6 forwarding, conntrack
    timeouts).
-5. **rc32** `startup &` (a thin wrapper over `libmib`): PON LED spec
-   (`rtk_pon_led_SpecType_set`), IGMP/MLD snooping, DHCP server, then the LAN
-   bridge: `brctl addbr br0`, MAC from `ELAN_MAC_ADDR`, `stp off`, `setfd`,
+5. **rc32** `startup &` (a thin wrapper over `libmib`): IGMP/MLD snooping,
+   DHCP server, then the LAN bridge: `brctl addbr br0`, MAC from
+   `ELAN_MAC_ADDR`, `stp off`, `setfd`,
    `setageing`, `brctl addif br0 eth0.2`,
    `echo 0 eth0.2 > /proc/rtl8686gmac/dev_port_mapping`; `Init_rg_api` again;
    `Init_RG_ELan` (`rtk_rg_lanInterface_add` with the LAN IP, mask, MAC, MTU
    1500 and port mask); `ifconfig br0 <ip> netmask <mask> mtu <mtu>`; writes
-   `/var/passwd` from `SUPER_NAME`/`USER_NAME`; `startDaemon`, `startPON`,
+   `/var/passwd` from `SUPER_NAME`/`USER_NAME`; `startDaemon`, `startPON`
+   (PON LED spec: `rtk_pon_led_SpecType_set` with `PON_LED_SPEC`), the
+   laser pins,
    `startWan`, `startRest`; `diag port set phy-force-power-down port all state
    disable`; RG ACLs; `0` into `/proc/power_flag`;
    `diag l2-table set lookup-miss port 0|2 ip-mcast action flood-in-vlan`;
@@ -471,8 +473,7 @@ In order:
    `/proc/power_flag`. **Todo**: the RG LAN interface
    (`rtk_rg_lanInterface_add`) once its layout is verified on a stick
    (decided: `br0` only for now).
-10. **Switch.** Storm control and frame size: direct calls. **Todo**: IP
-   multicast lookup-miss flooding on ports 0 and 2, PON LED spec.
+10. **Switch.** Storm control and frame size: direct calls.
 11. **OMCI.** Write `/var/config/omci_custom_opt.conf` from
    `omci.feature_options` and `/var/config/omci_mib.cfg` as the image's file
    plus the `omci.mib_cfg` lines, only if they differ (the stock copy
@@ -480,7 +481,12 @@ In order:
    non-zero, as `runomci.sh` does (`config apply` of an omci key rewrites
    them the same way before it restarts `omci_app`); then
    start `omci_app` with arguments rendered from the config (`-t bridge`
-   always; `-m disable` unless TR-069 over OMCI is wanted).
+   always; `-m disable` unless TR-069 over OMCI is wanted). Then stock
+   `startup`'s fixed writes, in its order: the PON LED spec (decision 29),
+   the two laser pins (decision 17), and unknown IPv4 multicast flooding
+   on ports 2 and 0 (decision 28). IPv6 multicast lookup-miss is left as
+   the chip has it, as stock leaves it (read it on a stick:
+   [odi-coverage.md](odi-coverage.md)).
 12. **SSH.** The keys baked into the image (`/etc/odi/authorized_keys`)
     followed by `ssh.authorized_keys` go to `/var/run/odi/authorized_keys`,
     which the image links as root's `authorized_keys`. The ed25519 host key
@@ -975,7 +981,7 @@ calls above. v1 = exposed in the first release.
 | `pon.recovery.*` | — | `odi daemon`, `rtk_gpon_deActivate`, OMCI MIB reset, `rtk_gpon_activate` | live | yes |
 | `snmp.*` | — | `odi daemon` | live | yes |
 | `metrics.*` | — | `odi daemon` | live | yes |
-| — (dropped) | `PON_LED_SPEC` | not offered: an SFP stick has no LED anyone sees | — | no |
+| — (fixed) | `PON_LED_SPEC` (`startup`: `rtk_pon_led_SpecType_set`) | no key; `odi init` makes stock's write with its default, 0 | boot | fixed |
 | — (dropped) | `LBD_*` | not offered: a loop can only form on the host side of the one host link, where the host's STP handles it | — | no |
 | `system.watchdog` | (`rc34`) | `/proc/watchdog/watchdog_flag` | reboot | yes |
 | `system.trial_timeout`, `trial_omci` | — | the trial guard | reboot | yes |
@@ -2215,6 +2221,18 @@ Settled for the trial guard, logging and time:
     The 2C3's `startup` does something different (port 2 only, forward or
     drop from its IGMP snooping setting), so the write is the 2IY3's. A
     failed write is an init failure.
+29. **`odi init` makes stock's PON LED spec write, with no key.** On both
+    sticks stock `startup` calls `startPON` right after `startDaemon` and
+    before the laser pins (2IY3 402c98, 2C3 402f70); it reads
+    `PON_LED_SPEC` and calls `rtk_pon_led_SpecType_set(value)` (2IY3
+    401a44, 2C3 402bc0; opt 13719, 12 bytes, type at 0; the two sticks'
+    wrappers are identical). `PON_LED_SPEC` is MIB id 806, default 0 in
+    both sticks' `configd` key table, and neither image's default XML sets
+    it, so stock writes 0. The chip's PON LED and alarm outputs may be
+    wired to SFP pins such as LOS, so `odi init` makes the same write at
+    the same point, after `omci_app`, just before the laser pins.
+    `pon.led_spec` stays not offered. Stock prints a failure and carries
+    on; in `odi init` it is an init failure.
 
 ## Building
 
