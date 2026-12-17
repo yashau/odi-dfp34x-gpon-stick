@@ -1688,8 +1688,9 @@ partition, before the watchdog flag). The guard checks every 5 seconds:
 | `odi daemon` | its pid in `/var/run/odi/daemon.pid` is alive |
 | `omci_app` | running (`system.trial_omci`, default on: without it the stick does no PON) |
 | Host link | up: port 0's link AND the SerDes status register `0x021a78` reading `0x111` on the second of two reads, stock boa's two-part check, which the daemon's host SerDes search also makes ([odi init and odi daemon](#odi-init-and-odi-daemon)) |
+| Host unicast | `br0` has received at least one frame addressed to its own MAC (once is enough; kept in `/var/run/odi/trial-guard`) |
 
-- All five at two checks in a row: the guard stands down. The trial keeps
+- All six at two checks in a row: the guard stands down. The trial keeps
   running; `odi system firmware install --commit` makes it permanent, and a
   power cycle before that still returns to the committed bank.
 - `odi init` exits non-zero, or dies before writing its status: reboot at
@@ -1698,7 +1699,10 @@ partition, before the watchdog flag). The guard checks every 5 seconds:
   started: reboot. The reason goes to the kernel log and
   `/var/run/odi/trial-guard`. For the host link it says what the read
   saw: `no host link (port down)`, `(port unreadable)`, `(port up,
-  SerDes status 0x...)` or `(port up, SerDes status unreadable)`.
+  SerDes status 0x...)` or `(port up, SerDes status unreadable)`. For
+  the unicast it gives the link and what `br0` received instead:
+  `no unicast to br0 (link up, 12 other frames)`, or `(link up, br0
+  unreadable: <error>)`.
 - `odi system firmware install --commit` stops an armed guard; so does a
   `sw_commit` that names the running bank (the environment is re-read at
   every check).
@@ -1708,12 +1712,31 @@ A reboot from the guard lands on the committed bank: U-Boot already reset
 
 The host link is required because a trial that never links to the host
 carries no traffic and cannot be reached to commit it, which is no better
-than a broken userland (decision 31). Only the link counts, not frames: a
-host that links but sends nothing is still healthy. The `auto` search
+than a broken userland (decision 31). The `auto` search
 boots in 0 and steps every 21 s through 1, 3, 4 and 7, so it reaches 7,
 the last, about 84 s after `odi daemon` starts, inside the default 180 s.
 A trial on a bench with no host plugged in rolls back; plug the host in
 first.
+
+A link is not enough either: the host's traffic must reach the stick's IP
+stack. If `br0`'s MAC is not one the bridge takes as its own (on the
+2.6.30 bridge a frame is delivered locally only when its destination is
+a port's MAC), the host's unicast to `br0` is forwarded or dropped, never
+received: the link is up, broadcasts and ARP requests arrive, and the
+stick cannot be reached (decision 32). So the guard also waits for one
+unicast frame to `br0`'s own MAC. It opens an `AF_PACKET` socket bound to
+`br0` (every protocol, a 2 KiB receive buffer, the first 14 bytes of each
+frame read) and counts a frame only when the kernel marks it for this
+host (`PACKET_HOST`) and its destination is `br0`'s current MAC
+(`/sys/class/net/br0/address`, re-read at every check). Broadcasts,
+multicasts, frames the stick sends and frames to a port's MAC don't
+count. A frame on `br0` with `PACKET_HOST` is one the bridge passed up to
+the IP stack, which is what has to work. After the first one the socket
+is closed. Interface counters can't tell: `br0`'s `rx_packets` counts
+broadcasts and multicasts, and the IP counters in `/proc/net/snmp` are
+for every interface, `lo` included. Any unicast does: a ping, the
+tester's SSH, the router's ARP reply or DHCP. A host that links but
+never sends anything to the stick in the window rolls the trial back.
 
 Why 180 seconds: nothing the guard checks needs the PON to range. The stock
 firmware's full time to service after a power cycle is about 3 minutes
@@ -1729,7 +1752,7 @@ cycle takes to come back. `system.trial_timeout` takes 60 to 3600 seconds.
 ```
 trial       yes: bank 1 runs once; a reboot returns to bank 0
 guard       armed: reboots in 141 s unless healthy (timeout 180 s)
-  health    init ok, ssh ok, daemon ok, omci_app missing, host link down (port down)
+  health    init ok, ssh ok, daemon ok, omci_app missing, host link down (port down), host unicast none yet
   keep it:  odi system firmware install --commit
 ```
 
@@ -2040,8 +2063,10 @@ timeout 10 tools/stick-ssh.sh 'odi system firmware status; cat /var/run/odi/tria
 ```
 
 Expected: `trial       yes`, then `guard       armed` with every health
-item `ok` except possibly `omci_app` and `host link` in the first seconds
-(the host link can take up to one pass of the SerDes search), and soon after
+item `ok` except possibly `omci_app`, `host link` and `host unicast` in the
+first seconds (the host link can take up to one pass of the SerDes search;
+`host unicast` turns `ok` with the first frame to `br0`, and the SSH
+command itself is one), and soon after
 `guard       stood down: the boot was healthy`. Then
 `odi system firmware install --commit` prints `committed` (and `trial guard
 stopped` if it was still armed), and `status` shows `trial       no`.
@@ -2514,10 +2539,21 @@ Settled by the owner (trial guard):
 31. **A trial is healthy only with the host link up within the guard
     window.** The guard's health also requires the host link, read as the
     daemon's SerDes search reads it (port 0 up AND the second read of
-    `0x021a78` == `0x111`, stock boa's check). Link only, not received
-    frames. A trial that never links to the host is rolled back at
+    `0x021a78` == `0x111`, stock boa's check). A trial that never links to the host is rolled back at
     `system.trial_timeout` with `no host link (<what the read saw>)` as
     the reason ([The trial guard](#the-trial-guard)).
+32. **A trial is healthy only once `br0` has received a unicast frame to
+    its own MAC within the guard window**, in addition to the five
+    checks above. A frame counts only if the kernel delivered it to this
+    host (`PACKET_HOST` on an `AF_PACKET` socket bound to `br0`) and its
+    destination is `br0`'s current MAC; broadcasts, multicasts and frames
+    to a port's MAC don't. It proves a path from the host to the IP
+    stack, which a link alone does not: with a port MAC that differs from
+    `br0`'s, the 2.6.30 bridge never delivers the host's unicast to
+    `br0`, and the stick is unreachable with the link up. The tester sends
+    traffic during the window (a ping is enough); a trial with no host
+    sending rolls back with `no unicast to br0 (link up, <n> other
+    frames)` ([The trial guard](#the-trial-guard)).
 
 ## Building
 

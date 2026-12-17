@@ -349,14 +349,20 @@ What happens:
 The trial guard checks every 5 s that `odi init` finished with status 0, that
 SSH listens, that `odi daemon` runs, that `omci_app` runs and that the host
 link is up (port 0 up and the SerDes status register at `0x111`, the check
-the daemon's SerDes search makes). When all five hold at two checks in a row
-it **stands down** (the trial keeps running; it's
+the daemon's SerDes search makes), and that `br0` has received at least one
+unicast frame addressed to its own MAC (broadcasts don't count: this proves
+your traffic reaches the stick's IP stack). When all six hold at two checks
+in a row it **stands down** (the trial keeps running; it's
 yours to commit). If `odi init` fails it reboots at once; if the boot isn't
 healthy **180 s** after the guard started (`system.trial_timeout`, default
 180, range 60 to 3600; `system.trial_omci`, default on, makes `omci_app` part
 of "healthy"), it reboots. Either reboot returns to the committed bank. Don't
 change either key in this run: `odi.toml` doesn't exist before this boot, so
 the defaults apply.
+
+**Send traffic to the stick during the window**: the `ping $STICK` below is
+enough, and so is an SSH attempt. A trial on a bench with no host, or with a
+host that never sends anything to the stick, is not healthy and rolls back.
 
 The new firmware's login is **root with your key**:
 
@@ -380,7 +386,7 @@ sw_tryactive-
 ...
 trial       yes: bank 0 runs once; a reboot returns to bank 1
 guard       armed: reboots in 141 s unless healthy (timeout 180 s)
-  health    init ok, ssh ok, daemon ok, omci_app ok, host link ok
+  health    init ok, ssh ok, daemon ok, omci_app ok, host link ok, host unicast ok
   keep it:  odi system firmware install --commit
 ```
 
@@ -394,8 +400,10 @@ what it already accepted.
 refused, wait: within 180 s of boot (plus about a minute of boot) the guard
 reboots it, and about a minute after that the old firmware answers again with
 `old`. Then check `old 'cat /proc/cmdline'` shows the committed bank, and
-report: how long until the reboot, what you saw on the console if wired, and
-whether ping answered during the trial. Don't retry the trial without being
+report: how long until the reboot, what you saw on the console if wired
+(`no unicast to br0 (link up, ...)` in the guard's reason means the link
+came up but nothing you sent reached the stick), and whether ping answered
+during the trial. Don't retry the trial without being
 asked.
 
 **If `status` shows `guard       rebooting: <reason>`**, copy the line (and
