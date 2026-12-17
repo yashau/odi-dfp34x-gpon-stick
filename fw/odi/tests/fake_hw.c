@@ -43,6 +43,35 @@ static void logf_(const char *fmt, ...)
 
 static long root_file(const char *path, char *buf, unsigned long cap);
 
+/* An RG call that changes state ('r'): recorded like a set, logged as
+ * its nonzero big-endian words (every other byte is zero, so the line
+ * is the exact buffer). $FAKE_RG_FAIL=<wrapper name> fails that call
+ * with an RT_ERR code. A LAN interface gets the next index. */
+static int fk_rg(int k, uint8_t *b)
+{
+	char line[640];
+	const char *f = getenv("FAKE_RG_FAIL");
+	unsigned o;
+	int n = 0;
+
+	if (fake.nsets < FAKE_MAXSETS) {
+		fake.sets[fake.nsets].call = k;
+		memcpy(fake.sets[fake.nsets].buf, b, rt_calls[k].len);
+		fake.nsets++;
+	}
+	line[0] = 0;
+	for (o = 0; o + 4 <= rt_calls[k].len; o += 4)
+		if (rt_be32(b + o) && n < (int)sizeof(line) - 20)
+			n += snprintf(line + n, sizeof(line) - (size_t)n, " @%x=%08x", o,
+				      rt_be32(b + o));
+	logf_("rg %s%s", rt_calls[k].name, line);
+	if (f && !strcmp(f, rt_calls[k].name))
+		return 0x1003;
+	if (k == RT_RG_LAN_ADD)
+		rt_put32(b + RT_RG_LAN_CONF, (uint32_t)fake.rg_idx++);
+	return 0;
+}
+
 static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 {
 	uint8_t *b = vbuf;
@@ -51,10 +80,12 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	(void)ctx;
 	fake.ngets++;
 	for (k = 0; k < RT_NCALLS; k++)
-		if (rt_calls[k].dir == 'g' && rt_calls[k].opt == opt)
+		if ((rt_calls[k].dir == 'g' || rt_calls[k].dir == 'r') && rt_calls[k].opt == opt)
 			break;
 	if (k == RT_NCALLS || rt_calls[k].len != len)
 		return -EINVAL;
+	if (rt_calls[k].dir == 'r')
+		return fk_rg(k, b);
 	switch (k) {
 	case RT_PON_STATUS: { /* fake.pon, ODI_FAKE_ROOT/fake/pon_state, $FAKE_PON, or O5 */
 		char st[8];
@@ -142,6 +173,32 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0xe0, 1);
 		rt_put32(b + 0xe4, 1);
 		break;
+	case RT_RG_INIT_GET: /* what stock's Init_rg_api sets (boot.c) */
+		rt_put32(b, 0x70000000);
+		rt_put32(b + 0x04, 4001);
+		rt_put32(b + 0x08, 4002);
+		rt_put32(b + 0x0c, 4000);
+		rt_put32(b + 0x10, 4005);
+		rt_put32(b + 0x14, 4012);
+		break;
+	case RT_RG_INTF_FIND: { /* one LAN interface, index 0, as stock's */
+		static const uint8_t mac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
+		uint8_t *l = b + RT_RG_INTF_LANCONF;
+
+		if ((int32_t)rt_be32(b + 0x188) > 0)
+			return 0x1003;
+		rt_put32(l, 2);
+		memcpy(l + 0x04, mac, 6);
+		rt_put32(l + 0x0c, 0xc0a80101);
+		rt_put32(l + 0x10, 0xffffff00);
+		rt_put32(l + 0x28, 0x19);
+		rt_put32(l + 0x2c, 0x09);
+		rt_put32(l + 0x30, 4009);
+		rt_put32(l + 0x38, 0xffffffff);
+		rt_put32(l + 0x3c, 1500);
+		rt_put32(b + 0x188, 0);
+		break;
+	}
 	default: break;
 	}
 	return 0;
@@ -245,6 +302,14 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 		if (getenv("FAKE_GPIO_FAIL"))
 			return 3; /* an RT_ERR code */
 	}
+	if (k == RT_RG_METER_SET) { /* the RG meter: $FAKE_RG_FAIL as an 'r' call */
+		const uint8_t *m = buf;
+
+		logf_("rg rtk_rg_shareMeter_set %u %u %u", rt_be32(m), rt_be32(m + 4),
+		      rt_be32(m + 8));
+		if (getenv("FAKE_RG_FAIL") && !strcmp(getenv("FAKE_RG_FAIL"), rt_calls[k].name))
+			return 0x1003;
+	}
 	if (k == RT_L2_LMISS_SET)
 		logf_("lookup-miss port %u type %u action %u", rt_be32((const uint8_t *)buf + 0x34),
 		      rt_be32((const uint8_t *)buf + 0x3c), rt_be32((const uint8_t *)buf + 0x40));
@@ -290,6 +355,9 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 		return r;
 	if (!strcmp(path, "/proc/lan_sds/lan_sds_cfg"))
 		s = "1\n";
+	else if (!strcmp(path, "/sys/class/net/br0/address") ||
+		 !strcmp(path, "/sys/class/net/eth0/address")) /* the kernel's MAC */
+		s = "00:e0:4c:86:70:01\n";
 	else if (!strcmp(path, "/etc/omci_mib.cfg"))
 		s = "# image omci_mib.cfg\n";
 	else if (!strcmp(path, "/proc/mtd"))

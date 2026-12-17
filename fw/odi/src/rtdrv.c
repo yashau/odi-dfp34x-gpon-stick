@@ -24,8 +24,8 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_MAXPKT_GET] = { "rtk_switch_maxPktLenByPort_get", 'g', 12127, 656, 0 },
 	[RT_DEVINFO] = { "rtk_switch_deviceInfo_get", 'g', 12119, 656, 0 },
 	/* RG: librtk issues every rtk_rg_* call as a getsockopt, the mutating
-	 * ones too (rtk_rg_lanInterface_add is get 13220). Only these two
-	 * lookups are made, by `odi probe`, to capture the layouts. */
+	 * ones too ('r' below). `odi probe` makes these two lookups so a
+	 * stock boot and an odi boot can be compared byte for byte. */
 	[RT_RG_INIT_GET] = { "rtk_rg_initParam_get", 'g', 13218, 156, 0 },
 	[RT_RG_INTF_FIND] = { "rtk_rg_intfInfo_find", 'g', 13235, 396, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
@@ -74,6 +74,20 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * Verified: both sticks' librtk.so agree, and both sticks' stock
 	 * binaries issue it (2IY3 diag via startup, 2C3 startup itself). */
 	[RT_L2_LMISS_SET] = { "rtk_l2_portLookupMissAction_set", 's', 10832, 516, 1 },
+	/* stock Init_rg_api and Init_RG_ELan, and startup's gateway service
+	 * ports (boot.c). The librtk wrappers (2IY3 d38a8, d3448, cd348)
+	 * copy the caller's struct in whole, getsockopt, and copy it back;
+	 * not verified until `odi probe` on stock and on odi agree. */
+	[RT_RG_INIT_SET] = { "rtk_rg_initParam_set", 'r', 13219, 156, 0 },
+	[RT_RG_LAN_ADD] = { "rtk_rg_lanInterface_add", 'r', 13220, 76, 0 },
+	[RT_RG_GWSVC_ADD] = { "rtk_rg_gatewayServicePortRegister_add", 'r', 13308, 16, 0 },
+	/* Init_rg_api's control-packet ACLs (boot.c): the wrapper (2IY3
+	 * d1570) copies the 416-byte rule in with the index @0x1a0,
+	 * getsockopt 13250 with length 424, and copies both back */
+	[RT_RG_ACL_ADD] = { "rtk_rg_aclFilterAndQos_add", 'r', 13250, 424, 0 },
+	/* rtk_rg_shareMeter_set(index, rate, ifg): setsockopt 13253, 12
+	 * bytes, the three arguments in order (2IY3 c956c) */
+	[RT_RG_METER_SET] = { "rtk_rg_shareMeter_set", 's', 13253, 12, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -168,6 +182,12 @@ void rt_put32(uint8_t *p, uint32_t v)
 	p[1] = (uint8_t)(v >> 16);
 	p[2] = (uint8_t)(v >> 8);
 	p[3] = (uint8_t)v;
+}
+
+static void rt_put16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)(v >> 8);
+	p[1] = (uint8_t)v;
 }
 
 void rt_enc(uint8_t *buf, enum rt_call c)
@@ -621,6 +641,13 @@ int rt_do_set(const struct rtio_rw *io, enum rt_call c, const uint8_t *buf)
 	return io->set(io->ro.ctx, rt_calls[c].opt, buf, rt_calls[c].len);
 }
 
+int rt_do_rg(const struct rtio_rw *io, enum rt_call c, uint8_t *buf)
+{
+	if (rt_calls[c].dir != 'r')
+		return -22;
+	return io->ro.get(io->ro.ctx, rt_calls[c].opt, buf, rt_calls[c].len);
+}
+
 int rt_pon_status(const struct rtio *io, uint32_t *st)
 {
 	uint8_t b[4];
@@ -744,4 +771,159 @@ void rt_enc_l2_lmiss_set(uint8_t *buf, int port, int type, int action)
 	rt_put32(buf + 0x34, (uint32_t)port);
 	rt_put32(buf + 0x3c, (uint32_t)type);
 	rt_put32(buf + 0x40, (uint32_t)action);
+}
+
+/* initParam_set: libmib Init_rg_api (2IY3) memsets the 156 bytes at
+ * sp+36 (37198), then: bit 29 from MAC_BASED_TAG_DECISION & 1 (371c8..
+ * 37200), the five VLAN ids at @4..@0x14 (sw 40..56(sp), 3723c..372b0),
+ * bit 28 set or cleared by PON_MODE == 1 (372b8..372f8), bits 31:30 = 1
+ * or 0 by MP_MODE & 4 (3730c..3734c). diag's `rg init callback`
+ * handlers store the same fields the same way (56212c: igmpSnooping
+ * <<30 masked 0x3fffffff, macBasedTag <<29, wanPortGponMode <<28,
+ * ivlMulticastSupport bit 27; 562cf8: fwdVlan_CPU, _CPU_SVLAN,
+ * _Proto_Block, _BD_Int, _BD_Oth at @4..@0x14). */
+void rt_enc_rg_init(uint8_t *buf, const struct rt_rg_init *p)
+{
+	rt_enc(buf, RT_RG_INIT_SET);
+	rt_put32(buf, (p->igmp_snooping & 3) << 30 | (p->mac_based_tag & 1) << 29 |
+			  (p->wan_gpon_mode & 1) << 28 | (p->ivl_multicast & 1) << 27);
+	rt_put32(buf + 0x04, p->fwd_vlan_cpu);
+	rt_put32(buf + 0x08, p->fwd_vlan_cpu_svlan);
+	rt_put32(buf + 0x0c, p->fwd_vlan_proto_block);
+	rt_put32(buf + 0x10, p->fwd_vlan_bind_internet);
+	rt_put32(buf + 0x14, p->fwd_vlan_bind_other);
+}
+
+void rt_dec_rg_init(const uint8_t *buf, struct rt_rg_init *p)
+{
+	uint32_t w = rt_be32(buf);
+
+	p->igmp_snooping = w >> 30;
+	p->mac_based_tag = w >> 29 & 1;
+	p->wan_gpon_mode = w >> 28 & 1;
+	p->ivl_multicast = w >> 27 & 1;
+	p->fwd_vlan_cpu = rt_be32(buf + 0x04);
+	p->fwd_vlan_cpu_svlan = rt_be32(buf + 0x08);
+	p->fwd_vlan_proto_block = rt_be32(buf + 0x0c);
+	p->fwd_vlan_bind_internet = rt_be32(buf + 0x10);
+	p->fwd_vlan_bind_other = rt_be32(buf + 0x14);
+}
+
+/* lanInterface_add: libmib Init_RG_ELan (2IY3) memsets 72 bytes at
+ * sp+200 (367e8) and fills @0 ip_version (36818), @0x14 the IPv6
+ * address and @0x24 its prefix (36888.., 368e0..), @0xc and @0x10 the
+ * IPv4 address and mask (36a2c, 36a50), @4..9 the MAC (36a74..36a9c),
+ * @0x30 the VLAN (36ac0), @0x38 -1 and @0x3c 1500 (36acc, 36ad8), @0x2c
+ * the untagged ports and @0x28 the same | 0x18 (36b24, 36b2c). The
+ * librtk wrapper (d3448) sends those 72 bytes and the caller's index
+ * at @0x48 (d34f8: Init_RG_ELan passes -1), getsockopt 13220, and
+ * hands the index back from @0x48. */
+void rt_enc_rg_lan(uint8_t *buf, const struct rt_rg_lan *c, int32_t idx)
+{
+	rt_enc(buf, RT_RG_LAN_ADD);
+	rt_put32(buf + 0x00, c->ip_version);
+	memcpy(buf + 0x04, c->gmac, 6);
+	rt_put32(buf + 0x0c, c->ip);
+	rt_put32(buf + 0x10, c->mask);
+	memcpy(buf + 0x14, c->ipv6, 16);
+	rt_put32(buf + 0x24, c->ipv6_prefix);
+	rt_put32(buf + 0x28, c->port_mask);
+	rt_put32(buf + 0x2c, c->untag_mask);
+	rt_put32(buf + 0x30, c->vlan);
+	rt_put32(buf + 0x34, c->vlan_pri_enable);
+	rt_put32(buf + 0x38, (uint32_t)c->vlan_pri);
+	rt_put32(buf + 0x3c, c->mtu);
+	rt_put32(buf + 0x40, c->ivl);
+	rt_put32(buf + 0x44, c->replace_subnet);
+	rt_put32(buf + RT_RG_LAN_CONF, (uint32_t)idx);
+}
+
+void rt_dec_rg_lan(const uint8_t *conf, struct rt_rg_lan *c)
+{
+	c->ip_version = rt_be32(conf);
+	memcpy(c->gmac, conf + 0x04, 6);
+	c->ip = rt_be32(conf + 0x0c);
+	c->mask = rt_be32(conf + 0x10);
+	memcpy(c->ipv6, conf + 0x14, 16);
+	c->ipv6_prefix = rt_be32(conf + 0x24);
+	c->port_mask = rt_be32(conf + 0x28);
+	c->untag_mask = rt_be32(conf + 0x2c);
+	c->vlan = rt_be32(conf + 0x30);
+	c->vlan_pri_enable = rt_be32(conf + 0x34);
+	c->vlan_pri = (int32_t)rt_be32(conf + 0x38);
+	c->mtu = rt_be32(conf + 0x3c);
+	c->ivl = rt_be32(conf + 0x40);
+	c->replace_subnet = rt_be32(conf + 0x44);
+}
+
+int32_t rt_dec_rg_lan_idx(const uint8_t *buf)
+{
+	return (int32_t)rt_be32(buf + RT_RG_LAN_CONF);
+}
+
+void rt_enc_rg_intf_find(uint8_t *buf, int32_t idx)
+{
+	rt_enc(buf, RT_RG_INTF_FIND);
+	rt_put32(buf + 0x188, (uint32_t)idx);
+}
+
+int32_t rt_dec_rg_intf_idx(const uint8_t *buf)
+{
+	return (int32_t)rt_be32(buf + 0x188);
+}
+
+/* gatewayServicePortRegister_add: libmib RTK_RG_gatewayService_add
+ * (2IY3 2de18..) fills valid = 1 @0 (sw 36(sp)), the port as a u16 @4
+ * (sh 40(sp)) and type 1 @8 (sw 44(sp)); the wrapper (cd348) adds the
+ * caller's index word @0xc, which stock leaves uninitialised (odi: 0),
+ * getsockopt 13308. */
+void rt_enc_rg_gwsvc(uint8_t *buf, unsigned port, uint32_t type)
+{
+	rt_enc(buf, RT_RG_GWSVC_ADD);
+	rt_put32(buf, 1);
+	rt_put16(buf + 4, (uint16_t)port);
+	rt_put32(buf + 8, type);
+}
+
+/* aclFilterAndQos_add: libmib RTK_RG_Control_Packet_Ingress/Egress_ACL_Rule_set
+ * (2IY3 2f408, 2d0bc) memset the 416 bytes and fill these fields; the
+ * offsets and bits match diag's `rg set acl-filter` handlers (filter
+ * bits: ingress_port_mask 0x1 @0x10, ethertype 0x8 @0x34 with its mask
+ * @0x124, dmac 0x80 @0x6a with its mask @0x11a, l4 protocol 0x200 tcp
+ * 0x400 udp, l4 source range 0x8000 @0xc0, destination range 0x10000
+ * @0xc4; high word: ipv4_tagif 0x40 @0x10c, ipv6_tagif 0x80 @0x10e,
+ * destination IPv6 0x10 @0xf6; action_type @0x154, qos_actions @0x158,
+ * share meter @0x160, acl priority @0x163; acl_weight @0xc). The
+ * index stock passes in is 0. */
+void rt_enc_rg_acl(uint8_t *buf, const struct rt_rg_acl *a)
+{
+	rt_enc(buf, RT_RG_ACL_ADD);
+	rt_put32(buf + 0x00, a->fields_hi);
+	rt_put32(buf + 0x04, a->fields_lo);
+	rt_put32(buf + 0x0c, a->weight);
+	rt_put32(buf + 0x10, a->port_mask);
+	rt_put32(buf + 0x34, a->ethertype);
+	memcpy(buf + 0x6a, a->dmac, 6);
+	rt_put16(buf + 0xc0, a->sport_lo);
+	rt_put16(buf + 0xc2, a->sport_hi);
+	rt_put16(buf + 0xc4, a->dport_lo);
+	rt_put16(buf + 0xc6, a->dport_hi);
+	memcpy(buf + 0xf6, a->dip6, 16);
+	rt_put16(buf + 0x10c, a->ipv4_tagif);
+	rt_put16(buf + 0x10e, a->ipv6_tagif);
+	memcpy(buf + 0x11a, a->dmac_mask, 6);
+	rt_put32(buf + 0x124, a->ethertype_mask);
+	memcpy(buf + 0x140, a->dip6_mask, 16);
+	rt_put32(buf + 0x154, a->action);
+	rt_put32(buf + 0x158, a->qos_actions);
+	buf[0x160] = a->share_meter;
+	buf[0x163] = a->priority;
+}
+
+void rt_enc_rg_meter(uint8_t *buf, uint32_t idx, uint32_t rate, uint32_t ifg)
+{
+	rt_enc(buf, RT_RG_METER_SET);
+	rt_put32(buf, idx);
+	rt_put32(buf + 4, rate);
+	rt_put32(buf + 8, ifg);
 }

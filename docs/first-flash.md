@@ -408,8 +408,10 @@ output to a file (names in brackets). Mask identities before sending.
    as in `rootfs.bin.manifest`; `0`; and a log of
    `odi init: <step>` lines ending in `odi init: done, 0 failures`. On the
    first boot the config step says `odi init:   imported N stock settings
-   into /var/config/odi.toml`. Lines marked `(Todo)` or `not updated (ABI
-   unverified)` are known gaps, not failures. The `odi init: laser pins`
+   into /var/config/odi.toml`. Lines marked `(Todo)` are known gaps, not
+   failures. The `odi init: RG and OMCI driver` and `odi init: management`
+   steps show no `failed` line, and the management step names `RG LAN
+   interface 0:` with the management address. The `odi init: laser pins`
    step has no `CRIT:` line under it (decision 17 in custom-firmware.md).
 
 2. Status [`status.txt`]:
