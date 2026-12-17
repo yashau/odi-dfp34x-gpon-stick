@@ -72,6 +72,22 @@ Inter-|   Receive                                                |  Transmit
   eth0:  123456     789    1    2    0     0          0         0   654321     987    3    4    0     0       0          0
    br0:    1000      10    0    0    0     0          0         0     2000      20    0    0    0     0       0          0
 EOF
+cat > "$P/meminfo" <<'EOF'
+MemTotal:          29348 kB
+MemFree:            2196 kB
+Buffers:               0 kB
+Cached:             8204 kB
+SwapCached:            0 kB
+Slab:               5120 kB
+SReclaimable:       1024 kB
+SUnreclaim:         4096 kB
+Committed_AS:      12345 kB
+EOF
+# processes: init and odi with memory, a kernel thread without
+mkdir -p "$P/1" "$P/2" "$P/42"
+printf 'Name:\tinit\nState:\tS (sleeping)\nPid:\t1\nVmRSS:\t     312 kB\n' > "$P/1/status"
+printf 'Name:\tkthreadd\nState:\tS (sleeping)\nPid:\t2\n' > "$P/2/status"
+printf 'Name:\todi\nState:\tS (sleeping)\nPid:\t42\nVmSize:\t  900 kB\nVmRSS:\t     488 kB\n' > "$P/42/status"
 echo 1 > "$P/watchdog/watchdog_flag"
 echo 10 > "$P/watchdog/wdg_timeout"
 echo 1 > "$P/rg/proc_to_pipe"
@@ -158,6 +174,13 @@ has '^net br0 rx 10/1000B' "$S2"
 lacks '^net lo ' "$S2"
 has '^watchdog watchdog_flag=1 wdg_timeout=10$' "$S2"
 has '^pids odi=42 omci_app=42 dropbear=42$' "$S2"
+# memory: the totals in every snapshot, every process's RSS every 60 s
+has '^mem kB MemTotal=29348 MemFree=2196 Buffers=0 Cached=8204 Slab=5120 SUnreclaim=4096 Committed_AS=12345$' "$S2"
+c=$(grep -c '^mem kB ' "$S2") h=$(grep -c '^== \[' "$S2")
+if [ "$c" = "$h" ]; then ok; else bad "memory totals in $c of $h snapshots"; fi
+has '^rss kB init/1=312 odi/42=488$' "$S2"
+with=$(awk '/^== \[/ { t = $2; gsub(/[][]/, "", t) } /^rss kB/ && t + 0 <= 180 { printf "%s ", t }' "$S2")
+if [ "$with" = "10.00 70.00 130.00 " ]; then ok; else bad "RSS in the snapshots at $with, want 10, 70 and 130 s"; fi
 has '^rg proc_to_pipe=1 $' "$S2"
 has '^bridge name br0$' "$S2"
 # the state once (it never changes here), ifconfig at the start and at 180 s

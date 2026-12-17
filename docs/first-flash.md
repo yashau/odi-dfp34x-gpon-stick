@@ -590,7 +590,11 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   `/var/config/odi-debug/snap-<n>.log` every 5 s for the first 180 s of
   uptime, then every 60 s until 30 minutes: the counters of `eth0`,
   `eth0.2`, `br0`, `nas0` and `pon0` from `/proc/net/dev`, the
-  `/proc/watchdog` values, the pids of `odi`, `omci_app` and `dropbear`,
+  `/proc/watchdog` values, the memory totals from `/proc/meminfo`
+  (`mem kB MemTotal=... MemFree=... Buffers=... Cached=... Slab=...
+  SUnreclaim=... Committed_AS=...`), the pids of `odi`, `omci_app` and
+  `dropbear`, every 60 s the resident memory of every process (`rss kB
+  <name>/<pid>=<VmRSS> ...`, kernel threads left out),
   links, addresses, neighbours, `brctl show` and odi's `/proc/rg` settings
   whenever they change, `ifconfig -a` at the start and at 180 s, and the new
   kernel log lines.

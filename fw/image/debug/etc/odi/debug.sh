@@ -8,7 +8,10 @@
 #                    Waits for odi init to open the log, gzips the
 #                    previous boots' files, then appends a snapshot to
 #                    snap-<n>.log every 5 s for 180 s, then every 60 s
-#                    until 30 min after boot.
+#                    until 30 min after boot: interface counters, the
+#                    watchdog, memory totals, pids, every process's
+#                    resident memory (every 60 s), what changed in the
+#                    links, addresses, bridge and RG, new kernel lines.
 #   debug.sh note <text...>   one stamped line into boot-<n>.log (held in
 #                    RAM until odi init has opened it)
 #   debug.sh run <program> [args...]   inittab's respawn lines: a line
@@ -82,6 +85,23 @@ watchdog() {
 	echo "$line"
 }
 
+# Memory, in kB: one line of /proc/meminfo's totals.
+meminfo() {
+	awk 'BEGIN { n = split("MemTotal MemFree Buffers Cached Slab SUnreclaim Committed_AS", k, " ")
+			for (i = 1; i <= n; i++) want[k[i]] = i }
+		{ f = $1; sub(/:$/, "", f); if (f in want) v[want[f]] = f "=" $2 }
+		END { s = "mem kB"; for (i = 1; i <= n; i++) if (i in v) s = s " " v[i]; print s }' "$P/meminfo"
+}
+
+# The resident memory of every process with one (kernel threads have no
+# VmRSS): one line of <name>/<pid>=<kB>.
+rss() {
+	for f in "$P"/[0-9]*/status; do cat "$f" 2>/dev/null; done |
+		awk '/^Name:/ { n = $2 } /^Pid:/ { p = $2 }
+			/^VmRSS:/ { s = s " " n "/" p "=" $2 }
+			END { print "rss kB" s }'
+}
+
 pids() {
 	echo "pids odi=$(pidof odi | tr ' ' ,) omci_app=$(pidof omci_app | tr ' ' ,)" \
 		"dropbear=$(pidof dropbear | tr ' ' ,)"
@@ -142,7 +162,14 @@ snap() {
 			echo "== [$t] snapshot"
 			netdev
 			watchdog
+			meminfo
 			pids
+			# every process's memory every 60 s
+			last=$(cat "$TMPF.rss" 2>/dev/null || echo -60)
+			if [ $((s - last)) -ge 60 ]; then
+				echo "$s" > "$TMPF.rss"
+				rss
+			fi
 			state > "$TMPF.state.new"
 			if [ "$first" = 1 ] || ! cmp -s "$TMPF.state.new" "$TMPF.state"; then
 				echo "-- state changed:"
