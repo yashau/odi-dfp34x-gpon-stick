@@ -63,6 +63,9 @@ void dns_config(struct dnsc *d, const struct cfg *c);
  * query is out, -1 if it failed (why in err, if not NULL). Starts a
  * query when one is due. */
 int dns_get(struct dnsc *d, const char *name, unsigned long *addr, long long now, const char **err);
+/* Query name again at the next dns_get (the last good address stays
+ * until the answer), e.g. after a send to it failed. */
+void dns_expire(struct dnsc *d, const char *name);
 /* Time out queries (trying the next resolver). */
 void dns_tick(struct dnsc *d, long long now);
 /* The sockets to poll, and one readable. */
