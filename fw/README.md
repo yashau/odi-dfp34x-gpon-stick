@@ -47,7 +47,10 @@ the stamped form.
 
 Host-side tools (Python, shellcheck, actionlint, clang-format) are pinned in
 `mise.toml`; `tools/check-shell.sh` runs `sh -n` and shellcheck on every shell
-script.
+script. It also enforces one rule for scripts: a script the docs run by path
+(`fw/build-image.sh ...`) has a `#!` line and is mode 755 in git
+(`git update-index --chmod=+x`); one that is not executable is written
+`sh <script>` in the docs.
 
 ## Checking odi
 
