@@ -1,0 +1,33 @@
+#!/bin/sh
+# Boot (docs/custom-firmware.md, "odi init and odi daemon"). The base system
+# here, which doesn't depend on the config; everything else is odi init's.
+# inittab then respawns odi daemon, odi sshd and the console shell.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t ramfs ramfs /var
+mount -t tmpfs mdev /dev
+echo /bin/mdev > /proc/sys/kernel/hotplug
+mdev -s
+if grep -q devpts /proc/filesystems; then
+	mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+fi
+mkdir -p /var/tmp /var/log /var/run /var/lock /var/mnt
+ifconfig lo 127.0.0.1 up
+# No syslogd or klogd: odi daemon reads /dev/log and /proc/kmsg itself.
+# The debug image (docs/first-flash.md, "Debug image"): every line that  # odi-debug
+# ends like this one is the debug image's only; the rest is exactly the  # odi-debug
+# normal rcS (fw/scripts/test-debug.sh checks it). Breadcrumbs wait in   # odi-debug
+# RAM until odi init opens the boot log; the snapshots start now.        # odi-debug
+/etc/odi/debug.sh note rcS: /proc, /sys, /var and /dev mounted  # odi-debug
+(/etc/odi/debug.sh snap < /dev/null > /dev/null 2>&1 &)  # odi-debug
+/etc/odi/debug.sh note rcS: odi init starts  # odi-debug
+
+# Exit status 1 means a step failed (logged above it); boot carries on so
+# that SSH comes up. The output is kept for whoever logs in without a console
+# (a file, not a pipe: a pipe would hold rcS until every child closed it).
+/bin/odi init > /var/log/odi-init.log 2>&1
+/etc/odi/debug.sh note "rcS: odi init exit $?"  # odi-debug
+cat /var/log/odi-init.log
+/etc/odi/debug.sh note rcS: done, init takes over  # odi-debug

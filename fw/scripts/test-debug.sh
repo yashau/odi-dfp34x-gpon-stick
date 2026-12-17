@@ -1,0 +1,205 @@
+#!/bin/sh
+# Test the debug image's files (fw/image/debug; docs/first-flash.md, "Debug
+# image") on the host: its rcS and inittab are the normal ones plus the
+# debug lines only, and /etc/odi/debug.sh, run against a debug odi-host
+# (fake backend, make -C fw/odi build/debug/odi-host) on a fake /proc,
+# writes what it should where it should. fw/scripts/build-odi.sh runs it
+# after odi's host tests; by hand:
+#
+#   sh fw/scripts/test-debug.sh fw/odi/build/debug/odi-host
+set -u
+
+FW=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -eq 1 ] || { echo "usage: $0 <debug odi-host>" >&2; exit 2; }
+ODI=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+DBG=$FW/image/debug/etc/odi/debug.sh
+T=$(mktemp -d "${TMPDIR:-/var/tmp}/test-debug.XXXXXX") || exit 1
+P=$T/proc R=$T/root D=$T/cfg/odi-debug
+fails=0 n=0
+cleanup() {
+	[ -f "$T/run/trial-guard" ] && sed -i 's/^state=armed$/state=committed/' "$T/run/trial-guard"
+	sleep 0.3
+	rm -rf "$T"
+}
+trap cleanup EXIT
+
+ok() { n=$((n + 1)); }
+bad() { n=$((n + 1)); fails=$((fails + 1)); echo "test-debug: FAIL: $*" >&2; }
+has() { if grep -q -- "$1" "$2" 2>/dev/null; then ok; else bad "$2 lacks: $1"; cat "$2" >&2 2>/dev/null; fi; }
+lacks() { if grep -q -- "$1" "$2" 2>/dev/null; then bad "$2 has: $1"; else ok; fi; }
+exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
+absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
+
+# -- the overlay: the normal rcS and inittab plus the debug lines, nothing else
+grep -v '  # odi-debug$' "$FW/image/debug/etc/init.d/rcS" > "$T/rcS"
+if cmp -s "$T/rcS" "$FW/image/root/etc/init.d/rcS"; then ok; else
+	bad "debug rcS without its '# odi-debug' lines differs from fw/image/root's"
+	diff "$T/rcS" "$FW/image/root/etc/init.d/rcS" >&2
+fi
+grep -v '^::shutdown:/etc/odi/debug.sh note ' "$FW/image/debug/etc/inittab" |
+	sed 's,^::respawn:/etc/odi/debug.sh run ,::respawn:,' > "$T/inittab"
+if cmp -s "$T/inittab" "$FW/image/root/etc/inittab"; then ok; else
+	bad "debug inittab without its debug.sh calls differs from fw/image/root's"
+	diff "$T/inittab" "$FW/image/root/etc/inittab" >&2
+fi
+for f in etc/init.d/rcS etc/inittab; do
+	if grep -q /etc/odi/debug.sh "$FW/image/debug/$f"; then ok; else bad "debug $f never calls debug.sh"; fi
+done
+
+# -- a fake stick: odi-host's fake root, a /proc for debug.sh, and stubs for
+# the programs it runs. The stub sleep moves the fake uptime on instead of
+# waiting, so a 30-minute run takes a moment.
+mkdir -p "$R/proc" "$R/etc" "$T/cfg" "$T/run" "$T/tmp" "$T/stub" "$P/net" "$P/watchdog" "$P/rg"
+cat > "$R/proc/mtd" <<'EOF'
+dev:    size   erasesize  name
+mtd1: 00000400 00001000 "env"
+mtd3: 0003c000 00001000 "config"
+mtd4: 00004000 00001000 "k0"
+mtd5: 00010000 00001000 "r0"
+mtd6: 00004000 00001000 "k1"
+mtd7: 00010000 00001000 "r1"
+EOF
+echo "console=ttyS0 root=31:5" > "$R/proc/cmdline"
+printf 'mib\n' > "$R/etc/omci_mib.cfg"
+printf 'opt\n' > "$R/etc/omci_custom_opt.conf"
+printf '[identity]\ngpon_sn = "ABCD12345678"\n' > "$T/cfg/odi.toml"
+: > "$T/cfg/dropbear_ed25519_host_key"
+echo "10.00 5.00" > "$P/uptime"
+cat > "$P/net/dev" <<'EOF'
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0:  123456     789    1    2    0     0          0         0   654321     987    3    4    0     0       0          0
+   br0:    1000      10    0    0    0     0          0         0     2000      20    0    0    0     0       0          0
+EOF
+echo 1 > "$P/watchdog/watchdog_flag"
+echo 10 > "$P/watchdog/wdg_timeout"
+echo 1 > "$P/rg/proc_to_pipe"
+cat > "$T/stub/sleep" <<EOF
+#!/bin/sh
+awk -v d="\$1" '{ printf "%.2f %s\n", \$1 + d, \$2 }' "$P/uptime" > "$P/uptime.new" && mv "$P/uptime.new" "$P/uptime"
+EOF
+# dmesg: a line that looks like trouble, then one more line per call
+cat > "$T/stub/dmesg" <<EOF
+#!/bin/sh
+echo "[0.5] eth0: link up 1000"
+echo x >> "$T/dmesg.n"
+i=0
+for l in \$(cat "$T/dmesg.n"); do i=\$((i + 1)); echo "[\$i.000000] kernel line \$i"; done
+EOF
+printf '#!/bin/sh\necho "ip $*"\n' > "$T/stub/ip"
+printf '#!/bin/sh\necho "bridge name br0"\n' > "$T/stub/brctl"
+printf '#!/bin/sh\necho "eth0 Link encap:Ethernet"\n' > "$T/stub/ifconfig"
+printf '#!/bin/sh\necho 42\n' > "$T/stub/pidof"
+chmod 755 "$T/stub/"*
+
+export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_LOG="$T/log" ODI_NO_TIMER=1
+export ODI_BAKED_KEYS="$T/baked_keys" ODI_FAKE_ROOT="$R" ODI_DEVLOG="$T/devlog" ODI_GUARD_TICK_MS=100
+export ODI DEBUG_PROC="$P" DEBUG_RUN="$T/run" DEBUG_DIR="$D" DEBUG_TMP="$T/tmp"
+export DEBUG_PATH="$T/stub:$PATH" DEBUG_FREE_KB=1000 DEBUG_WAIT=3
+# a fresh boot: RAM gone (the guard stopped first)
+boot() {
+	[ -f "$T/run/trial-guard" ] && sed -i 's/^state=armed$/state=committed/' "$T/run/trial-guard"
+	rm -rf "${T:?}/run" "$T/tmp" "$T/dmesg.n"
+	mkdir -p "$T/run" "$T/tmp"
+	rm -f "$T/cfg/odi.boots"
+	echo "10.00 5.00" > "$P/uptime"
+}
+init() {
+	if timeout 30 "$ODI" init > "$T/init.out" 2>&1 < /dev/null; then ok; else
+		bad "odi init failed"; cat "$T/init.out" >&2
+	fi
+}
+
+# -- before odi init: the note waits in RAM; the snapshots wait for the
+# log and give up after DEBUG_WAIT seconds
+boot
+if sh "$DBG" note rcS: early; then ok; else bad "note before odi init"; fi
+has '\] rcS: early$' "$T/run/debug-pending"
+if timeout 10 sh "$DBG" snap; then ok; else bad "snap without a log should give up quietly"; fi
+absent "$D"
+
+# -- boot 1: the held note lands in boot-1.log, ahead of odi init's lines
+init
+has '\] rcS: early$' "$D/boot-1.log"
+absent "$T/run/debug-pending"
+early=$(grep -n 'rcS: early' "$D/boot-1.log" | cut -d: -f1)
+first=$(grep -n 'odi init: ' "$D/boot-1.log" | head -n 1 | cut -d: -f1)
+if [ -n "$early" ] && [ -n "$first" ] && [ "$early" -lt "$first" ]; then ok; else
+	bad "rcS's note not ahead of odi init's lines ($early, $first)"
+fi
+sh "$DBG" note "rcS: odi init exit 0"
+has '\] rcS: odi init exit 0$' "$D/boot-1.log"
+# inittab's respawn lines: a line, then the program itself
+out=$(sh "$DBG" run echo started daemon)
+if [ "$out" = "started daemon" ]; then ok; else bad "run did not exec the program: $out"; fi
+has '\] inittab: starts echo started daemon$' "$D/boot-1.log"
+printf 'old\n' >> "$D/snap-1.log"
+
+# -- boot 2: the snapshots, 30 fake minutes of them
+boot
+init
+if timeout 60 sh "$DBG" snap; then ok; else bad "snap failed"; fi
+S2=$D/snap-2.log
+# boot 1's files gzipped (stock has no gunzip: docs say how to read them)
+absent "$D/boot-1.log"
+absent "$D/snap-1.log"
+exists "$D/boot-1.log.gz"
+if gzip -dc "$D/boot-1.log.gz" | grep -q 'rcS: early'; then ok; else bad "boot-1.log.gz unreadable"; fi
+has '\] debug.sh: snapshots start (boot 2)$' "$D/boot-2.log"
+# every 5 s to 180 s, then every 60 s
+has '^== \[10.00\] snapshot$' "$S2"
+has '^== \[15.00\] snapshot$' "$S2"
+has '^== \[175.00\] snapshot$' "$S2"
+has '^== \[180.00\] snapshot$' "$S2"
+lacks '^== \[185.00\] snapshot$' "$S2"
+has '^net eth0 rx 789/123456B err 1 drop 2 tx 987/654321B err 3 drop 4$' "$S2"
+has '^net br0 rx 10/1000B' "$S2"
+lacks '^net lo ' "$S2"
+has '^watchdog watchdog_flag=1 wdg_timeout=10$' "$S2"
+has '^pids odi=42 omci_app=42 dropbear=42$' "$S2"
+has '^rg proc_to_pipe=1 $' "$S2"
+has '^bridge name br0$' "$S2"
+# the state once (it never changes here), ifconfig at the start and at 180 s
+c=$(grep -c '^-- state changed:$' "$S2")
+if [ "$c" = 1 ]; then ok; else bad "state printed $c times, want 1"; fi
+c=$(grep -c '^-- ifconfig -a:$' "$S2")
+if [ "$c" = 2 ]; then ok; else bad "ifconfig printed $c times, want 2"; fi
+# the kernel log: the first snapshot keeps the lines that look like
+# trouble, later ones only what is new
+has '^kmsg \[0.5\] eth0: link up 1000$' "$S2"
+lacks '^kmsg \[1.000000\] kernel line 1$' "$S2"
+has '^kmsg \[2.000000\] kernel line 2$' "$S2"
+c=$(grep -c '^kmsg \[2.000000\] kernel line 2$' "$S2")
+if [ "$c" = 1 ]; then ok; else bad "kernel line 2 logged $c times, want 1"; fi
+# the cap holds, and says so once
+size=$(wc -c < "$S2")
+if [ "$size" -le 24576 ]; then ok; else bad "snap-2.log is $size bytes, cap 24576"; fi
+if grep -q '^== \[1800.00\] snapshot$' "$S2"; then
+	has '\] debug.sh: snapshots end$' "$D/boot-2.log"
+else
+	has 'debug: cap reached' "$S2"
+fi
+absent "$T/tmp/odi-snap.out"
+
+# -- boot 3: too little free space to gzip boot 2's files: kept as they are
+boot
+init
+DEBUG_FREE_KB=65 DEBUG_END=0 timeout 30 sh "$DBG" snap
+exists "$D/boot-2.log"
+absent "$D/boot-2.log.gz"
+has 'debug.sh: boot-2.log not gzipped: not enough free space' "$D/boot-3.log"
+
+# -- no log this boot (debug-boot is 0): snap stops at once, notes refused
+boot
+echo 0 > "$T/run/debug-boot"
+if timeout 10 sh "$DBG" snap; then ok; else bad "snap with no log this boot"; fi
+absent "$D/snap-4.log"
+sh "$DBG" note "should not land"
+absent "$T/run/debug-pending"
+
+# -- bad usage
+if sh "$DBG" bogus > /dev/null 2>&1; then bad "bad usage accepted"; else ok; fi
+
+echo "test-debug: $n checks, $fails failed"
+[ $fails -eq 0 ]
