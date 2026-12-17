@@ -7,6 +7,8 @@
   dns      answers A queries for the --name host=ip pairs, NXDOMAIN else
   syslog   appends each datagram as a line to DIR/syslog.log
   trap     appends each datagram, in hex, as a line to DIR/trap.log
+  free     a UDP port bound and closed again, for the daemon's own SNMP
+           agent: test suites run in parallel, so no fixed port
 
 The ports go to DIR/ports as name=port lines once all are bound. Each
 NTP or DNS query is logged to DIR/ntp.log or DIR/dns.log. Exits on
@@ -81,6 +83,9 @@ def main():
         s.bind(("127.0.0.1", 0))
         ports[kind] = s.getsockname()[1]
         sel.register(s, selectors.EVENT_READ, kind)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        ports["free"] = s.getsockname()[1]
     tmp = os.path.join(a.dir, "ports.tmp")
     with open(tmp, "w") as f:
         for k, v in ports.items():

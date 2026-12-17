@@ -1119,9 +1119,11 @@ key applies live (the socket is reopened when `listen` or `port` change).
 Traps go from the agent's socket to each of `snmp.trap_receivers`. A
 receiver given as a name is looked up in the background (see [DNS](#dns))
 and kept for the answer's TTL; a failed send asks again at the next trap.
-Until a name resolves its traps are dropped, and a `trapReceiver` warning
-in the log names it and the reason (once per reason, with a notice when it
-resolves again).
+The `coldStart` sent at start waits for a name still being looked up, as
+it is the reboot signal; it is dropped if the name does not resolve.
+Other traps are not held: until a name resolves its traps are dropped, and
+a `trapReceiver` warning in the log names it and the reason (once per
+reason, with a notice when it resolves again).
 
 The objects are a static table sorted by OID: the discovery scalars of the
 SNMPv2-MIB system group (`sysDescr`, `sysObjectID`, `sysUpTime`, which is

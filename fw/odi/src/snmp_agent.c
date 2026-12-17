@@ -343,44 +343,74 @@ static int receiver(unsigned k, char *host, size_t hcap, unsigned long *a, unsig
 	return rc;
 }
 
-/* Every pass: start lookups before a trap needs them. */
+/* outbuf's len bytes to receiver k; receiver()'s answer (sent if 0). */
+static int send_to(unsigned k, size_t len)
+{
+	char host[DNS_NAME_MAX + 1];
+	struct sockaddr_in to;
+	unsigned long a;
+	unsigned port;
+	int rc = receiver(k, host, sizeof(host), &a, &port);
+
+	if (rc)
+		return rc;
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_port = htons((uint16_t)port);
+	to.sin_addr.s_addr = htonl((uint32_t)a);
+	if (sendto(sock, outbuf, len, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to)) < 0 && dnsp)
+		dns_expire(dnsp, host);
+	return 0;
+}
+
+/* The trap encoded into outbuf; its length, 0 if it does not fit. */
+static size_t encode_trap(const struct ev *ev)
+{
+	struct mib_ctx c;
+
+	mib(&c);
+	return snmp_trap(outbuf, sizeof(outbuf), &c, ev, ++trap_id & 0x7fffffff);
+}
+
+/* Bit k: the coldStart waits for receiver k's name to resolve. coldStart
+ * is the reboot signal, so it is held for a name still being looked up
+ * at start; no other trap is. */
+static unsigned cold_pending;
+
+/* Every pass: start lookups before a trap needs them, and send a held
+ * coldStart once its receiver resolves (dropped if it does not). */
 static void resolve_receivers(void)
 {
 	char host[DNS_NAME_MAX + 1];
 	unsigned k, port;
 	unsigned long a;
 
-	for (k = 0; k < cfg_list_n(&ca, k_recv); k++)
-		(void)receiver(k, host, sizeof(host), &a, &port);
+	for (k = 0; k < cfg_list_n(&ca, k_recv); k++) {
+		int rc = receiver(k, host, sizeof(host), &a, &port);
+
+		if (k >= 8 * sizeof(cold_pending) || !(cold_pending & 1u << k) || rc == 1)
+			continue;
+		cold_pending &= ~(1u << k);
+		if (rc == 0 && sock >= 0) {
+			const struct ev cold = { TRAP_COLDSTART, 0, 0 };
+			size_t len = encode_trap(&cold);
+
+			if (len)
+				(void)send_to(k, len);
+		}
+	}
 }
 
 static void send_trap(const struct ev *ev)
 {
 	unsigned k, n = cfg_list_n(&ca, k_recv);
-	struct mib_ctx c;
 	size_t len;
 
-	if (sock < 0 || !n)
+	if (sock < 0 || !n || !(len = encode_trap(ev)))
 		return;
-	mib(&c);
-	if (!(len = snmp_trap(outbuf, sizeof(outbuf), &c, ev, ++trap_id & 0x7fffffff)))
-		return;
-	for (k = 0; k < n; k++) {
-		char host[DNS_NAME_MAX + 1];
-		struct sockaddr_in to;
-		unsigned long a;
-		unsigned port;
-
-		if (receiver(k, host, sizeof(host), &a, &port))
-			continue;
-		memset(&to, 0, sizeof(to));
-		to.sin_family = AF_INET;
-		to.sin_port = htons((uint16_t)port);
-		to.sin_addr.s_addr = htonl((uint32_t)a);
-		if (sendto(sock, outbuf, len, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to)) < 0 &&
-		    dnsp)
-			dns_expire(dnsp, host);
-	}
+	for (k = 0; k < n; k++)
+		if (send_to(k, len) == 1 && ev->trap == TRAP_COLDSTART && k < 8 * sizeof(cold_pending))
+			cold_pending |= 1u << k;
 }
 
 /* Each event is one log line: the MSGID and the SD-ID are the event's

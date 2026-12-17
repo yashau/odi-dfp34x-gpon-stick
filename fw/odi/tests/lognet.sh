@@ -73,7 +73,7 @@ i=0
 while [ ! -s "$T/net/ports" ] && [ $i -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
 port() { sed -n "s/^$1=//p" "$T/net/ports"; }
 P_ntp=$(port ntp) P_kod=$(port kod) P_silent=$(port silent) P_dns=$(port dns)
-P_syslog=$(port syslog) P_trap=$(port trap)
+P_syslog=$(port syslog) P_trap=$(port trap) P_free=$(port free)
 : "${P_ntp:?fakenet did not start}"
 
 # -- the first boot: kernel lines from before the daemon, a KoD server
@@ -217,26 +217,50 @@ dns = ["127.0.0.1:$P_dns"]
 enable = true
 community = "c0mm"
 listen = "127.0.0.1"
-port = 39163
+port = $P_free
 trap_receivers = ["traps.test:$P_trap"]
 EOF
 start_daemon
-sleep 1                         # traps.test resolved
-echo 2 >"$R/fake/pon_state"     # gponDown
-wait_for '63306d6d' "$T/net/trap.log" # a trap with community c0mm
+# coldStart (snmpTrapOID 1.3.6.1.6.3.1.1.5.1), held until traps.test resolves
+wait_for '06092b0601060301010501' "$T/net/trap.log"
+count 1 '63306d6d' "$T/net/trap.log" # community c0mm, sent once
 has 'traps.test ' "$T/net/dns.log"
+# traps: <n> lines in trap.log, up to 15 s
+traps() {
+	i=0
+	while [ "$(cat "$T/net/trap.log" 2>/dev/null | grep -c 63306d6d)" -lt "$1" ]; do
+		i=$((i + 1))
+		if [ $i -gt 150 ]; then bad "timed out waiting for $1 traps"; return 1; fi
+		sleep 0.1
+	done
+	ok
+}
+# logged <n> <pattern>: n lines in odi log, up to 15 s; the agent logs an
+# event in the same pass that sends its trap, before it does
+logged() {
+	i=0
+	while timeout 30 "$ODI" log >"$T/out" 2>&1 </dev/null; [ "$(grep -c -- "$2" "$T/out")" -lt "$1" ]; do
+		i=$((i + 1))
+		if [ $i -gt 150 ]; then bad "timed out waiting for $1 log lines with $2"; return 1; fi
+		sleep 0.1
+	done
+	ok
+}
+echo 2 >"$R/fake/pon_state" # gponDown
+traps 2
 run 0 log
 lacks 'trapReceiver\|does not resolve' "$T/out"
-echo 5 >"$R/fake/pon_state"
-sleep 1
+echo 5 >"$R/fake/pon_state" # gponUp
+traps 3
 run 0 set snmp.trap_receivers "nx.test:$P_trap"
 run 0 config apply
-sleep 1
+logged 1 'trap receiver nx.test does not resolve (no such name)'
 rm -f "$T/net/trap.log"
 echo 2 >"$R/fake/pon_state"
-sleep 1
+logged 2 'GPON down'
 echo 5 >"$R/fake/pon_state"
-sleep 1
+logged 2 'GPON up'
+sleep 0.5 # a datagram sent would be in by now
 if [ -e "$T/net/trap.log" ]; then bad "a trap went to nx.test"; else ok; fi
 run 0 log
 count 1 'trap receiver nx.test does not resolve (no such name)' "$T/out"
