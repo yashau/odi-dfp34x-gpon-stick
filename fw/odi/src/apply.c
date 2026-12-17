@@ -481,8 +481,8 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 {
 	static char buf[CFG_POOL + 4096];
 	int k = K("ssh.authorized_keys");
-	size_t o = 0;
-	unsigned i;
+	size_t o = 0, j;
+	unsigned i, keys, baked = 0;
 	FILE *f;
 
 	if ((f = fopen(odi_path(P_BAKED_KEYS), "r"))) {
@@ -491,6 +491,10 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 		if (o && buf[o - 1] != '\n')
 			buf[o++] = '\n';
 	}
+	/* a baked key is a line that is neither blank nor a comment */
+	for (j = 0; j < o; j++)
+		if ((j == 0 || buf[j - 1] == '\n') && buf[j] != '\n' && buf[j] != '#')
+			baked++;
 	for (i = 0; i < cfg_list_n(c, k); i++) {
 		const char *s = cfg_list_item(c, k, i);
 		size_t n = strlen(s);
@@ -507,8 +511,9 @@ int apply_sshkeys(const struct cfg *c, FILE *out)
 		fprintf(out, "  %s: %s\n", odi_path(P_AUTHKEYS), strerror(errno));
 		return -1;
 	}
-	fprintf(out, "  %u authorized key%s written\n", cfg_list_n(c, k),
-		cfg_list_n(c, k) == 1 ? "" : "s");
+	keys = baked + cfg_list_n(c, k);
+	fprintf(out, "  %u authorized key%s written (%u baked, %u from ssh.authorized_keys)\n",
+		keys, keys == 1 ? "" : "s", baked, cfg_list_n(c, k));
 	return 0;
 }
 
