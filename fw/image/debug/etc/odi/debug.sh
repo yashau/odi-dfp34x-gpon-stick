@@ -11,7 +11,7 @@
 #                      state); a change of O-state goes into boot-<n>.log
 #                      and starts a fast window: a snapshot every 1 s for
 #                      60 s into fast-<n>.log (counters, LAN and CPU MIB
-#                      counters, what
+#                      counters, the daemon's management-trap lines, what
 #                      changed, /proc/omci, new kernel lines);
 #                    - outside fast windows, a snapshot into snap-<n>.log
 #                      every 10 s for 180 s, then every 60 s: interface
@@ -193,6 +193,21 @@ kmsg_new() { # <first: 1 or 0>
 	rm -f "$TMPF.dmesg"
 }
 
+# odi daemon's management-trap lines (boot.c's trap gone from RG and
+# added again) new since the last call, from its log ring; the daemon
+# also notes them in boot-<n>.log.
+trap_new() {
+	"$ODI" log > "$TMPF.log" 2>/dev/null || { rm -f "$TMPF.log"; return 0; }
+	grep 'management trap' "$TMPF.log" > "$TMPF.trap"
+	total=$(wc -l < "$TMPF.trap")
+	last=$(cat "$TMPF.trapn" 2>/dev/null || echo 0)
+	echo "$total" > "$TMPF.trapn"
+	if [ "$total" -gt "$last" ]; then
+		tail -n "$((total - last))" "$TMPF.trap" | tail -n 10 | sed 's/^/daemon /'
+	fi
+	rm -f "$TMPF.log" "$TMPF.trap"
+}
+
 # A regular snapshot, into snap-<n>.log.
 regular() { # <uptime> <s> <first: 1 or 0> <pon state line>
 	echo "== [$1] snapshot"
@@ -228,6 +243,7 @@ fast() { # <uptime> <s since the change> <pon state line>
 	# the whole state at the start of the window, then what changed
 	if [ "$2" = 0 ]; then changed 1; else changed 0; fi
 	if [ "$2" -le 10 ] || [ $(($2 % 10)) = 0 ]; then omci; fi
+	trap_new
 	kmsg_new 0
 }
 

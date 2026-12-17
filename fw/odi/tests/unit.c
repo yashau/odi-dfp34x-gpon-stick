@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "../src/apply.h"
+#include "../src/boot.h"
 #include "../src/cfg.h"
 #include "../src/confirm.h"
 #include "../src/ctl.h"
@@ -828,7 +829,30 @@ static void test_rtdrv_rg(void)
 		       { 0x11c, 0x090a0b0c }, { 0x124, 0xffff }, { 0x140, 0x30313233 },
 		       { 0x144, 0x34353637 }, { 0x148, 0x38393a3b }, { 0x14c, 0x3c3d3e3f },
 		       { 0x154, 3 }, { 0x158, 0xa0 }, { 0x160, 0x0e000007 });
+		/* the find answers the same struct: decoded field for field */
+		{
+			struct rt_rg_acl d;
+
+			rt_dec_rg_acl(b, &d);
+			CHECK(d.fields_hi == a.fields_hi && d.fields_lo == a.fields_lo &&
+			      d.weight == a.weight && d.port_mask == a.port_mask &&
+			      d.ethertype == a.ethertype && !memcmp(d.dmac, a.dmac, 6) &&
+			      d.sport_lo == a.sport_lo && d.sport_hi == a.sport_hi &&
+			      d.dport_lo == a.dport_lo && d.dport_hi == a.dport_hi &&
+			      !memcmp(d.dip6, a.dip6, 16) && d.ipv4_tagif == a.ipv4_tagif &&
+			      d.ipv6_tagif == a.ipv6_tagif && !memcmp(d.dmac_mask, a.dmac_mask, 6) &&
+			      d.ethertype_mask == a.ethertype_mask &&
+			      !memcmp(d.dip6_mask, a.dip6_mask, 16) && d.action == a.action &&
+			      d.qos_actions == a.qos_actions && d.share_meter == a.share_meter &&
+			      d.priority == a.priority);
+		}
 	}
+	/* aclFilterAndQos_find: the index in and out @0x1a0 */
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_acl_find(b, 3);
+	BUF_IS(b, RT_RG_ACL_FIND, { 0x1a0, 3 });
+	rt_put32(b + 0x1a0, 9);
+	CHECK(rt_dec_rg_acl_idx(b) == 9);
 	memset(b, 0xee, sizeof(b));
 	rt_enc_rg_meter(b, 14, 80, 1);
 	BUF_IS(b, RT_RG_METER_SET, { 0, 14 }, { 4, 80 }, { 8, 1 });
@@ -881,6 +905,8 @@ static void test_rtdrv(void)
 	      rt_calls[RT_RG_INIT_GET].dir == 'g');
 	CHECK(rt_calls[RT_RG_INTF_FIND].opt == 13235 && rt_calls[RT_RG_INTF_FIND].len == 396 &&
 	      rt_calls[RT_RG_INTF_FIND].dir == 'g');
+	CHECK(rt_calls[RT_RG_ACL_FIND].opt == 13251 && rt_calls[RT_RG_ACL_FIND].len == 424 &&
+	      rt_calls[RT_RG_ACL_FIND].dir == 'g');
 	for (k = 0; k < RT_NCALLS; k++) {
 		CHECK(rt_calls[k].len <= RT_BUF_MAX && rt_calls[k].name);
 		/* verified from both sticks' binaries: the MAC table calls and
@@ -2068,6 +2094,104 @@ static void test_storm_drift(void)
 	CHECK(storm_drift(&c1, &h->rt.ro) == 0);
 	fake.storm_off = 0;
 	CHECK(storm_drift(&c1, &h->rt.ro) == 8);
+	/* the meter index of each enabled port/type (3 types on 2 ports),
+	 * and the one meter's rate */
+	cfg_init(&c1);
+	fake.storm_idx = 3;
+	CHECK(storm_drift(&c1, &h->rt.ro) == 2 + 6);
+	fake.storm_idx = 0;
+	fake.meter_rate = 5;
+	CHECK(storm_drift(&c1, &h->rt.ro) == 2 + 1);
+	fake.meter_rate = 0;
+	/* the multicast limit on: its enables now match, and it shares the
+	 * 1000 meter */
+	set1(&c1, "switch.storm_control.multicast", "1000", err, sizeof(err));
+	CHECK(storm_drift(&c1, &h->rt.ro) == 1);
+	/* a second rate takes the next meter down (index 6): every port/type
+	 * on it reads 7, and its meter reads 1000 */
+	set1(&c1, "switch.storm_control.multicast", "64", err, sizeof(err));
+	CHECK(storm_drift(&c1, &h->rt.ro) == 1 + 2 + 1);
+}
+
+/* The management trap: its action (only the debug build reads a file),
+ * and the daemon's check against RG's ACL table. */
+static void test_mgmt_trap(void)
+{
+	static const uint8_t kmac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
+	const char *t = getenv("TMPDIR");
+	struct hw *h = fake_hw();
+	struct rt_rg_acl a;
+	char dir[256], p[300];
+	FILE *f, *o = fopen("/dev/null", "w");
+	int i;
+	static const struct {
+		const char *text;
+		int want;
+	} files[] = {
+		{ "2\n", RT_ACL_TRAP },
+		{ "4", RT_ACL_TRAP_TO_PS },
+		{ "off\n", -1 },
+		{ "", RT_ACL_TRAP_TO_PS },
+		{ "3", RT_ACL_TRAP_TO_PS },
+		{ "offf", RT_ACL_TRAP_TO_PS },
+	};
+
+	CHECK(o != NULL);
+	if (!o)
+		return;
+	CHECK(mgmt_trap_action(NULL) == RT_ACL_TRAP_TO_PS);
+	snprintf(dir, sizeof(dir), "%s/odi-trap-XXXXXX", t ? t : ".");
+	CHECK(mkdtemp(dir) != NULL);
+	snprintf(p, sizeof(p), "%s/trap-action", dir);
+	CHECK(mgmt_trap_action(p) == RT_ACL_TRAP_TO_PS); /* no file */
+	for (i = 0; i < (int)(sizeof(files) / sizeof(files[0])); i++) {
+		CHECK((f = fopen(p, "w")) != NULL);
+		if (!f)
+			continue;
+		fputs(files[i].text, f);
+		fclose(f);
+		CHECK(mgmt_trap_action(p) == files[i].want);
+	}
+	unlink(p);
+	rmdir(dir);
+
+	/* in the table (the fake's index 0): nothing added */
+	fake_reset();
+	CHECK(mgmt_trap_check(h, o) == 0);
+	CHECK(fake.nsets == 0);
+	/* gone (index 0 empty, a QoS rule at 1): the walk passes the rule
+	 * that is not it, then the trap is added again, LAN port to the
+	 * kernel's br0 MAC, action 4, and the next check finds it (index 2) */
+	fake.acl_gone = 1;
+	{
+		uint8_t b[RT_BUF_MAX];
+
+		memset(&a, 0, sizeof(a));
+		a.fields_lo = RT_ACL_F_INGRESS_PORT;
+		a.port_mask = 1;
+		a.action = RT_ACL_QOS;
+		rt_enc_rg_acl(b, &a);
+		CHECK(rt_do_rg(&h->rt, RT_RG_ACL_ADD, b) == 0 && rt_dec_rg_acl_idx(b) == 1);
+	}
+	CHECK(mgmt_trap_check(h, o) == 1);
+	CHECK(fake.nsets == 2 && fake.sets[1].call == RT_RG_ACL_ADD);
+	rt_dec_rg_acl(fake.sets[1].buf, &a);
+	CHECK(a.fields_hi == 0 && a.fields_lo == (RT_ACL_F_INGRESS_PORT | RT_ACL_F_DMAC) &&
+	      a.weight == 500 && a.port_mask == 1 && !memcmp(a.dmac, kmac, 6) &&
+	      !memcmp(a.dmac_mask, "\xff\xff\xff\xff\xff\xff", 6) &&
+	      a.action == RT_ACL_TRAP_TO_PS && a.qos_actions == 0);
+	CHECK(mgmt_trap_check(h, o) == 0);
+	CHECK(fake.nsets == 2);
+	/* an empty table: added every time */
+	fake_reset();
+	fake.acl_gone = 2;
+	CHECK(mgmt_trap_check(h, o) == 1 && mgmt_trap_check(h, o) == 1 && fake.nsets == 2);
+	/* the add fails: -1 */
+	setenv("FAKE_RG_FAIL", "rtk_rg_aclFilterAndQos_add", 1);
+	CHECK(mgmt_trap_check(h, o) == -1);
+	unsetenv("FAKE_RG_FAIL");
+	fake_reset();
+	fclose(o);
 }
 
 /* The SNMP and health tests share CHECK and the counters: one
@@ -2097,6 +2221,7 @@ int main(void)
 	test_import();
 	test_fw_banks();
 	test_storm_drift();
+	test_mgmt_trap();
 	test_apply_l2();
 	test_guard();
 	test_lock_cloexec();

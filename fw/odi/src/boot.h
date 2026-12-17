@@ -41,6 +41,16 @@ int rec_blocked(const char *gpon_sn, const struct cstate *s, const struct gstate
 /* The recovery's PON reset: deActivate, OMCI MIB reset, activate O1. */
 void rec_pon_reset(const struct hw *h, FILE *o);
 
+/* The management trap (boot.c): an RG ACL that sends frames from the
+ * LAN port to br0's MAC to the CPU. mgmt_trap_action() is its action:
+ * RT_ACL_TRAP for a file at path holding "2", -1 for "off", otherwise
+ * (no path, no file, anything else) RT_ACL_TRAP_TO_PS; only the debug
+ * build passes a path. mgmt_trap_check() re-adds the rule when RG's
+ * table lacks it: 0 it is there (or off), 1 added again, -1 br0's MAC
+ * unknown or the add failed. */
+int mgmt_trap_action(const char *path);
+int mgmt_trap_check(const struct hw *h, FILE *o);
+
 /* exec dropbear with the configured port and host key; returns only on
  * failure. */
 int odi_sshd(const struct hw *h);

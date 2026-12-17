@@ -69,7 +69,42 @@ static int fk_rg(int k, uint8_t *b)
 		return 0x1003;
 	if (k == RT_RG_LAN_ADD)
 		rt_put32(b + RT_RG_LAN_CONF, (uint32_t)fake.rg_idx++);
+	if (k == RT_RG_ACL_ADD)
+		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)++fake.rg_acl);
 	return 0;
+}
+
+/* aclFilterAndQos_find: index 0 is the management trap odi init adds
+ * (the fake br0's MAC, action 4); then the ACLs this process added, in
+ * order. Past the last, an RT_ERR code. fake.acl_gone 1 empties index
+ * 0; 2 (or $FAKE_RG_ACL_GONE) the whole table. */
+static int fk_acl_find(uint8_t *b)
+{
+	static const uint8_t mac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
+	int32_t want = (int32_t)rt_be32(b + RT_RG_ACL_IDX), at = 0;
+	int i;
+
+	if (fake.acl_gone == 2 || getenv("FAKE_RG_ACL_GONE") || want < 0)
+		return 0x1003;
+	if (want == 0 && !fake.acl_gone) {
+		memset(b, 0, RT_RG_ACL_IDX);
+		rt_put32(b + 0x04, 0x81);
+		rt_put32(b + 0x0c, 500);
+		rt_put32(b + 0x10, 1);
+		memcpy(b + 0x6a, mac, 6);
+		memset(b + 0x11a, 0xff, 6);
+		rt_put32(b + 0x154, 4);
+		rt_put32(b + RT_RG_ACL_IDX, 0);
+		return 0;
+	}
+	for (i = 0; i < fake.nsets; i++) {
+		if (fake.sets[i].call != RT_RG_ACL_ADD || ++at < want)
+			continue;
+		memcpy(b, fake.sets[i].buf, RT_RG_ACL_IDX);
+		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)at);
+		return 0;
+	}
+	return 0x1003;
 }
 
 static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
@@ -141,12 +176,22 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		break;
 	}
 	case RT_PVID_GET: rt_put32(b + 0x44, 1); break;
-	case RT_METER_GET: rt_put32(b + 4, 1000); break;
+	case RT_METER_GET:
+		rt_put32(b + 4, getenv("FAKE_METER_RATE")
+				    ? (uint32_t)str_num(getenv("FAKE_METER_RATE"), 0, 1048575)
+				: fake.meter_rate ? fake.meter_rate
+						  : 1000);
+		break;
 	case RT_METER_MODE_GET: rt_put32(b + 0x34, 1); break;
 	case RT_STORM_PORT_GET: /* every port/type enabled, unless the test says */
 		rt_put32(b + 0xc, getenv("FAKE_STORM_OFF") || fake.storm_off ? 0 : 1);
 		break;
-	case RT_STORM_IDX_GET: rt_put32(b + 0x1c, 7); break;
+	case RT_STORM_IDX_GET:
+		rt_put32(b + 0x1c, getenv("FAKE_STORM_IDX")
+				       ? (uint32_t)str_num(getenv("FAKE_STORM_IDX"), 0, 1023)
+				   : fake.storm_idx ? (uint32_t)fake.storm_idx
+						    : 7);
+		break;
 	case RT_STORM_EN_GET: memcpy(b + 0x20, "\1\1\0\1\0\0\1", 7); break;
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
 	case RT_DEVINFO:
@@ -168,7 +213,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_PORT_LINK_GET: rt_put32(b + 4, getenv("FAKE_HOST_DOWN") ? 0 : 1); break;
 	/* the bridge capture: LAN and CPU in VLAN 1 untagged, 4009 tagged;
 	 * br0's MAC learnt in VLAN 1 only; two RG storm entries on meter 30,
-	 * one RG ACL; the finds fail past the last one */
+	 * the finds fail past the last one (the RG ACLs: fk_acl_find) */
 	case RT_RG_PVID_GET: rt_put32(b + 4, 1); break;
 	case RT_VLAN_PORT_GET:
 		rt_put32(b + 0x10, 0x9);
@@ -198,10 +243,6 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 4, 2000);
 		rt_put32(b + 8, 1);
 		break;
-	case RT_RG_ACL_FIND:
-		if (rt_be32(b + 0x1a0) >= 1)
-			return -ENOENT;
-		break;
 	case RT_MACFORCE_GET: /* 1000 full, tx/rx pause on, link down, nway on */
 		rt_put32(b + 0xcc, 2);
 		rt_put32(b + 0xd0, 1);
@@ -217,6 +258,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0x10, 4005);
 		rt_put32(b + 0x14, 4012);
 		break;
+	case RT_RG_ACL_FIND: return fk_acl_find(b);
 	case RT_RG_INTF_FIND: { /* one LAN interface, index 0, as stock's */
 		static const uint8_t mac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
 		uint8_t *l = b + RT_RG_INTF_LANCONF;

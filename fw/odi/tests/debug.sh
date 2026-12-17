@@ -72,8 +72,9 @@ printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
 if [ "${ODI_DEBUG_BUILD:-}" != 1 ]; then
 	# -- a normal build: no debug log, no debug command, RG as always
 	boot
-	mkdir -p "$D" && : >"$D/skip-rg"
+	mkdir -p "$D" && : >"$D/skip-rg" && echo off >"$D/trap-action"
 	run 0 init
+	has 'management trap: LAN port -> .* to the CPU (action 4)$' "$T/out"
 	absent "$D/seq"
 	absent "$T/run/debug-boot"
 	lacks 'debug' "$T/out"
@@ -173,7 +174,7 @@ has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$T/out"
 lacks '^rg-storm 2 ' "$T/out"
 c=$(grep -c '^rg-meter 30 rate=2000 ifg=1$' "$T/out")
 if [ "$c" = 1 ]; then ok; else bad "rg-meter 30 printed $c times, want 1"; fi
-has '^rg-acl 0 sum=[0-9a-f]\{8\}$' "$T/out"
+has '^rg-acl 0 weight=500 fields=0x0/0x81 ports=0x1 ethertype=0x0 dmac=00:e0:4c:86:70:01 action=4 qos=0x0 meter=0 sum=[0-9a-f]\{8\}$' "$T/out"
 lacks '^rg-acl 1 ' "$T/out"
 has '^rg-intf 0 vlan=4009 ports=0x19 untag=0x9 ivl=0 ip=192.168.1.1/255.255.255.0 mtu=1500$' "$T/out"
 lacks '^rg-intf 1 ' "$T/out"
@@ -195,7 +196,14 @@ lacks '^rg ' "$T/log"
 lacks '^set 13253 ' "$T/log"
 has '^bridge br0 eth0.2' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
+lacks 'management trap' "$T/out"
+# nor does the daemon look for the trap
+: >"$T/log"
+FAKE_RG_ACL_GONE=1 "$ODI" daemon --passes 30 >"$T/out" 2>&1 </dev/null
+lacks '^rg ' "$T/log"
+lacks 'management trap' "$T/out"
 rm -f "$D/skip-rg"
+
 
 # -- the ring: boots 1..6, only the last four stay; the total cap holds
 i=3
@@ -270,6 +278,21 @@ FAKE_OMCI=1 FAKE_CRASH=1 run 139 init
 wait_reboot
 has 'reboot: trial guard: odi init died before finishing at up' "$D/boot-9.log"
 lacks 'odi init finished' "$D/boot-9.log"
+
+# -- trap-action: the management trap's action, 2 or 4, or off
+boot
+echo 2 >"$D/trap-action"
+run 0 init
+has 'management trap: LAN port -> .* to the CPU (action 2)$' "$T/out"
+has "@4=00000081 @c=000001f4 .*@154=00000002" "$T/log"
+boot
+echo off >"$D/trap-action"
+: >"$T/log"
+run 0 init
+has 'management trap: off (odi-debug/trap-action)' "$T/out"
+has 'rtk_rg_aclFilterAndQos_add' "$T/log"
+lacks '@4=00000081 @c=000001f4' "$T/log"
+rm -f "$D/trap-action"
 
 echo "debug.sh: $n checks, $fails failed"
 [ $fails -eq 0 ]

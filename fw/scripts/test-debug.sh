@@ -161,6 +161,9 @@ printf 'old\n' >> "$D/snap-1.log"
 # at 250 s (O1 to O5)
 boot
 init
+# the daemon finds the management trap gone (OMCI) and adds it again,
+# 3 times, then stops checking
+FAKE_RG_ACL_GONE=1 timeout 30 "$ODI" daemon --passes 30 > /dev/null 2>&1 < /dev/null
 if DEBUG_END=400 timeout 300 sh "$DBG" snap; then ok; else bad "snap failed"; fi
 S2=$D/snap-2.log F2=$D/fast-2.log
 # boot 1's files gzipped (stock has no gunzip: docs say how to read them)
@@ -232,7 +235,13 @@ has '^storm lan uc=1/m7' "$F2"
 has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$F2"
 has '^l2 br0 vid 1: ' "$F2"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$F2"
-has '^rg-acl 0 sum=' "$F2"
+has '^rg-acl 0 weight=500 fields=0x0/0x81 ports=0x1 ' "$F2"
+# the daemon's trap lines: in the boot log, and new ones in the window
+has '\] daemon: the management trap is gone from RG; added again$' "$D/boot-2.log"
+has '\] daemon: the management trap did not stay after 3 tries; no longer checked$' "$D/boot-2.log"
+c=$(grep -c '^daemon .*management trap is gone from RG' "$F2")
+if [ "$c" = 3 ]; then ok; else bad "$c trap-gone lines in the fast window, want 3"; fi
+has '^daemon .*management trap did not stay after 3 tries' "$F2"
 has '^rg-intf 0 vlan=4009 ports=0x19 ' "$F2"
 c=$(grep -c '^mib lan .* tpD=11$' "$F2")
 if [ "$c" = 61 ]; then ok; else bad "port counters in $c fast snapshots, want 61"; fi

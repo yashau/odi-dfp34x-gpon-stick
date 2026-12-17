@@ -856,26 +856,36 @@ static int br0_mac(const struct hw_ro *h, uint8_t m[6])
 	return 0;
 }
 
-/* Walk an RG find whose layout is not known (a checksum of each entry):
- * the index to start at in, the entry found out, until
- * the call fails or stops moving forward (at most 64 entries). */
-static void rg_walk(const struct hw_ro *h, enum rt_call c, unsigned ioff, const char *what, FILE *out)
+/* The RG ACLs (#51's decoders), from index 0: the call answers the rule
+ * at the index asked or the next one, and an error past the last. The
+ * management trap is the one with fields 0x81 (ingress port, DMAC) and
+ * br0's MAC. The checksum covers the whole entry, for what is not
+ * decoded. */
+static void rg_acls(const struct hw_ro *h, FILE *out)
 {
 	uint8_t b[RT_BUF_MAX];
-	uint32_t idx = 0, got;
+	struct rt_rg_acl a;
+	int32_t idx = 0, got;
 	int n, rc = 0;
 
 	for (n = 0; n < 64; n++) {
-		if ((rc = get_at(h, c, b, ioff, idx)))
+		rt_enc_rg_acl_find(b, idx);
+		if ((rc = rt_do_get(&h->rt, RT_RG_ACL_FIND, b)))
 			break;
-		got = rt_be32(b + ioff);
-		if (got < idx)
+		if ((got = rt_dec_rg_acl_idx(b)) < idx)
 			break;
-		fprintf(out, "%s %u sum=%08x\n", what, got, fnv32(b, rt_calls[c].len));
+		rt_dec_rg_acl(b, &a);
+		fprintf(out,
+			"rg-acl %d weight=%u fields=0x%x/0x%x ports=0x%x ethertype=0x%x "
+			"dmac=%02x:%02x:%02x:%02x:%02x:%02x action=%u qos=0x%x meter=%u "
+			"sum=%08x\n",
+			got, a.weight, a.fields_hi, a.fields_lo, a.port_mask, a.ethertype,
+			a.dmac[0], a.dmac[1], a.dmac[2], a.dmac[3], a.dmac[4], a.dmac[5], a.action,
+			a.qos_actions, a.share_meter, fnv32(b, RT_RG_ACL_IDX));
 		idx = got + 1;
 	}
 	if (!n)
-		fprintf(out, "%s none (%s)\n", what, rc ? rterr(rc) : "-");
+		fprintf(out, "rg-acl none (%s)\n", rc ? rterr(rc) : "-");
 }
 
 void probe_bridge(const struct hw_ro *h, FILE *out)
@@ -969,7 +979,7 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 			u32s(r2, rt_be32(b + 4), s[0], sizeof(s[0])),
 			u32s(r2, rt_be32(b + 8), s[1], sizeof(s[1])));
 	}
-	rg_walk(h, RT_RG_ACL_FIND, 0x1a0, "rg-acl", out);
+	rg_acls(h, out);
 	/* the RG interfaces as LAN interfaces (#50's decoders) */
 	{
 		int32_t idx = 0, got;

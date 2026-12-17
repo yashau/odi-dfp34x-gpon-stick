@@ -63,105 +63,146 @@ static int port_listed(const struct cfg *c, const char *name)
 	return 0;
 }
 
+static const struct {
+	int port;
+	const char *name;
+} storm_ports[] = {
+	{ RT_PORT_LAN, "lan" },
+	{ RT_PORT_PON, "pon" },
+};
+#define NSTORMPORT 2
+
+/* The storm plan: per type its rate (0 = off) and meter index, and the
+ * distinct rates, one shared meter each, taken from the top of the
+ * meter table (meters - 1 down). -1 if the switch has too few. */
+struct storm_plan {
+	uint32_t rate[NSTORM], mrate[NSTORM], nmeter;
+	int midx[NSTORM], mode;
+};
+
+static int storm_plan(const struct cfg *c, uint32_t meters, struct storm_plan *s)
+{
+	int t, m;
+
+	memset(s, 0, sizeof(*s));
+	s->mode = !strcmp(cfg_str(c, K("switch.storm_control.unit")), "pps");
+	for (t = 0; t < NSTORM; t++) {
+		s->rate[t] = (uint32_t)cfg_int(c, K(storm_keys[t].key));
+		s->midx[t] = -1;
+		if (!s->rate[t])
+			continue;
+		for (m = 0; m < (int)s->nmeter && s->mrate[m] != s->rate[t]; m++)
+			;
+		if (m == (int)s->nmeter)
+			s->mrate[s->nmeter++] = s->rate[t];
+		s->midx[t] = (int)meters - 1 - m;
+	}
+	return s->nmeter > meters || meters > 1024 ? -1 : 0;
+}
+
 /* As stock libmib RTK_Setup_Storm_Control, generalised to one shared
- * meter per distinct rate, taken from the top of the meter table:
- * meter rate + mode, the global per-type enable (read-modify-write, so
- * DHCP/ARP/IGMP stay as they are), then per port the meter index and
- * the enable. Port 1 is left alone. */
+ * meter per distinct rate (storm_plan): meter rate + mode, the global
+ * per-type enable (read-modify-write, so DHCP/ARP/IGMP stay as they
+ * are), then per port the meter index and the enable. Port 1 is left
+ * alone. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 {
-	static const struct {
-		int port;
-		const char *name;
-	} ports[] = {
-		{ RT_PORT_LAN, "lan" },
-		{ RT_PORT_PON, "pon" },
-	};
-	uint32_t rate[NSTORM], meters, nmeter = 0, mrate[NSTORM];
-	int midx[NSTORM], mode = !strcmp(cfg_str(c, K("switch.storm_control.unit")), "pps");
+	struct storm_plan s;
+	uint32_t meters;
 	uint8_t buf[RT_BUF_MAX], en[RT_STORM_NTYPES];
 	int t, m, p, rc;
 
-	for (t = 0; t < NSTORM; t++) {
-		rate[t] = (uint32_t)cfg_int(c, K(storm_keys[t].key));
-		midx[t] = -1;
-	}
 	if ((rc = rt_meters(&rt->ro, &meters)))
 		return rtfail(out, "reading the meter count", rc);
-	for (t = 0; t < NSTORM; t++) {
-		if (!rate[t])
-			continue;
-		for (m = 0; m < (int)nmeter && mrate[m] != rate[t]; m++)
-			;
-		if (m == (int)nmeter)
-			mrate[nmeter++] = rate[t];
-		midx[t] = (int)meters - 1 - m;
-	}
-	if (nmeter > meters || meters > 1024) {
+	if (storm_plan(c, meters, &s)) {
 		fprintf(out, "  storm control needs %u shared meters, the switch reports %u\n",
-			nmeter, meters);
+			s.nmeter, meters);
 		return -1;
 	}
-	for (m = 0; m < (int)nmeter; m++) {
+	for (m = 0; m < (int)s.nmeter; m++) {
 		int idx = (int)meters - 1 - m;
 
-		rt_enc_meter_set(buf, idx, mrate[m], 0);
+		rt_enc_meter_set(buf, idx, s.mrate[m], 0);
 		if ((rc = rt_do_set(rt, RT_METER_SET, buf)))
 			return rtfail(out, "rtk_rate_shareMeter_set", rc);
-		rt_enc_meter_mode_set(buf, idx, mode);
+		rt_enc_meter_mode_set(buf, idx, s.mode);
 		if ((rc = rt_do_set(rt, RT_METER_MODE_SET, buf)))
 			return rtfail(out, "rtk_rate_shareMeterMode_set", rc);
 	}
 	if ((rc = rt_storm_en_get(&rt->ro, en)))
 		return rtfail(out, "rtk_rate_stormControlEnable_get", rc);
 	for (t = 0; t < NSTORM; t++)
-		en[storm_keys[t].type] = rate[t] ? 1 : 0;
+		en[storm_keys[t].type] = s.rate[t] ? 1 : 0;
 	rt_enc_storm_en_set(buf, en);
 	if ((rc = rt_do_set(rt, RT_STORM_EN_SET, buf)))
 		return rtfail(out, "rtk_rate_stormControlEnable_set", rc);
-	for (p = 0; p < 2; p++) {
-		int listed = port_listed(c, ports[p].name);
+	for (p = 0; p < NSTORMPORT; p++) {
+		int listed = port_listed(c, storm_ports[p].name);
 
 		for (t = 0; t < NSTORM; t++) {
-			int on = listed && rate[t];
+			int on = listed && s.rate[t];
 
 			if (on) {
-				rt_enc_storm_idx_set(buf, ports[p].port, storm_keys[t].type, midx[t]);
+				rt_enc_storm_idx_set(buf, storm_ports[p].port, storm_keys[t].type,
+						     s.midx[t]);
 				if ((rc = rt_do_set(rt, RT_STORM_IDX_SET, buf)))
 					return rtfail(out, "rtk_rate_stormControlMeterIdx_set", rc);
 			}
-			rt_enc_storm_port_set(buf, ports[p].port, storm_keys[t].type, on);
+			rt_enc_storm_port_set(buf, storm_ports[p].port, storm_keys[t].type, on);
 			if ((rc = rt_do_set(rt, RT_STORM_PORT_SET, buf)))
 				return rtfail(out, "rtk_rate_stormControlPortEnable_set", rc);
 		}
 	}
-	fprintf(out, "  storm control set (%u meter%s)\n", nmeter, nmeter == 1 ? "" : "s");
+	fprintf(out, "  storm control set (%u meter%s)\n", s.nmeter, s.nmeter == 1 ? "" : "s");
 	return 0;
 }
 
+/* What apply_storm wrote and the switch no longer holds: each port/type
+ * enable, the meter index of each enabled one, the global per-type
+ * enables odi manages, and each meter's rate and mode. OMCI changes
+ * these: Calix's Dot1RateLimiter becomes RG storm control with its own
+ * share meter, rate CIR (0 kbps on that OLT), on the LAN port. */
 int storm_drift(const struct cfg *c, const struct rtio *ro)
 {
-	static const struct {
-		int port;
-		const char *name;
-	} ports[] = {
-		{ RT_PORT_LAN, "lan" },
-		{ RT_PORT_PON, "pon" },
-	};
-	uint8_t buf[RT_BUF_MAX];
-	int p, t, n = 0;
+	struct storm_plan s;
+	uint32_t meters, rate, ifg;
+	uint8_t buf[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	int p, t, m, n = 0;
 
-	for (p = 0; p < 2; p++) {
-		int listed = port_listed(c, ports[p].name);
+	if (rt_meters(ro, &meters) || storm_plan(c, meters, &s))
+		return -1;
+	for (p = 0; p < NSTORMPORT; p++) {
+		int listed = port_listed(c, storm_ports[p].name);
 
 		for (t = 0; t < NSTORM; t++) {
-			int on = listed && cfg_int(c, K(storm_keys[t].key)) != 0;
+			int on = listed && s.rate[t];
 
-			rt_enc_storm_port_get(buf, ports[p].port, storm_keys[t].type);
+			rt_enc_storm_port_get(buf, storm_ports[p].port, storm_keys[t].type);
 			if (rt_do_get(ro, RT_STORM_PORT_GET, buf))
 				return -1;
 			n += (rt_dec_storm_port(buf) != 0) != on;
+			if (!on)
+				continue;
+			rt_enc_storm_idx_get(buf, storm_ports[p].port, storm_keys[t].type);
+			if (rt_do_get(ro, RT_STORM_IDX_GET, buf))
+				return -1;
+			n += rt_dec_storm_idx(buf) != (uint32_t)s.midx[t];
 		}
+	}
+	if (rt_storm_en_get(ro, en))
+		return -1;
+	for (t = 0; t < NSTORM; t++)
+		n += (en[storm_keys[t].type] != 0) != (s.rate[t] != 0);
+	for (m = 0; m < (int)s.nmeter; m++) {
+		rt_enc_meter_get(buf, (int)meters - 1 - m);
+		if (rt_do_get(ro, RT_METER_GET, buf))
+			return -1;
+		rt_dec_meter(buf, &rate, &ifg);
+		n += rate != s.mrate[m];
+		rt_enc_meter_mode_get(buf, (int)meters - 1 - m);
+		if (rt_do_get(ro, RT_METER_MODE_GET, buf))
+			return -1;
+		n += rt_dec_meter_mode(buf) != (uint32_t)s.mode;
 	}
 	return n;
 }

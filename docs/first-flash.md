@@ -319,6 +319,13 @@ the trial bank (the one written) and the committed bank (the running one).
 
 **Ask the owner** before this: the internet drops for a few minutes.
 
+**On a Calix line**, first add a static ARP entry on the router for the
+stick's management address and br0's MAC (the identity MAC):
+`/ip arp add address=<ip> mac-address=<mac> interface=sfp1` on a MikroTik.
+Calix's rate limiter becomes a 0-kbps broadcast meter on the LAN port, which
+drops the router's ARP requests, so without the entry management is lost once
+the PON comes up ([calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
+
 ```sh
 old reboot
 ```
@@ -412,7 +419,8 @@ output to a file (names in brackets). Mask identities before sending.
    into /var/config/odi.toml`. Lines marked `(Todo)` are known gaps, not
    failures. The `odi init: RG and OMCI driver` and `odi init: management`
    steps show no `failed` line, and the management step names `RG LAN
-   interface 0:` with the management address. The `odi init: laser pins`
+   interface 0:` with the management address and has a `management trap:
+   LAN port -> <br0's MAC> to the CPU (action 4)` line. The `odi init: laser pins`
    step has no `CRIT:` line under it (decision 17 in custom-firmware.md).
 
 2. Status [`status.txt`]:
@@ -678,6 +686,51 @@ old 'rm -f /var/config/odi-debug/skip-rg'                                      #
 
 `boot-<n>.log` says `debug: skip-rg` when it was used.
 
+### Trial variables
+
+Two settings change what a fibre trial tests. Choose them before each
+trial and send them with its logs.
+
+- **`/var/config/odi-debug/trap-action`**: the action of the [management
+  trap](custom-firmware.md#rg-init-and-the-lan-interface).
+  - What it holds: `4` (trap to the protocol stack), `2` (the plain trap)
+    or `off`.
+  - What `off` does: no rule is added, and `odi daemon` doesn't check for
+    one.
+  - Without the file the action is 4. Normal builds ignore the file.
+  - When to set it: from the old firmware before the trial. It sits on
+    the config partition, so it carries over to later trials until you
+    remove it:
+
+    ```sh
+    old 'mkdir -p /var/config/odi-debug; echo 2 > /var/config/odi-debug/trap-action'
+    old 'rm -f /var/config/odi-debug/trap-action'
+    ```
+
+  - Interaction with skip-rg: with `skip-rg` there is no trap at all.
+- **`switch.enforce_storm_control`**: re-asserts storm control every 10 s
+  after OMCI changes it ([calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
+  - Default: off.
+  - When to set it: the trial boot imports `odi.toml` afresh, so set it on
+    the trial boot, before the fibre goes in (step 3 below):
+
+    ```sh
+    new 'odi set switch.enforce_storm_control true; odi config apply'
+    ```
+
+How to read the results:
+
+- **Trap state.** `boot-<n>.log` has `odi init`'s `management trap:` line
+  with the action. Each snapshot's `rg-acl` lines show the trap, which is
+  the rule with `fields=0x0/0x81`, the LAN port and br0's MAC. In a fast
+  window a change to these lines appears the second it happens.
+- **Daemon re-adds.** The daemon's `the management trap is gone from RG`
+  lines are noted in `boot-<n>.log` (`daemon: ...`) with the uptime. Those
+  from the daemon's log since the last snapshot are in `fast-<n>.log`
+  (`daemon ...`).
+- **Storm re-asserts.** The `storm` and `rg-storm` lines show what OMCI set
+  and what the daemon put back.
+
 ### The fibre trial
 
 To see what happens to management when the PON comes up (on some OLTs
@@ -691,6 +744,8 @@ time with the owner: it drops their internet.
 3. Wait for `ping $STICK`, then record: `new 'odi system firmware status;
    odi show pon; cat /var/config/odi-debug/seq'` (`pon O1 initial`, no
    signal; the guard stands down without the fibre).
+   Set the [trial variables](#trial-variables) for this trial, and record
+   them.
 4. Keep a ping running, one per second with a timestamp, for example
    `ping -D $STICK | tee ping.txt` (Linux) and plug the fibre in. Note the
    time you plugged it.
