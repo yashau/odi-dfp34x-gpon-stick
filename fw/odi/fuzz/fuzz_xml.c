@@ -57,7 +57,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			FUZZ_FAIL("import_map output loads");
 		}
 	}
-	omci_versions(&c, env_ver, "V0", &v);
+	omci_versions(&c, env_ver, &v);
 	for (k = 0; flash_keys[k]; k++)
 		flash_get(flash_keys[k], &c, &v, &x, out, sizeof(out));
 	return 0;

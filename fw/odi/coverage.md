@@ -146,7 +146,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | uboot-env | running bank (odi system firmware status) | sw_active |
 | both | uboot-env | committed bank; set only by odi system firmware install --commit | sw_commit |
 | both | uboot-env | one-shot trial bank; set only by odi system firmware install | sw_tryactive |
-| both | uboot-env | bank 0 version (OMCI software image ME); writing it for a new bank is a Todo | sw_version0 |
+| both | uboot-env | bank 0 version (OMCI software image ME); left alone (owner): the OLT keeps seeing stock's string; a 0 reads as stock 2IY3's V1.1.4-250620 | sw_version0 |
 | both | uboot-env | as sw_version0 | sw_version1 |
 | both | uboot-env | bank 0 validity (omci_app) | sw_valid0 |
 | both | uboot-env | as sw_valid0 | sw_valid1 |
@@ -237,7 +237,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | mib-cs | read by no kept program (omci_app/plugins do not ask the shim for it); purpose unknown, web UI only | OMCI_PORT_TYPE |
 | both | mib-hs | TR-069 DeviceInfo OUI (web GPON page); no OMCI reader | OUI |
 | both | mib-hs | GPON/EPON auto-detect + reboot: off by design | PON_DETECT_ENABLE |
-| both | mib-hs | not offered (owner): an SFP stick has no LED anyone sees | PON_LED_SPEC |
+| both | mib-hs | not offered (owner); fixed: odi init writes stock's default 0 (startup: PON LED spec) | PON_LED_SPEC |
 | both | mib-hs | always GPON (EPON/fibre modes need hardware/firmware this image drops) | PON_MODE |
 | both | mib-cs | PPPoE: router | PROVINCE_TRAP_PPPOE_TRAFFIC |
 | both | mib-cs | scheduled reboot: owner decided not needed | REBOOT_TIME |
@@ -331,7 +331,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | uboot-env | not in the dumps; audit `nv getenv` output from a stick (bootargs, baudrate, ethaddr, ...); nothing there is a bridge setting | <rest of the environment> |
 | 2c3 | file | per-stick laser calibration (europacli init flash): must be kept and loaded as is; never a config key | /var/config/europa.data, rtl8290b.data |
 | 2c3 | file | BOSA calibration backup loaded by rc32; keep the stock behaviour | /var/config/rtl-3320-backup.bin (rtkbosa -c) |
-| both | boot | not offered (owner): an SFP stick has no LED anyone sees | startup: PON LED spec |
+| both | boot | fixed: odi init makes the same write, rtk_pon_led_SpecType_set(0), just before the laser pins (the PON LED outputs may drive SFP pins such as LOS) | startup: PON LED spec |
 | 2iy3 | boot | fixed: odi init makes the same two writes (unknown IPv4 multicast floods in the VLAN) | startup: ip-mcast lookup-miss flood-in-vlan on ports 0, 2 |
 | both | boot | no copper PHY on either stick; a no-op kept out (verify nothing changes on a stick) | startup: phy-force-power-down disable on all ports |
 | both | boot | odi is key-only SSH plus the console shell | startup: /var/passwd from SUPER_NAME/USER_NAME |
@@ -373,7 +373,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | 802.3ah OAM: the EPON management channel (eponoamd) | rtk_oam_init, rtk_oam_multiplexerAction_get, rtk_oam_multiplexerAction_set, rtk_oam_parserAction_get, rtk_oam_parserAction_set |
 | both | rtdrv | packet buffer init | rtk_pbo_init |
 | both | rtdrv | debug packet TX/RX dump | rtk_pkt_continuouslyTxCnt_get, rtk_pkt_continuouslyTxCnt_set, rtk_pkt_continuouslyTx_send, rtk_pkt_rxDumpEnable_set, rtk_pkt_rxDump_clear, rtk_pkt_rxDump_get, rtk_pkt_rxFifoDump_get, rtk_pkt_tx_send |
-| both | rtdrv | not offered (owner): an SFP stick has no LED anyone sees | rtk_pon_led_SpecType_set |
+| both | rtdrv | fixed: odi init writes stock startup's type 0; no key | rtk_pon_led_SpecType_set |
 | both | rtdrv | LED state driven by the stack | rtk_pon_led_status_set |
 | both | rtdrv | T-CONT/queue/scheduler: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows | rtk_ponmac_bwThreshold_set, rtk_ponmac_egrBandwidthCtrlRate_set, rtk_ponmac_egrScheduleIdRate_set, rtk_ponmac_flow2Queue_set, rtk_ponmac_init, rtk_ponmac_queueDrainOut_set, rtk_ponmac_queue_add, rtk_ponmac_queue_del, rtk_ponmac_schedulingType_set, rtk_ponmac_sidValid_set |
 | both | rtdrv | fixed GPON | rtk_ponmac_mode_set |

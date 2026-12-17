@@ -385,7 +385,8 @@ guard       armed: reboots in 141 s unless healthy (timeout 180 s)
 and, a few seconds later, `guard       stood down: the boot was healthy`.
 `sw_tryactive` shows `-` or `2` (the value runs into the label:
 `sw_tryactive2`): U-Boot has already reset it. The `sw_version`
-lines may show the old version for the new bank (known; not written yet).
+lines keep stock's version string: odi leaves them alone, so the OLT sees
+what it already accepted.
 
 **If SSH doesn't answer**, or the stick is reachable but `ssh root@` is
 refused, wait: within 180 s of boot (plus about a minute of boot) the guard

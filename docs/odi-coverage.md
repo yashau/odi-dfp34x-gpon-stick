@@ -222,7 +222,8 @@ part ways:
 | Multicast / IGMP / MLD snooping | **dropped** (class d) | IPTV is not supported (owner), and on one host port snooping prunes nothing |
 | Port rate limits | **dropped** (class d) | shaping belongs at the ISP or the router (owner) |
 | VLAN modes `remote_access`, `special_case` (`-iot_vm 2`, `3`) | **not offered** (class d) | effect unknown and no ISP need shown; `vlan.mode` auto/transparent/pvid covers tagging the ISP VLAN |
-| `pon.led_spec`, `sfp.eeprom` vendor fields | **not offered** (class d) | an SFP stick has no LED anyone sees; vendor fields only matter to a host that whitelists SFP vendors |
+| `pon.led_spec` | **not offered** (class d); `odi init` makes stock's write with its default, 0 | the chip's PON LED outputs may drive SFP pins such as LOS, so stock's write is kept; no ISP or host needs another value |
+| `sfp.eeprom` vendor fields | **not offered** (class d) | vendor fields only matter to a host that whitelists SFP vendors |
 | Keys in general | a key only if an internet bridge user needs it: the OLT or ISP requires it, or it manages or recovers the stick (owner) | everything else is class d with a one-line reason |
 | NTP, remote syslog, time zone | keys for all three; NTP and syslog live in `odi daemon` (`[ntp]`, `[log]`), no BusyBox applets | log timestamps and off-stick logs |
 | Scheduled reboot (`REBOOT_TIME`) | not offered (class d) | not needed on a bridge |

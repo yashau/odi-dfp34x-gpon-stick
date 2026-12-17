@@ -27,8 +27,11 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 /* What `flash get OMCI_SW_VER1/2` and `OMCC_VER` answer: omci.olt_mode
  * turned into versions the way stock libmib checkOMCImib() does it.
  *
- *   generic (0): the U-Boot sw_version0/1 (chk_swver.sh puts
- *                /etc/version there when both are 0), OMCC 0x80
+ *   generic (0): the U-Boot sw_version0/1, OMCC 0x80. A 0 or unset
+ *                one is OMCI_STOCK_SW_VERSION: stock chk_swver.sh puts
+ *                the stock /etc/version there when both are 0, and
+ *                odi install leaves the variables alone, so the OLT
+ *                never sees 0 or odi's version (decision 30).
  *   huawei  (1): V1R007C00S001 twice, OMCC 0x86
  *   zte     (2): V1.7.1 twice, OMCC 0xa0
  *   custom  (3): V1.7.1 twice, OMCC 0x80 (stock: editable defaults)
@@ -36,15 +39,17 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
  * (libmib OMCI_SW_VER_DEF, OMCC_VER_DEF; OMCI_TM_OPT_DEF is 2 for every
  * mode, so omci.tm_option stands alone.) A non-empty omci.sw_version
  * item or a non-zero omci.omcc_version overrides the table in any mode.
- * env_ver: the two U-Boot values (NULL if unreadable); etc_version: the
- * image's /etc/version (NULL if unreadable). */
+ * env_ver: the two U-Boot values (NULL if unreadable). */
 struct omci_vers {
 	char sw[2][16];
 	int omcc;
 };
 
-void omci_versions(const struct cfg *c, const char *const env_ver[2], const char *etc_version,
-		   struct omci_vers *v);
+/* The stock 2IY3 /etc/version's first word (V1.1.4-250620), what
+ * chk_swver.sh writes: a constant, not read from the image. */
+#define OMCI_STOCK_SW_VERSION "V1.1.4-250620"
+
+void omci_versions(const struct cfg *c, const char *const env_ver[2], struct omci_vers *v);
 
 /* The two files omci_app reads from /var/config at start.
  *
