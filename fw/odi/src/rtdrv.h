@@ -91,6 +91,8 @@ enum rt_call {
 	RT_RG_INIT_SET,
 	RT_RG_LAN_ADD,
 	RT_RG_GWSVC_ADD,
+	RT_RG_ACL_ADD,
+	RT_RG_METER_SET,
 	RT_NCALLS
 };
 
@@ -269,6 +271,46 @@ int32_t rt_dec_rg_intf_idx(const uint8_t *buf);
 /* rtk_rg_gatewayServicePortRegister_add: 12-byte struct (valid @0,
  * u16 port @4, type @8), then the index out @0xc. */
 void rt_enc_rg_gwsvc(uint8_t *buf, unsigned port, uint32_t type);
+
+/* rtk_rg_aclFilterAndQos_t, 416 bytes, then the index @0x1a0: the
+ * fields stock's control-packet rules use. The offsets and the
+ * filter_fields bits are where diag's `rg set acl-filter` handlers
+ * store them (rtdrv.c). */
+#define RT_ACL_F_INGRESS_PORT 0x1u        /* low word (@4) */
+#define RT_ACL_F_ETHERTYPE 0x8u
+#define RT_ACL_F_DMAC 0x80u
+#define RT_ACL_F_TCP 0x200u
+#define RT_ACL_F_UDP 0x400u
+#define RT_ACL_F_SPORT 0x8000u
+#define RT_ACL_F_DPORT 0x10000u
+#define RT_ACL_FH_DIP6 0x10u              /* high word (@0) */
+#define RT_ACL_FH_IPV4_TAGIF 0x40u
+#define RT_ACL_FH_IPV6_TAGIF 0x80u
+#define RT_ACL_FH_DIP6_MASK 0x100u
+enum { RT_ACL_DROP, RT_ACL_PERMIT, RT_ACL_TRAP, RT_ACL_QOS, RT_ACL_TRAP_TO_PS };
+#define RT_ACL_QOS_SHARE_METER 0x20u
+#define RT_ACL_QOS_PRIORITY 0x80u
+struct rt_rg_acl {
+	uint32_t fields_hi, fields_lo; /* @0x0, @0x4 */
+	uint32_t weight;               /* @0xc */
+	uint32_t port_mask;            /* @0x10 */
+	uint32_t ethertype;            /* @0x34 */
+	uint8_t dmac[6];               /* @0x6a */
+	uint16_t sport_lo, sport_hi;   /* @0xc0, @0xc2 */
+	uint16_t dport_lo, dport_hi;   /* @0xc4, @0xc6 */
+	uint8_t dip6[16];              /* @0xf6 */
+	uint16_t ipv4_tagif, ipv6_tagif; /* @0x10c, @0x10e */
+	uint8_t dmac_mask[6];          /* @0x11a */
+	uint32_t ethertype_mask;       /* @0x124 */
+	uint8_t dip6_mask[16];         /* @0x140 */
+	uint32_t action;               /* @0x154 */
+	uint32_t qos_actions;          /* @0x158 */
+	uint8_t share_meter;           /* @0x160 */
+	uint8_t priority;              /* @0x163 */
+};
+#define RT_RG_ACL_IDX 0x1a0
+void rt_enc_rg_acl(uint8_t *buf, const struct rt_rg_acl *a);
+void rt_enc_rg_meter(uint8_t *buf, uint32_t idx, uint32_t rate, uint32_t ifg);
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);

@@ -81,6 +81,13 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_RG_INIT_SET] = { "rtk_rg_initParam_set", 'r', 13219, 156, 0 },
 	[RT_RG_LAN_ADD] = { "rtk_rg_lanInterface_add", 'r', 13220, 76, 0 },
 	[RT_RG_GWSVC_ADD] = { "rtk_rg_gatewayServicePortRegister_add", 'r', 13308, 16, 0 },
+	/* Init_rg_api's control-packet ACLs (boot.c): the wrapper (2IY3
+	 * d1570) copies the 416-byte rule in with the index @0x1a0,
+	 * getsockopt 13250 with length 424, and copies both back */
+	[RT_RG_ACL_ADD] = { "rtk_rg_aclFilterAndQos_add", 'r', 13250, 424, 0 },
+	/* rtk_rg_shareMeter_set(index, rate, ifg): setsockopt 13253, 12
+	 * bytes, the three arguments in order (2IY3 c956c) */
+	[RT_RG_METER_SET] = { "rtk_rg_shareMeter_set", 's', 13253, 12, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -175,6 +182,12 @@ void rt_put32(uint8_t *p, uint32_t v)
 	p[1] = (uint8_t)(v >> 16);
 	p[2] = (uint8_t)(v >> 8);
 	p[3] = (uint8_t)v;
+}
+
+static void rt_put16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)(v >> 8);
+	p[1] = (uint8_t)v;
 }
 
 void rt_enc(uint8_t *buf, enum rt_call c)
@@ -868,7 +881,49 @@ void rt_enc_rg_gwsvc(uint8_t *buf, unsigned port, uint32_t type)
 {
 	rt_enc(buf, RT_RG_GWSVC_ADD);
 	rt_put32(buf, 1);
-	buf[4] = (uint8_t)(port >> 8);
-	buf[5] = (uint8_t)port;
+	rt_put16(buf + 4, (uint16_t)port);
 	rt_put32(buf + 8, type);
+}
+
+/* aclFilterAndQos_add: libmib RTK_RG_Control_Packet_Ingress/Egress_ACL_Rule_set
+ * (2IY3 2f408, 2d0bc) memset the 416 bytes and fill these fields; the
+ * offsets and bits match diag's `rg set acl-filter` handlers (filter
+ * bits: ingress_port_mask 0x1 @0x10, ethertype 0x8 @0x34 with its mask
+ * @0x124, dmac 0x80 @0x6a with its mask @0x11a, l4 protocol 0x200 tcp
+ * 0x400 udp, l4 source range 0x8000 @0xc0, destination range 0x10000
+ * @0xc4; high word: ipv4_tagif 0x40 @0x10c, ipv6_tagif 0x80 @0x10e,
+ * destination IPv6 0x10 @0xf6; action_type @0x154, qos_actions @0x158,
+ * share meter @0x160, acl priority @0x163; acl_weight @0xc). The
+ * index stock passes in is 0. */
+void rt_enc_rg_acl(uint8_t *buf, const struct rt_rg_acl *a)
+{
+	rt_enc(buf, RT_RG_ACL_ADD);
+	rt_put32(buf + 0x00, a->fields_hi);
+	rt_put32(buf + 0x04, a->fields_lo);
+	rt_put32(buf + 0x0c, a->weight);
+	rt_put32(buf + 0x10, a->port_mask);
+	rt_put32(buf + 0x34, a->ethertype);
+	memcpy(buf + 0x6a, a->dmac, 6);
+	rt_put16(buf + 0xc0, a->sport_lo);
+	rt_put16(buf + 0xc2, a->sport_hi);
+	rt_put16(buf + 0xc4, a->dport_lo);
+	rt_put16(buf + 0xc6, a->dport_hi);
+	memcpy(buf + 0xf6, a->dip6, 16);
+	rt_put16(buf + 0x10c, a->ipv4_tagif);
+	rt_put16(buf + 0x10e, a->ipv6_tagif);
+	memcpy(buf + 0x11a, a->dmac_mask, 6);
+	rt_put32(buf + 0x124, a->ethertype_mask);
+	memcpy(buf + 0x140, a->dip6_mask, 16);
+	rt_put32(buf + 0x154, a->action);
+	rt_put32(buf + 0x158, a->qos_actions);
+	buf[0x160] = a->share_meter;
+	buf[0x163] = a->priority;
+}
+
+void rt_enc_rg_meter(uint8_t *buf, uint32_t idx, uint32_t rate, uint32_t ifg)
+{
+	rt_enc(buf, RT_RG_METER_SET);
+	rt_put32(buf, idx);
+	rt_put32(buf + 4, rate);
+	rt_put32(buf + 8, ifg);
 }
