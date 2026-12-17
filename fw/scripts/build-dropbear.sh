@@ -12,6 +12,13 @@ LOG=$WORK/dropbear.log
 cd "$SRC"
 
 cp "$FW/dropbear/localoptions.h" localoptions.h
+# LTM_CFLAGS: flags for the bundled libtommath, last on its compile lines, so
+# they win. Without it configure puts "-O3 -funroll-loops -fomit-frame-pointer"
+# there, overriding -Os: bigger code for an 8 MiB flash. -Wno-system-headers
+# undoes the -Wsystem-headers in libtommath's makefile_include.mk, which with
+# dropbear's -Wundef warned about musl's "#if _MIPSEL" and "#if __cplusplus"
+# thousands of times, burying the real warnings.
+LTM_CFLAGS="-Os -Wno-system-headers" \
 CC=$T-gcc AR=$T-ar RANLIB=$T-ranlib STRIP=$T-strip \
 CFLAGS="-Os $RLX_CFLAGS -ffunction-sections -fdata-sections" \
 LDFLAGS="-static -Wl,--gc-sections" \
@@ -23,4 +30,20 @@ make -j"$(nproc)" PROGRAMS="dropbear dropbearkey" MULTI=1 >> "$LOG" 2>&1 ||
 warn_summary "$LOG"
 mkdir -p "$OUT"
 "$T-strip" -o "$OUT/dropbearmulti" dropbearmulti
-echo "dropbear $V: $(wc -c < "$OUT/dropbearmulti") bytes"
+SIZE=$(wc -c < "$OUT/dropbearmulti")
+echo "dropbear $V: $SIZE bytes"
+
+# Guard the size: no libtommath file (bn_*.c) may be compiled with -O3 or
+# -funroll-loops, and the stripped dropbearmulti must stay under a ceiling just
+# above its size. Raise the ceiling on purpose, with the reason, when it must
+# grow. Every libtommath file must show up, so the check cannot pass vacuously.
+MAX=341000 # 340512 with dropbear 2026.95 and libtommath at -Os
+ltm=$(find libtommath -maxdepth 1 -name 'bn_*.c' | wc -l)
+grep -E -- ' -c .* bn_[a-z0-9_]*\.c ' "$LOG" > "$WORK/dropbear-ltm.cc" || true
+seen=$(wc -l < "$WORK/dropbear-ltm.cc")
+bad=$(grep -cE -- ' -(O3|funroll-loops) ' "$WORK/dropbear-ltm.cc" || true)
+ok=1
+[ "$seen" -eq "$ltm" ] || { echo "dropbear: $seen libtommath compile lines in the log, expected $ltm" >&2; ok=0; }
+[ "$bad" -eq 0 ] || { echo "dropbear: $bad of $seen libtommath files compiled with -O3/-funroll-loops" >&2; ok=0; }
+[ "$SIZE" -le "$MAX" ] || { echo "dropbear: dropbearmulti is $SIZE bytes, over its $MAX-byte ceiling" >&2; ok=0; }
+[ "$ok" -eq 1 ]
