@@ -28,6 +28,7 @@ struct fake {
 	long long clock_off;
 	int pon;        /* ONU state served; 0 = 5 (or $FAKE_PON) */
 	int port_down;  /* port 0 admin-disabled */
+	int rg_idx;     /* the next RG LAN interface index */
 	/* the last value written to each hardware target (fake_hw.c) */
 	struct {
 		char key[48];
