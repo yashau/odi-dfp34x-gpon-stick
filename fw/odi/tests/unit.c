@@ -21,6 +21,7 @@
 #include "../src/md5.h"
 #include "../src/omci.h"
 #include "../src/rtdrv.h"
+#include "../src/show.h"
 #include "../src/toml.h"
 #include "../src/ubootenv.h"
 #include "../src/util.h"
@@ -2282,6 +2283,26 @@ static void test_mgmt_trap(void)
 	fake_reset();
 	fake.acl_gone = 2;
 	CHECK(mgmt_trap_check(h, o) == 1 && mgmt_trap_check(h, o) == 1 && fake.nsets == 2);
+	/* a find that answers the last possible index: the walks stop there
+	 * (no index + 1 overflow), the trap walk and `odi probe bridge`'s */
+	fake_reset();
+	fake.acl_gone = 3;
+	CHECK(mgmt_trap_check(h, o) == 1 && fake.nsets == 1);
+	{
+		struct hw_ro ro = hw_readonly(h);
+		char *pb = NULL;
+		size_t pn = 0;
+		FILE *po = open_memstream(&pb, &pn);
+
+		CHECK(po != NULL);
+		if (po) {
+			probe_bridge(&ro, po);
+			fclose(po);
+			CHECK(pb && strstr(pb, "rg-acl 2147483647 ") != NULL);
+			CHECK(pb && !strstr(pb, "rg-acl -2147483648 "));
+			free(pb);
+		}
+	}
 	/* the add fails: -1 */
 	setenv("FAKE_RG_FAIL", "rtk_rg_aclFilterAndQos_add", 1);
 	CHECK(mgmt_trap_check(h, o) == -1);

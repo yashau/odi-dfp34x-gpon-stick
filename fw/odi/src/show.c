@@ -882,6 +882,8 @@ static void rg_acls(const struct hw_ro *h, FILE *out)
 			got, a.weight, a.fields_hi, a.fields_lo, a.port_mask, a.ethertype,
 			a.dmac[0], a.dmac[1], a.dmac[2], a.dmac[3], a.dmac[4], a.dmac[5], a.action,
 			a.qos_actions, a.share_meter, fnv32(b, RT_RG_ACL_IDX));
+		if (got == INT32_MAX) /* the last index there can be */
+			break;
 		idx = got + 1;
 	}
 	if (!n)
