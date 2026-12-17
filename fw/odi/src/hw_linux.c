@@ -478,6 +478,58 @@ static int if_up(int fd, const char *name)
 	return ioctl(fd, SIOCSIFFLAGS, &ifr);
 }
 
+/* SIOCSIFHWADDR with the device down: a driver whose ndo_set_mac_address
+ * is eth_mac_addr refuses a running device (-EBUSY). */
+static int lx_set_mac(void *ctx, const char *ifname, const unsigned char *mac, char *err, unsigned cap)
+{
+	struct ifreq ifr;
+	const char *step = "socket";
+	int fd = socket(AF_INET, SOCK_DGRAM, 0), rc = -1, was_up = 0, e;
+	short flags = 0;
+
+	(void)ctx;
+	if (fd < 0)
+		goto out;
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
+	step = "read the flags";
+	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0)
+		goto out;
+	flags = ifr.ifr_flags;
+	was_up = (flags & IFF_UP) != 0;
+	if (was_up) {
+		step = "take it down";
+		ifr.ifr_flags = (short)(flags & ~IFF_UP);
+		if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0)
+			goto out;
+	}
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
+	ifr.ifr_hwaddr.sa_family = 1; /* ARPHRD_ETHER */
+	memcpy(ifr.ifr_hwaddr.sa_data, mac, 6);
+	step = "set the MAC";
+	rc = ioctl(fd, SIOCSIFHWADDR, &ifr) < 0 ? -1 : 0;
+	if (was_up) {
+		/* back up whether or not the MAC took */
+		e = errno;
+		memset(&ifr, 0, sizeof(ifr));
+		snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
+		ifr.ifr_flags = flags;
+		if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0 && !rc) {
+			step = "bring it back up";
+			rc = -1;
+		} else {
+			errno = e;
+		}
+	}
+out:
+	if (rc)
+		snprintf(err, cap, "%s: %s", step, strerror(errno));
+	if (fd >= 0)
+		close(fd);
+	return rc;
+}
+
 static int lx_bridge(void *ctx, const char *br, const char *port, const unsigned char *mac,
 		     char *err, unsigned cap)
 {
@@ -668,6 +720,7 @@ struct hw *hw_linux(void)
 	h.insmod = lx_insmod;
 	h.run = lx_run;
 	h.bridge = lx_bridge;
+	h.set_mac = lx_set_mac;
 	h.mtd_open = lx_mtd_open;
 	h.mtd_info = lx_mtd_info;
 	h.mtd_erase = lx_mtd_erase;

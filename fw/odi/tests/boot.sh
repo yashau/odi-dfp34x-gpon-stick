@@ -116,6 +116,11 @@ has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 has 'insmod /lib/modules/pf_rg.ko' "$T/log"
 has 'bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01' "$T/log"
+# br0's MAC on eth0.2 before it joins br0 (Linux 2.6.30's bridge receives
+# unicast only for a port's own MAC)
+has "eth0.2's MAC 02:aa:bb:cc:dd:01 (br0's, so the bridge receives unicast to it)" "$T/out"
+order=$(grep -E '^(setmac|bridge) ' "$T/log" | tr '\n' ,)
+if [ "$order" = "setmac eth0.2 02:aa:bb:cc:dd:01,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01," ]; then ok; else bad "port MAC order: $order"; fi
 # RG, byte for byte as stock's Init_rg_api, Init_RG_ELan and
 # RTK_RG_gatewayService_add build them (boot.c), for the factory-default
 # management address: word 0 0x70000000, VLANs 4001 4002 4000 4005 4012;
@@ -984,6 +989,28 @@ has 'omci_app started' "$T/out"
 has 'rtk_pon_led_SpecType_set 0 failed: RT_ERR 0x3' "$T/out"
 has 'done, 1 failure$' "$T/out"
 has 'gpio pin 13 databit 0' "$T/log"
+rm -f "$T/cfg/odi.toml"
+
+# -- eth0.2's MAC: identity.mac "auto" takes the stock XML's ELAN_MAC_ADDR
+# for eth0.2 as for br0; none known, neither is set; a refused set is
+# counted and the bridge still made
+reboot
+printf '[identity]\ngpon_sn = "ABCD12345678"\n' >"$T/cfg/odi.toml"
+printf '<Config_Information_File_8671>\n<Dir Name="HW_MIB_TABLE">\n\t<Value Name="ELAN_MAC_ADDR" Value="02AABBCCDD07"/>\n</Dir>\n</Config_Information_File_8671>\n' >"$T/cfg/lastgood_hs.xml"
+run 0 init
+order=$(grep -E '^(setmac|bridge) ' "$T/log" | tr '\n' ,)
+if [ "$order" = "setmac eth0.2 02:aa:bb:cc:dd:07,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:07," ]; then ok; else bad "port MAC with auto: $order"; fi
+reboot
+FAKE_SETMAC_FAIL=1 run 1 init
+has "eth0.2's MAC: set the MAC: Device or resource busy; failed" "$T/out"
+has 'bridge br0 eth0.2 mac 02:aa:bb:cc:dd:07' "$T/log"
+has 'mgmt 192.168.1.1/24' "$T/log"
+has 'done, 1 failure$' "$T/out"
+reboot
+rm -f "$T/cfg/lastgood_hs.xml"
+run 0 init
+lacks '^setmac ' "$T/log"
+has 'bridge br0 eth0.2 mac kernel' "$T/log"
 rm -f "$T/cfg/odi.toml"
 
 echo "boot: $n checks, $fails failed"

@@ -44,6 +44,10 @@ struct hw {
 	 * the kernel's), bring both up. */
 	int (*bridge)(void *ctx, const char *br, const char *port, const unsigned char *mac,
 		      char *err, unsigned cap);
+	/* Set a device's MAC, taking it down around the change when it is
+	 * up (and back up after). */
+	int (*set_mac)(void *ctx, const char *ifname, const unsigned char *mac, char *err,
+		       unsigned cap);
 	/* MTD character devices for `odi system firmware`: an fd for
 	 * /dev/mtd<num>, its size and erase size, and erasing a range.
 	 * Reads and writes are plain read()/write() on the fd. */

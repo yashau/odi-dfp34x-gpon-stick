@@ -479,8 +479,19 @@ In order:
    the control-packet ACLs; then `insmod omcidrv.ko`; `insmod pf_rg.ko`
    ([RG init](#rg-init-and-the-lan-interface)).
 9. **Management.** `br0` with `eth0.2`, MAC from `identity.mac` (`auto`: the
-   stock XML's `ELAN_MAC_ADDR`, else the kernel's), forward delay 0;
-   `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; an RG LAN
+   stock XML's `ELAN_MAC_ADDR`, else the kernel's), set on `eth0.2` too
+   before it joins `br0` (down and up around the change), forward delay 0.
+   The port's MAC is what matters: the 2.6.30 kernel's bridge passes a
+   unicast frame up to `br0` only when its forwarding table has a local
+   entry for the destination, and it makes local entries from its ports'
+   MACs alone, not from a MAC set on `br0`. The driver gives `eth0`,
+   `eth0.2` and the other ports a placeholder MAC (`00:00:00:01:00:0x`), so
+   with the MAC on `br0` alone unicast to it (ping, SSH) is flooded back
+   out of the bridge, never received, while broadcasts are. A refused
+   port MAC counts as an `odi init` failure; the bridge is still made.
+   The stock dumps don't show how stock avoids this (its `startup` sets
+   the MAC on `br0` only, before `addif`; the kernel is not in them).
+   Then `0 eth0.2` into `/proc/rtl8686gmac/dev_port_mapping`; an RG LAN
    interface for each management address and the gateway service ports
    ([RG init](#rg-init-and-the-lan-interface)); `management.address`
    on `br0`, or on `br0.<vid>` if `management.vlan` is set, and each of

@@ -712,6 +712,19 @@ static int fk_bridge(void *ctx, const char *br, const char *port, const unsigned
 	return 0;
 }
 
+/* $FAKE_SETMAC_FAIL: the driver refuses it */
+static int fk_set_mac(void *ctx, const char *ifname, const unsigned char *mac, char *err, unsigned cap)
+{
+	(void)ctx;
+	logf_("setmac %s %02x:%02x:%02x:%02x:%02x:%02x", ifname, mac[0], mac[1], mac[2], mac[3],
+	      mac[4], mac[5]);
+	if (getenv("FAKE_SETMAC_FAIL")) {
+		snprintf(err, cap, "set the MAC: %s", strerror(EBUSY));
+		return -1;
+	}
+	return 0;
+}
+
 static int fk_mtd_open(void *ctx, int num, int rw)
 {
 	const char *root = getenv("ODI_FAKE_ROOT");
@@ -874,6 +887,7 @@ struct hw *fake_hw(void)
 	h.insmod = fk_insmod;
 	h.run = fk_run;
 	h.bridge = fk_bridge;
+	h.set_mac = fk_set_mac;
 	h.mtd_open = fk_mtd_open;
 	h.mtd_info = fk_mtd_info;
 	h.mtd_erase = fk_mtd_erase;
