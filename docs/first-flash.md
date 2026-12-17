@@ -620,6 +620,23 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   ...`) with the meters it uses (`meter 1023 rate=1000 ifg=0 mode=pps`), the
   bridge-mode reads below and odi's `/proc/rg` settings; `ifconfig -a` at the start and at 180 s, and
   the new kernel log lines.
+- Once the host link is up (`odi debug-probe state`'s second line, `host up
+  (port up, SerDes status 0x00000111)`, the trial guard's check), `boot-<n>.log`
+  says `debug.sh: host up (...): snapshots into link-<n>.log from now`, a
+  snapshot is taken at once, and the regular snapshots go to
+  `/var/config/odi-debug/link-<n>.log`, with the whole state again at the
+  first one. Each one there adds the kernel's view of the management path:
+  per device MAC, flags and counters (`path eth0.2 mac=... flags=0x1003
+  rx=... rxdrop=... tx=... txdrop=... txerr=...` for `eth0`, `eth0.2` and
+  `br0`), the IP, ICMP and UDP counters of `/proc/net/snmp` (`snmp Ip
+  InReceives=... InHdrErrors=... InAddrErrors=... InDiscards=...
+  InDelivers=... OutRequests=...`, `snmp Icmp ...`, `snmp Udp ...`), and,
+  at the first one and whenever they change (`-- path changed:`), `ip
+  route`, `/proc/net/arp` (`arp ...`), `rp_filter`, `arp_ignore`,
+  `arp_filter` and `accept_local` for `all`, `br0` and `eth0.2` (`-` where
+  the kernel has none), the names under `/proc/rtl8686gmac` and its
+  `dev_port_mapping`. Once `link-<n>.log` is full, later snapshots go back
+  to `snap-<n>.log`.
 - A fast-window snapshot (`== [<uptime>] fast +<s> s`) has the PON state
   line, the `/proc/net/dev` packet and drop counters on one line, the MIB
   counters of the LAN and CPU ports (`tpD` is dot1dTpPortInDiscards, the
@@ -646,10 +663,13 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
 The config partition also holds the stick's identity, and the old firmware
 erases it if its JFFS2 doesn't mount. So the log keeps to fixed limits: 64
 KiB under `odi-debug/` in all, and per boot 16 KiB each of boot log,
-regular snapshots and fast ones; nothing is written once the partition would
-have less than 64 KiB free. What the boot log may still grow by is kept free
-of snapshots, so `odi init`, the PON state changes, the daemon's host SerDes
-search and the reboot reason always have room. A fast snapshot is about 0.5
+regular snapshots, fast ones and snapshots after the host link; nothing is
+written once the partition would have less than 64 KiB free. What the boot
+log may still grow by is kept free of snapshots, so `odi init`, the PON state
+changes, the daemon's host SerDes search and the reboot reason always have
+room; and what `link-<n>.log` may still grow by is kept free of the other
+snapshots, so when the total runs short it is the snapshots before the link
+and the fast windows that are refused, not the state after the link. A fast snapshot is about 0.5
 KiB, so 16 KiB holds one 30 s window with its `/proc/omci` and kernel
 lines. To fit 16 KiB, the regular snapshots come
 every 10 s and carry the MIB counters only every 60 s. At boot, the previous
@@ -772,6 +792,7 @@ old 'cat /var/config/odi-debug/seq; ls -l /var/config/odi-debug'
 old 'cat /var/config/odi-debug/boot-<n>.log' > boot-<n>.log
 old 'cat /var/config/odi-debug/snap-<n>.log' > snap-<n>.log
 old 'cat /var/config/odi-debug/fast-<n>.log' > fast-<n>.log
+old 'cat /var/config/odi-debug/link-<n>.log' > link-<n>.log
 ```
 
 The stock BusyBox has no `gunzip`, so copy the `.gz` files off and unpack
@@ -784,7 +805,7 @@ python3 $REPO/tools/stick-nc.py pull debug-logs /var/config/odi-debug/boot-<n>.l
 gunzip debug-logs/*.gz
 ```
 
-Send back every `boot-*`, `snap-*` and `fast-*` file with the rest (they
+Send back every `boot-*`, `snap-*`, `fast-*` and `link-*` file with the rest (they
 hold the stick's addresses but no identities; mask any MAC in them). Leave
 the files on the stick; when the owner no longer needs them, `old 'rm -rf
 /var/config/odi-debug'` removes them all.

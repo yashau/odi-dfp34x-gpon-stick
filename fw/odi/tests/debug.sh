@@ -145,10 +145,23 @@ le "$(size "$D/fast-1.log")" 16384 "fast-1.log size"
 has 'debug: cap reached, 6000 bytes dropped' "$D/fast-1.log"
 if [ "$(size "$D/fast-1.log")" -gt 12000 ]; then ok; else bad "fast-1.log capped below 12000 bytes"; fi
 
-# -- odi debug-probe: the PON state on one line; storm control, its meters
+# link-<n>.log, the snapshots after the host link, the same: its own cap
+i=0
+while [ $i -lt 4 ]; do
+	"$ODI" debug-log link <"$T/chunk" >/dev/null 2>&1
+	i=$((i + 1))
+done
+le "$(size "$D/link-1.log")" 16384 "link-1.log size"
+has 'debug: cap reached, 6000 bytes dropped' "$D/link-1.log"
+if [ "$(size "$D/link-1.log")" -gt 12000 ]; then ok; else bad "link-1.log capped below 12000 bytes"; fi
+
+# -- odi debug-probe: the PON state on one line, the host link on the next; storm control, its meters
 # and the MIB counters of the LAN, PON and CPU ports
 run 0 debug-probe state
 has '^pon O5 operation sd=1 sync=1 alarms=SD rx=-20.00dBm$' "$T/out"
+has '^host up (port up, SerDes status 0x00000111)$' "$T/out"
+FAKE_HOST_DOWN=1 run 0 debug-probe state
+has '^host down (port down)$' "$T/out"
 mkdir -p "$R/fake" && echo 1 >"$R/fake/pon_state"
 run 0 debug-probe state
 has '^pon O1 initial ' "$T/out"
@@ -219,16 +232,19 @@ while [ $i -le 6 ]; do
 	boot
 	run 0 init
 	printf 'snap %s\n' $i | "$ODI" debug-log snap >/dev/null 2>&1
+	printf 'link %s\n' $i | "$ODI" debug-log link >/dev/null 2>&1
 	i=$((i + 1))
 done
 has '^6$' "$D/seq"
 absent "$D/boot-1.log"
 absent "$D/snap-1.log"
 absent "$D/fast-1.log"
+absent "$D/link-1.log"
 absent "$D/boot-2.log"
 exists "$D/boot-3.log"
 exists "$D/boot-6.log"
 exists "$D/snap-6.log"
+exists "$D/link-6.log"
 le "$(total)" 65536 "odi-debug total"
 
 # -- the total cap: other files under odi-debug count; a boot whose files
@@ -250,8 +266,8 @@ rm -f "$D/filler" "$D/filler2"
 # into the room boot-<n>.log has left under DBG_BOOT_MAX are refused, so
 # the daemon's host link lines still land once snapshots used the rest
 t=$(total)
-share=$((16384 - $(size "$D/boot-7.log")))
-# room for the boot log's share and 3000 bytes more
+share=$((16384 - $(size "$D/boot-7.log") + 16384))
+# room for the boot log's and link-7.log's shares and 3000 bytes more
 head -c $((65536 - t - share - 3000)) /dev/zero >"$D/filler"
 # snapshots that would take all but a few hundred bytes of it, under
 # their own caps: refused
@@ -272,7 +288,21 @@ done
 has '^yyyy' "$D/snap-7.log"
 "$ODI" debug-log boot "daemon: host link up in LAN_SDS_MODE 7" >/dev/null 2>&1
 has 'daemon: host link up in LAN_SDS_MODE 7' "$D/boot-7.log"
-le "$(total)" 65536 "odi-debug total with the boot share"
+# and link-<n>.log's share: the state after the host link still lands,
+# up to its own cap, once the earlier snapshots used everything else
+head -c 3999 /dev/zero | tr '\0' 'f' >"$T/mid"
+echo >>"$T/mid"
+i=0
+while [ $i -lt 4 ]; do
+	"$ODI" debug-log fast <"$T/mid" >/dev/null 2>&1
+	i=$((i + 1))
+done
+lacks '^ffff' "$D/fast-7.log"
+head -c 15000 /dev/zero | tr '\0' 'l' >"$T/big"
+echo >>"$T/big"
+if "$ODI" debug-log link <"$T/big" >/dev/null 2>&1; then ok; else bad "link-7.log refused its share"; fi
+has '^llll' "$D/link-7.log"
+le "$(total)" 65536 "odi-debug total with the boot and link shares"
 rm -f "$D/filler"
 
 # -- the free-space margin: below 64 KiB free plus the line, nothing is

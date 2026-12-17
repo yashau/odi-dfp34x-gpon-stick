@@ -406,6 +406,12 @@ int rt_host_port(const struct rtio *io, int *up);
 int rt_host_sds(const struct rtio *io, uint32_t *v);
 int rt_host_link(const struct rtio *io, char *why, size_t cap);
 
+/* The index after got in a find walk (each find answers the first entry
+ * at or after the index asked): 1 and *idx = got + 1, or 0 when got is
+ * INT32_MAX, the last index there can be (no signed overflow). Every
+ * `got + 1` walk goes through it. */
+int rt_walk_next(int32_t got, int32_t *idx);
+
 /* "ok", "errno text" or "RT_ERR 0x..": for messages. */
 const char *rt_strerr(int rc, char *buf, unsigned cap);
 
