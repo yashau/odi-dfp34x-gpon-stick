@@ -417,9 +417,17 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		}
 		break;
 	case RT_STAT_GET: {
+		/* the counters stock librtk's dal_rtl9602c_stat_port_get
+		 * answers RT_ERR_FAILED (1) for: the chip has none */
+		static const unsigned char none[] = { 4,  10, 12, 15, 16, 17, 23, 27, 28, 29, 30, 31,
+						      36, 37, 38, 39, 40, 41, 42, 54, 55, 56, 58 };
 		uint64_t v = ((uint64_t)rt_be32(b) << 32) + 1000 * (uint64_t)rt_be32(b) +
 			     rt_be32(b + 0x20);
+		unsigned i;
 
+		for (i = 0; i < sizeof(none); i++)
+			if (rt_be32(b + 0x20) == none[i])
+				return 1;
 		rt_put32(b + 0x10, (uint32_t)(v >> 32));
 		rt_put32(b + 0x14, (uint32_t)v);
 		break;

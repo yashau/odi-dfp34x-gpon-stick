@@ -216,7 +216,7 @@ has '^storm en uc=1 umc=1 mc=0 bc=1 dhcp=0 arp=0 igmp=1$' "$T/out"
 has '^storm lan uc=1/m7 umc=1/m7 mc=1/m7 bc=1/m7$' "$T/out"
 has '^storm cpu ' "$T/out"
 has '^meter 7 rate=1000 ifg=0 mode=pps$' "$T/out"
-has '^mib lan inU=1 inM=2 inB=3 inD=4 outU=7 outM=8 outB=9 outD=6 drop=26 tpD=11$' "$T/out"
+has '^mib lan inU=1 inM=2 inB=3 outU=7 outM=8 outB=9 outD=6 drop=26 tpD=11$' "$T/out"
 # the bridge capture (report section D): PVIDs, VLANs 4009, 4001, 66 and
 # the LAN PVID, br0's MAC in the L2 table, RG storm control, its meters
 # (each once), the RG ACLs and interfaces, each walk stopping at the end

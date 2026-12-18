@@ -342,6 +342,13 @@ has 'mac table   ageing 300.0 s, learning limit none, flush on link down on$' "$
 FAKE_L2_LIMIT=64 "$ODI" show status >"$T/out" 2>&1
 has 'learning limit 64 then drop' "$T/out"
 run 0 show counters lan
+# only counters the chip has (stock librtk's RTL9602C table)
+lacks 'RT_ERR' "$T/out"
+has '^etherStatsCRCAlignErrors ' "$T/out"
+has '^etherStatsRxOversizePkts ' "$T/out"
+run 0 show counters --all
+lacks 'RT_ERR' "$T/out"
+lacks '^dot3StatsFcsErrors' "$T/out"
 run 0 probe
 has 'value state=5' "$T/out"
 has 'pvid=1' "$T/out"

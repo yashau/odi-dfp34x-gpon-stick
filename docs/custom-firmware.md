@@ -202,7 +202,13 @@ Enumerations read from `diag`'s parser:
   `ifInBroadcastPkts`, `ifInDiscards`, `ifOutOctets`, `ifOutDiscards`,
   `ifOutUcastPkts`, `ifOutMulticastPkts`, `ifOutBroadcastPkts`,
   `dot1dPortDelayExceedDiscards`, `dot1dTpPortInDiscards`, … in the order of
-  `diag`'s `diagStr_mibName` table.
+  `diag`'s `diagStr_mibName` table. The chip keeps 46 of them: librtk's
+  `dal_rtl9602c_stat_port_get` answers `RT_ERR_FAILED` for indices 4, 10,
+  12, 15–17, 23, 27–31, 36–42, 54–56 and 58 (no `ifInDiscards`, FCS,
+  too-long, undersize or oversize counters). `odi show counters` lists only
+  the rest; its short list shows `dot1dTpPortInDiscards`,
+  `etherStatsCRCAlignErrors` and `etherStatsRx{Undersize,Oversize}Pkts` for
+  those.
 
 The offsets come from tracing which stack slots each wrapper fills before the
 call and reads after it. They're the same for every caller, but they are only

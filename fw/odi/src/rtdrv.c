@@ -247,6 +247,22 @@ const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
 	"outOamPduPkts",
 };
 
+int rt_mib_supported(int idx)
+{
+	/* dal_rtl9602c_stat_port_get's jump table (librtk 0x4a2fc): these
+	 * types go to its RT_ERR_FAILED return */
+	static const unsigned char none[] = { 4,  10, 12, 15, 16, 17, 23, 27, 28, 29, 30, 31,
+					      36, 37, 38, 39, 40, 41, 42, 54, 55, 56, 58 };
+	unsigned i;
+
+	if (idx < 0 || idx >= RT_MIB_NCOUNTERS)
+		return 0;
+	for (i = 0; i < sizeof(none); i++)
+		if (idx == none[i])
+			return 0;
+	return 1;
+}
+
 const char *const rt_pon_state_names[8] = {
 	"unknown",    "O1 initial",   "O2 standby", "O3 serial number",
 	"O4 ranging", "O5 operation", "O6 popup",   "O7 emergency stop",

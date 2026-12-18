@@ -442,7 +442,10 @@ int show_optics(const struct hw_ro *h, FILE *out)
 
 int show_counters(const struct hw_ro *h, unsigned ports, int all, FILE *out)
 {
-	static const int brief[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 23, 26, 30, 31, -1 };
+	/* in-discards, FCS, too long, undersize: the counters the chip
+	 * keeps for them (dot1dTpPortInDiscards, etherStatsCRCAlignErrors,
+	 * etherStatsRx{Oversize,Undersize}Pkts; rt_mib_supported) */
+	static const int brief[] = { 0, 1, 2, 3, 11, 5, 6, 7, 8, 9, 35, 26, 57, 59, -1 };
 	static const struct {
 		int port;
 		const char *name;
@@ -460,6 +463,8 @@ int show_counters(const struct hw_ro *h, unsigned ports, int all, FILE *out)
 	for (i = 0; all ? i < RT_MIB_NCOUNTERS : brief[i] >= 0; i++) {
 		int idx = all ? i : brief[i];
 
+		if (!rt_mib_supported(idx))
+			continue;
 		fprintf(out, "%-34s", rt_mib_names[idx]);
 		for (p = 0; p < 2; p++) {
 			uint64_t v;
