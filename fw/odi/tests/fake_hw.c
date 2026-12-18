@@ -828,6 +828,17 @@ static long root_file(const char *path, char *buf, unsigned long cap)
 	return n;
 }
 
+/* eth0.2 is a port of br0 unless ODI_FAKE_ROOT/fake/brport-gone is
+ * there: what omci_app's `brctl delif br0 eth0.2` leaves (a test makes
+ * the file, even while odi daemon runs); fk_bridge adding eth0.2 back
+ * removes it. */
+static int brport_gone(void)
+{
+	char b[4];
+
+	return root_file("/fake/brport-gone", b, sizeof(b)) >= 0;
+}
+
 static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long cap)
 {
 	const char *s = NULL;
@@ -840,8 +851,14 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 	if (!strcmp(path, "/proc/lan_sds/lan_sds_cfg"))
 		s = "1\n";
 	else if (!strcmp(path, "/sys/class/net/br0/address") ||
-		 !strcmp(path, "/sys/class/net/eth0/address")) /* the kernel's MAC */
+		 !strcmp(path, "/sys/class/net/eth0/address") ||
+		 !strcmp(path, "/sys/class/net/eth0.2/address")) /* the kernel's MAC */
 		s = "00:e0:4c:86:70:01\n";
+	else if (!strcmp(path, "/sys/class/net/br0/brif/eth0.2/port_no"))
+		s = brport_gone() ? NULL : "0x1\n";
+	/* a bridge port is promiscuous ($FAKE_NOPROMISC: it is not) */
+	else if (!strcmp(path, "/sys/class/net/eth0.2/flags"))
+		s = brport_gone() || getenv("FAKE_NOPROMISC") ? "0x1003\n" : "0x1103\n";
 	else if (!strcmp(path, "/etc/omci_mib.cfg"))
 		s = "# image omci_mib.cfg\n";
 	else if (!strcmp(path, "/proc/mtd"))
@@ -1029,18 +1046,26 @@ static int fk_run(void *ctx, char *const argv[])
 }
 
 static int fk_bridge(void *ctx, const char *br, const char *port, const unsigned char *mac,
-		     char *err, unsigned cap) /* NOLINT(readability-non-const-parameter) */
+		     char *err, unsigned cap)
 {
-	char a[64], m[24] = "kernel";
+	const char *root = getenv("ODI_FAKE_ROOT");
+	char a[64], m[24] = "kernel", p[512];
 
 	(void)ctx;
-	(void)err;
-	(void)cap;
 	if (mac)
 		snprintf(m, sizeof(m), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2],
 			 mac[3], mac[4], mac[5]);
 	snprintf(a, sizeof(a), "%s %s", br, port);
 	logf_("bridge %s mac %s", a, m);
+	/* $FAKE_ADDIF_FAIL: the kernel refuses the port */
+	if (getenv("FAKE_ADDIF_FAIL")) {
+		snprintf(err, cap, "add the port: %s", strerror(EINVAL));
+		return -1;
+	}
+	if (root && !strcmp(br, "br0") && !strcmp(port, "eth0.2")) {
+		snprintf(p, sizeof(p), "%s/fake/brport-gone", root);
+		(void)unlink(p);
+	}
 	return 0;
 }
 

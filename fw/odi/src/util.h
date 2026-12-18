@@ -40,6 +40,7 @@ enum {
 	P_SAFE,        /* run dir: this boot is in safe mode; holds the reason */
 	P_RGLAN,       /* run dir: the RG LAN interface indices odi added */
 	P_ARPFAIL,     /* run dir: the ARP copy adds that failed (pin.h) */
+	P_BRREADD,     /* run dir: eth0.2 added back to br0 since boot (pin.h) */
 	P_NPATHS
 };
 

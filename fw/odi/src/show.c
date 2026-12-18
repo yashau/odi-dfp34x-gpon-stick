@@ -736,6 +736,7 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	pcall(h, RT_RG_METER_GET, b, "meter 0", "rate @0x4, ifg @0x8", verbose, out);
 	rt_enc(b, RT_RG_ACL_FIND);
 	pcall(h, RT_RG_ACL_FIND, b, "index 0 @0x1a0", NULL, 1, out);
+	pin_port_status(h, out);
 	fprintf(out, "bridge capture (odi debug-probe switch prints the same):\n");
 	probe_bridge(h, out);
 	switch_acls(&h->rt, out);

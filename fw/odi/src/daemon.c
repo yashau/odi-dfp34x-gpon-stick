@@ -4,6 +4,10 @@
  *   always      log sources in, lines out to log.targets (logd.h), DNS
  *               and SNTP replies
  *   every 1 s   NTP: a query that is due (sntp.h); DNS timeouts
+ *   every 1 s   br0's port (pin.h): eth0.2 added back to br0 when
+ *               omci_app's mib_EthUni took it out (the OLT set the
+ *               PPTP UNI to bridged), with br0's MAC; said with the
+ *               uptime, counted for show status
  *   every 2 s   PON link: reset the SerDes CDR while there is signal
  *               without sync (pon.cdr_reset; what stock pondetect does);
  *               a PON state change is logged; host.sds_mode = auto:
@@ -109,6 +113,7 @@ struct dstate {
 	uint32_t pin_pvid; /* the LAN PVID last pinned */
 	int pin_have;      /* pin_pvid is set */
 	int arp_readds;    /* ARP copy re-adds in a row that did not stay */
+	int port_fails;    /* failed adds of eth0.2 to br0 in a row */
 	struct prec rec; /* PON stall recovery */
 	char rec_file[128];
 #ifdef ODI_DEBUG
@@ -720,6 +725,8 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 		locked = 1;
 		reloaded = reload(d, o);
 		state_load(&s);
+		/* br0's port first: without it nothing else reaches the host */
+		(void)pin_port(h, "odi daemon: ", o, &d->port_fails);
 		if (n % 2 == 0) {
 			pass_link(h, d, o);
 			pass_pon_state(h, d);
