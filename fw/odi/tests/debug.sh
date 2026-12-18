@@ -129,31 +129,37 @@ has '^eth0 1 2$' "$D/snap-1.log"
 run 2 debug-log
 run 2 debug-log other
 
-# -- the snapshot caps: one boot's snap-<n>.log never passes DBG_SNAP_MAX
-# (16384), its fast-<n>.log never DBG_FAST_MAX (16384); each says that it
-# dropped something
-head -c 6000 /dev/zero | tr '\0' 'x' >"$T/chunk"
-i=0
-while [ $i -lt 6 ]; do
-	"$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1
-	"$ODI" debug-log fast <"$T/chunk" >/dev/null 2>&1
-	i=$((i + 1))
+# -- the snapshot rings (snap, fast, link): two files of at most half
+# the 16 KiB cap each, the newest bytes kept. An append that does not fit
+# the newer file renames it over the older one and starts a new one.
+# chunk <k>: 3000 bytes, its first line "chunk <k>"
+chunk() { { echo "chunk $1"; head -c 2990 /dev/zero | tr '\0' 'x'; echo; } | head -c 3000; }
+for kind in snap fast link; do
+	k=1
+	while [ $k -le 12 ]; do
+		chunk $k | "$ODI" debug-log $kind >/dev/null 2>&1
+		k=$((k + 1))
+	done
+	# 8192 / 3000: two chunks a file; 12 chunks keep 9..12
+	has '^chunk 12$' "$D/$kind-1.log"
+	has '^chunk 11$' "$D/$kind-1.log"
+	has '^chunk 10$' "$D/$kind-1.log.1"
+	has '^chunk 9$' "$D/$kind-1.log.1"
+	c=$(cat "$D/$kind-1.log.1" "$D/$kind-1.log" | grep -c '^chunk ')
+	if [ "$c" = 4 ]; then ok; else bad "$kind ring holds $c chunks, want 4"; fi
+	le "$(size "$D/$kind-1.log")" 8192 "$kind-1.log size"
+	le "$(size "$D/$kind-1.log.1")" 8192 "$kind-1.log.1 size"
+	lacks 'debug: ' "$D/$kind-1.log"
 done
-le "$(size "$D/snap-1.log")" 16384 "snap-1.log size"
-has 'debug: cap reached, 6000 bytes dropped' "$D/snap-1.log"
-le "$(size "$D/fast-1.log")" 16384 "fast-1.log size"
-has 'debug: cap reached, 6000 bytes dropped' "$D/fast-1.log"
-if [ "$(size "$D/fast-1.log")" -gt 12000 ]; then ok; else bad "fast-1.log capped below 12000 bytes"; fi
-
-# link-<n>.log, the snapshots after the host link, the same: its own cap
-i=0
-while [ $i -lt 4 ]; do
-	"$ODI" debug-log link <"$T/chunk" >/dev/null 2>&1
-	i=$((i + 1))
-done
-le "$(size "$D/link-1.log")" 16384 "link-1.log size"
-has 'debug: cap reached, 6000 bytes dropped' "$D/link-1.log"
-if [ "$(size "$D/link-1.log")" -gt 12000 ]; then ok; else bad "link-1.log capped below 12000 bytes"; fi
+# --fresh: the ring turns over first unless the newer file is empty, so
+# a fast window starts a file of its own; not for the boot log
+printf 'window a\n' | "$ODI" debug-log --fresh fast >/dev/null 2>&1
+has '^window a$' "$D/fast-1.log"
+has '^chunk 12$' "$D/fast-1.log.1"
+printf 'window a, +1\n' | "$ODI" debug-log fast >/dev/null 2>&1
+has '^window a, +1$' "$D/fast-1.log"
+run 2 debug-log --fresh boot x
+run 2 debug-log --fresh
 
 # -- odi debug-probe: the PON state on one line, the host link on the next; storm control, its meters
 # and the MIB counters of the LAN, PON and CPU ports
@@ -298,10 +304,40 @@ while [ $i -lt 4 ]; do
 	i=$((i + 1))
 done
 lacks '^ffff' "$D/fast-7.log"
-head -c 15000 /dev/zero | tr '\0' 'l' >"$T/big"
+head -c 7999 /dev/zero | tr '\0' 'l' >"$T/big"
 echo >>"$T/big"
-if "$ODI" debug-log link <"$T/big" >/dev/null 2>&1; then ok; else bad "link-7.log refused its share"; fi
+i=0
+while [ $i -lt 2 ]; do
+	if "$ODI" debug-log link <"$T/big" >/dev/null 2>&1; then ok; else bad "link-7.log refused its share"; fi
+	i=$((i + 1))
+done
 has '^llll' "$D/link-7.log"
+has '^llll' "$D/link-7.log.1"
+# full, the ring only turns over: it needs no more room
+if "$ODI" debug-log link <"$T/big" >/dev/null 2>&1; then ok; else bad "a full link ring refused to turn over"; fi
+le "$(total)" 65536 "odi-debug total with the boot and link shares"
+# short of room, a ring turns over early instead of refusing
+rm -f "$D/filler"
+chunk 21 | "$ODI" debug-log snap >/dev/null 2>&1
+chunk 22 | "$ODI" debug-log snap >/dev/null 2>&1
+has '^chunk 22$' "$D/snap-7.log"
+has '^chunk 21$' "$D/snap-7.log.1"
+# what the shares keep: the boot log's and the link ring's room left
+keep=$((16384 - $(size "$D/boot-7.log") + 16384 - $(size "$D/link-7.log") - $(size "$D/link-7.log.1")))
+head -c $((65536 - $(total) - keep - 1000)) /dev/zero >"$D/filler"
+chunk 23 | "$ODI" debug-log snap >/dev/null 2>&1
+has '^chunk 23$' "$D/snap-7.log"
+has '^chunk 22$' "$D/snap-7.log.1"
+lacks '^chunk 21$' "$D/snap-7.log.1"
+le "$(total)" 65536 "odi-debug total after an early turn"
+# and refuses what even that cannot make room for, saying so
+rm -f "$D/filler"
+head -c $((65536 - $(total) - keep - 500)) /dev/zero >"$D/filler"
+head -c 6999 /dev/zero | tr '\0' 'w' >"$T/big"
+echo >>"$T/big"
+"$ODI" debug-log snap <"$T/big" >/dev/null 2>&1
+lacks '^wwww' "$D/snap-7.log"
+has 'debug: no room, 7000 bytes dropped' "$D/snap-7.log"
 le "$(total)" 65536 "odi-debug total with the boot and link shares"
 rm -f "$D/filler"
 

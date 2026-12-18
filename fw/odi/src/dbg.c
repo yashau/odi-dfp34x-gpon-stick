@@ -64,8 +64,9 @@ static unsigned this_boot(void)
 	return n;
 }
 
-/* boot-<n>.log, snap-<n>.log, fast-<n>.log, link-<n>.log (1), the same
- * with .gz (2): *n set; 0 for any other name. */
+/* boot-<n>.log, snap-<n>.log, fast-<n>.log, link-<n>.log and a ring's
+ * older file <kind>-<n>.log.1 (1), the same with .gz (2): *n set; 0 for
+ * any other name. */
 static int ring_name(const char *name, unsigned *n)
 {
 	const char *p = name + 5;
@@ -80,7 +81,9 @@ static int ring_name(const char *name, unsigned *n)
 		if ((v = v * 10 + (unsigned long)(*p - '0')) > 999999)
 			return 0;
 	*n = (unsigned)v;
-	return !strcmp(p, ".log") ? 1 : !strcmp(p, ".log.gz") ? 2 : 0;
+	if (!strcmp(p, ".log") || !strcmp(p, ".log.1"))
+		return 1;
+	return !strcmp(p, ".log.gz") || !strcmp(p, ".log.1.gz") ? 2 : 0;
 }
 
 /* Bytes in regular files under odi-debug. With old (the ring, at boot):
@@ -146,12 +149,12 @@ static unsigned long long free_bytes(void)
 static void drop_boot(unsigned n)
 {
 	static const char *const kind[] = { "boot", "snap", "fast", "link" };
-	static const char *const ext[] = { "", ".gz" };
+	static const char *const ext[] = { "", ".gz", ".1", ".1.gz" };
 	char name[32], p[320];
 	unsigned k;
 
-	for (k = 0; k < 8; k++) {
-		snprintf(name, sizeof(name), "%s-%u.log%s", kind[k / 2], n, ext[k % 2]);
+	for (k = 0; k < 16; k++) {
+		snprintf(name, sizeof(name), "%s-%u.log%s", kind[k / 4], n, ext[k % 4]);
 		dpath(p, sizeof(p), name);
 		unlink(p);
 	}
@@ -188,16 +191,91 @@ static int append_raw(const char *path, const char *data, size_t len)
 	return rc;
 }
 
-int dbg_append(int kind, const char *data, size_t len)
+static const char *const kname[] = { "boot", "snap", "fast", "link" };
+static const unsigned long kcap[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX, DBG_LINK_MAX };
+
+/* Boot n's file of a kind: <kind>-<n>.log, or with old a ring's older
+ * file, <kind>-<n>.log.1. */
+static void kpath(char *b, size_t cap, int kind, unsigned n, int old)
 {
-	char name[32], p[320], m[DBG_RESERVE];
-	static const char *const kname[] = { "boot", "snap", "fast", "link" };
-	static const unsigned long caps[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX, DBG_LINK_MAX };
-	unsigned long cap = caps[kind], size, total, limit, room, keep = 0;
-	unsigned n = this_boot();
+	char name[32];
+
+	snprintf(name, sizeof(name), "%s-%u.log%s", kname[kind], n, old ? ".1" : "");
+	dpath(b, cap, name);
+}
+
+static unsigned long fsize(const char *path)
+{
 	struct stat st;
-	long long t;
-	int k;
+
+	return stat(path, &st) ? 0 : (unsigned long)st.st_size;
+}
+
+/* What a kind's files of boot n hold together. */
+static unsigned long ksize(int kind, unsigned n)
+{
+	char p[320];
+	unsigned long t;
+
+	kpath(p, sizeof(p), kind, n, 0);
+	t = fsize(p);
+	if (kind != DBG_BOOT) {
+		kpath(p, sizeof(p), kind, n, 1);
+		t += fsize(p);
+	}
+	return t;
+}
+
+/* A stamped "debug: <what>, <len> bytes dropped" line into path, when it
+ * fits in room. */
+static void marker(const char *path, unsigned long room, const char *what, size_t len)
+{
+	char m[DBG_RESERVE];
+	long long t = mono_ms();
+	int k = snprintf(m, sizeof(m), "[%6lld.%03lld] debug: %s, %lu bytes dropped\n", t / 1000,
+			 t % 1000, what, (unsigned long)len);
+
+	if (k > 0 && (unsigned long)k <= room)
+		(void)append_raw(path, m, (size_t)k);
+}
+
+/* A ring's append: into the newer file while it fits half the cap; else
+ * (or first, when fresh) the newer file renamed over the older one and a
+ * new one started. grow: what the ring may still grow by (its cap, the
+ * total). */
+static int ring_append(int kind, unsigned n, const char *data, size_t len, int fresh,
+		       unsigned long grow)
+{
+	char p[320], o[320];
+	unsigned long half = kcap[kind] / 2, cur, old;
+	int turn;
+
+	kpath(p, sizeof(p), kind, n, 0);
+	kpath(o, sizeof(o), kind, n, 1);
+	cur = fsize(p);
+	old = fsize(o);
+	if (len > half) /* never from odi debug-log: it reads at most 8 KiB */
+		return 1;
+	turn = cur && (fresh || cur + len > half);
+	/* turning over grows the ring by len less what the older file
+	 * held: short of room, turn over early */
+	if (!turn && cur && len > grow)
+		turn = 1;
+	if (len > grow + (turn ? old : 0)) {
+		marker(p, cur + DBG_RESERVE <= half && grow >= DBG_RESERVE ? DBG_RESERVE : 0,
+		       "no room", len);
+		return 1;
+	}
+	if (turn && rename(p, o))
+		return -1;
+	return append_raw(p, data, len) ? -1 : 0;
+}
+
+int dbg_append(int kind, const char *data, size_t len, int fresh)
+{
+	char p[320];
+	unsigned long cap = kcap[kind], size, total, limit, room, keep = 0;
+	unsigned n = this_boot();
 
 	if (!n) {
 		errno = ENOENT;
@@ -206,40 +284,33 @@ int dbg_append(int kind, const char *data, size_t len)
 	if (kind != DBG_BOOT) {
 		/* boot-<n>.log's share: what it may still grow by under its
 		 * own cap is not the snapshots' to take */
-		snprintf(name, sizeof(name), "boot-%u.log", n);
-		dpath(p, sizeof(p), name);
-		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
+		size = ksize(DBG_BOOT, n);
 		keep = size < DBG_BOOT_MAX ? DBG_BOOT_MAX - size : 0;
 	}
 	if (kind == DBG_SNAP || kind == DBG_FAST) {
 		/* and link-<n>.log's: the state after the host link came up
 		 * is not the earlier snapshots' to crowd out */
-		snprintf(name, sizeof(name), "link-%u.log", n);
-		dpath(p, sizeof(p), name);
-		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
+		size = ksize(DBG_LINK, n);
 		keep += size < DBG_LINK_MAX ? DBG_LINK_MAX - size : 0;
 	}
-	snprintf(name, sizeof(name), "%s-%u.log", kname[kind], n);
-	dpath(p, sizeof(p), name);
-	size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
 	total = total_size(NULL);
-	/* the most this file may grow to, by its own cap and the total's
-	 * less the boot log's share */
+	/* what this kind may grow by under the total, less the shares */
 	room = total >= DBG_TOTAL_MAX ? 0 : DBG_TOTAL_MAX - total;
-	limit = size + (room > keep ? room - keep : 0);
-	if (limit > cap)
-		limit = cap;
+	room = room > keep ? room - keep : 0;
+	size = ksize(kind, n);
+	if (size + room < cap)
+		cap = size + room;
 	/* never below the margin: stock's own files need the room, and a
 	 * full JFFS2 is what stock "repairs" by erasing the partition */
 	if (free_bytes() < DBG_FREE_MIN + len + DBG_RESERVE)
 		return 1;
+	if (kind != DBG_BOOT)
+		return ring_append(kind, n, data, len, fresh, cap > size ? cap - size : 0);
+	kpath(p, sizeof(p), kind, n, 0);
+	limit = cap;
 	if (limit >= DBG_RESERVE && size + len <= limit - DBG_RESERVE)
 		return append_raw(p, data, len) ? -1 : 0;
-	t = mono_ms();
-	k = snprintf(m, sizeof(m), "[%6lld.%03lld] debug: cap reached, %lu bytes dropped\n",
-		     t / 1000, t % 1000, (unsigned long)len);
-	if (k > 0 && size + (size_t)k <= limit)
-		(void)append_raw(p, m, (size_t)k);
+	marker(p, limit > size ? limit - size : 0, "cap reached", len);
 	return 1;
 }
 
@@ -269,7 +340,7 @@ static int stamped(const char *line)
 	unsigned n;
 
 	switch (boot_state(&n)) {
-	case 1: return dbg_append(DBG_BOOT, b, len);
+	case 1: return dbg_append(DBG_BOOT, b, len, 0);
 	case 0: errno = ENOENT; return -1;
 	default: return pending_append(b, len);
 	}
@@ -325,7 +396,7 @@ static void flush_pending(void)
 	close(fd);
 	unlink(p);
 	if (n)
-		(void)dbg_append(DBG_BOOT, b, n);
+		(void)dbg_append(DBG_BOOT, b, n, 0);
 }
 
 int dbg_open(void)
@@ -376,7 +447,7 @@ int dbg_open(void)
 	dbg_note("odi-debug: boot %u, odi %s", n, ODI_VERSION);
 	flush_pending();
 	if (pre_n)
-		(void)dbg_append(DBG_BOOT, pre, pre_n);
+		(void)dbg_append(DBG_BOOT, pre, pre_n, 0);
 	pre_n = 0;
 	return 0;
 }
@@ -445,6 +516,8 @@ int dbg_skip_rg(void)
 	return stat(p, &st) == 0;
 }
 
+#define DEBUG_LOG_USAGE "usage: odi debug-log [--fresh] boot|snap|fast|link [text...]"
+
 int cmd_debug_log(int argc, char **argv)
 {
 	static char in[8192];
@@ -452,10 +525,15 @@ int cmd_debug_log(int argc, char **argv)
 	size_t n = 0, o;
 	ssize_t r;
 	unsigned b;
-	int kind, k, i, state, bad = 0;
+	int kind, k, i, state, bad = 0, fresh = 0;
 
+	if (argc > 0 && !strcmp(argv[0], "--fresh")) {
+		fresh = 1;
+		argc--;
+		argv++;
+	}
 	if (argc < 1)
-		return err1("usage: odi debug-log boot|snap|fast|link [text...]") + 1;
+		return err1(DEBUG_LOG_USAGE) + 1;
 	if (!strcmp(argv[0], "boot"))
 		kind = DBG_BOOT;
 	else if (!strcmp(argv[0], "snap"))
@@ -465,7 +543,9 @@ int cmd_debug_log(int argc, char **argv)
 	else if (!strcmp(argv[0], "link"))
 		kind = DBG_LINK;
 	else
-		return err1("usage: odi debug-log boot|snap|fast|link [text...]") + 1;
+		return err1(DEBUG_LOG_USAGE) + 1;
+	if (fresh && kind == DBG_BOOT)
+		return err1(DEBUG_LOG_USAGE) + 1;
 	state = boot_state(&b);
 	if (state == 0 || (state < 0 && kind != DBG_BOOT))
 		return err1("debug-log: no debug log this boot");
@@ -488,7 +568,7 @@ int cmd_debug_log(int argc, char **argv)
 		n += (size_t)r;
 	}
 	if (kind != DBG_BOOT)
-		return dbg_append(kind, in, n) < 0;
+		return dbg_append(kind, in, n, fresh) < 0;
 	for (o = 0; o < n;) {
 		for (k = 0; o < n && in[o] != '\n'; o++)
 			if ((size_t)k < sizeof(line) - 1)
