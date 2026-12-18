@@ -40,10 +40,10 @@ static struct ld ld;
 static long long restored_at = -1;
 static int last_cfg_state = -1;
 static const struct hw *hw;
-#define DESCR_FMT "DFP-34X-2IY3 GPON ONU stick, odi %s, firmware %s"
-static char fw_version[40];
+#define DESCR_FMT "DFP-34X-2IY3 GPON ONU stick, odi %s, stock base %s"
+static char base[40]; /* stock_base(): odi is the firmware; this is what it is built on */
 /* room for the format with both strings at their longest */
-static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(fw_version)];
+static char descr[sizeof(DESCR_FMT) + sizeof(ODI_VERSION) + sizeof(base)];
 static uint8_t inbuf[SNMP_MSG_MAX + 1], outbuf[SNMP_MSG_MAX];
 static int32_t trap_id;
 static struct metrics_in min;
@@ -201,7 +201,7 @@ static void mib(struct mib_ctx *c)
 	c->location = cfg_str(&ca, k_loc);
 	c->contact = cfg_str(&ca, k_contact);
 	c->odi_version = ODI_VERSION;
-	c->fw_version = fw_version;
+	c->stock_base = base;
 	c->gpon_sn = cfg_str(&ca, k_sn);
 	c->olt_mode = enum_index(en_olt_mode, cfg_str(&ca, k_olt));
 	c->octets = octets;
@@ -560,6 +560,7 @@ static void banks(void)
 void agent_start(const struct hw *h, FILE *o)
 {
 	struct hw_ro ro = hw_readonly(h);
+	char vf[128];
 	uint32_t en;
 	long n;
 
@@ -589,15 +590,15 @@ void agent_start(const struct hw *h, FILE *o)
 	restored_at = -1;
 	last_cfg_state = -1;
 	ev_init(&det, mono_now());
-	n = h->read_file(h->ctx, "/etc/version", fw_version, sizeof(fw_version) - 1);
-	fw_version[n > 0 ? n : 0] = 0;
-	fw_version[strcspn(fw_version, "\r\n")] = 0;
-	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, *fw_version ? fw_version : "unknown");
+	n = h->read_file(h->ctx, "/etc/version", vf, sizeof(vf) - 1);
+	vf[n > 0 ? n : 0] = 0;
+	stock_base(vf, base, sizeof(base));
+	snprintf(descr, sizeof(descr), DESCR_FMT, ODI_VERSION, base);
 	banks();
 	memset(&min, 0, sizeof(min));
 	min.st = &ev_stat;
 	min.odi_version = ODI_VERSION;
-	min.fw_version = fw_version;
+	min.stock_base = base;
 	min.octets = octets;
 	/* A daemon that died with the host link down must not leave it so. */
 	if (ev_port_admin_get(&ro, &en) == 0 && !en) {

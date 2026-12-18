@@ -32,7 +32,7 @@ enum {
 	O_TX,
 	O_RX,
 	S_VERSION,
-	S_FWVERSION,
+	S_STOCKBASE,
 	S_RUNBANK,
 	S_COMMITBANK,
 	S_FWTRIAL,
@@ -71,7 +71,7 @@ static const struct ent tab[] = {
 	{ 1, 2, 1, O_TEMP },         { 1, 2, 2, O_VOLT },
 	{ 1, 2, 3, O_BIAS },         { 1, 2, 4, O_TX },
 	{ 1, 2, 5, O_RX },           { 1, 3, 1, S_VERSION },
-	{ 1, 3, 2, S_FWVERSION },    { 1, 3, 3, S_RUNBANK },
+	{ 1, 3, 2, S_STOCKBASE },    { 1, 3, 3, S_RUNBANK },
 	{ 1, 3, 4, S_COMMITBANK },   { 1, 3, 5, S_FWTRIAL },
 	{ 1, 3, 6, S_UPTIME },       { 1, 3, 7, S_OMCIRUN },
 	{ 1, 3, 8, S_OMCIRESTARTS }, { 1, 3, 9, S_CFGSTATE },
@@ -213,7 +213,7 @@ static int get(int id, const struct mib_ctx *c, struct snmp_val *v)
 					: s->rx_cdbm);
 		break;
 	case S_VERSION: v_str(v, c->odi_version); break;
-	case S_FWVERSION: v_str(v, c->fw_version); break;
+	case S_STOCKBASE: v_str(v, c->stock_base); break;
 	case S_RUNBANK: v_int(v, s->bank_running); break;
 	case S_COMMITBANK: v_int(v, s->bank_committed); break;
 	case S_FWTRIAL:

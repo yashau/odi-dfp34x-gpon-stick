@@ -64,6 +64,11 @@ int ensure_dir(const char *path);
  * the nearest bound. For numbers from odi's own state files and procfs. */
 long long str_num(const char *s, long long lo, long long hi);
 
+/* The stock release odi's image is built on: the first word of the
+ * stock /etc/version ("V1.1.4-250620 --  Fri Jun 20 ..."), "unknown" if
+ * there is none; cut to cap - 1 bytes. */
+void stock_base(const char *version_file, char *out, size_t cap);
+
 /* One /proc/mtd line, `mtd<n>: <size> <erasesize> "<name>"` (sizes in
  * hex): 0 with *idx, *size and *name (at the opening quote) set, or -1. */
 int mtd_line(const char *line, int *idx, unsigned long *size, const char **name);

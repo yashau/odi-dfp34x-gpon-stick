@@ -33,7 +33,7 @@ code() { # expected-status curl-args...
 start() { # toml-extra
 	[ -n "$dpid" ] && kill "$dpid" 2>/dev/null && wait "$dpid" 2>/dev/null
 	mkdir -p "$T/cfg" "$T/run" "$T/root/etc"
-	echo V2.0.0-odi >"$T/root/etc/version"
+	echo "V1.1.4-250620 --  Fri Jun 20 04:58:34 PM CST 2025" >"$T/root/etc/version"
 	printf '[identity]\ngpon_sn = "ABCD00000001"\n[metrics]\nenable = true\nport = %s\n%s' \
 		"$PORT" "$1" >"$T/cfg/odi.toml"
 	ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_ROOT="$T/root" ODI_DEVLOG="$T/devlog" \
@@ -52,7 +52,7 @@ curl -s "http://127.0.0.1:$PORT/metrics" >"$T/scrape"
 has '^odi_gpon_state 5$' "$T/scrape"
 has '^odi_optics_rx_power_dbm -20.00$' "$T/scrape"
 has '^odi_gpon_recovery_state{state="disabled"} 1$' "$T/scrape"
-has '^odi_info{version="dev",firmware="V2.0.0-odi"} 1$' "$T/scrape"
+has '^odi_info{version="dev",stock_base="V1.1.4-250620"} 1$' "$T/scrape"
 # pull first: on a cold cache docker's "Unable to find image" and pull
 # progress go to stderr, which the capture below would read as warnings
 docker pull -q "$IMAGE" >/dev/null || bad "docker pull $IMAGE"

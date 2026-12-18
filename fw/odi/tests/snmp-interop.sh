@@ -51,7 +51,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 
 mkdir -p "$T/cfg" "$T/run" "$T/root/etc" "$T/root/proc"
-echo "V2.0.0-odi" >"$T/root/etc/version"
+echo "V1.1.4-250620 --  Fri Jun 20 04:58:34 PM CST 2025" >"$T/root/etc/version"
 echo "console=ttyS0,57600 root=31:5 rootfstype=squashfs" >"$T/root/proc/cmdline"
 cat >"$T/root/proc/mtd" <<'EOF'
 dev:    size   erasesize  name
@@ -87,7 +87,7 @@ S="-v2c -c c0mm -m +ODI-MIB -M +/mib -r1 -t2 127.0.0.1:$PORT"
 tools snmpwalk $S .1.3.6.1 >"$T/walk" 2>&1
 # shellcheck disable=SC2086
 tools snmpbulkwalk -Cr7 $S .1.3.6.1 >"$T/bulk" 2>&1
-has '^SNMPv2-MIB::sysDescr.0 = STRING: DFP-34X-2IY3 GPON ONU stick, odi ' "$T/walk"
+has '^SNMPv2-MIB::sysDescr.0 = STRING: DFP-34X-2IY3 GPON ONU stick, odi [^ ]*, stock base V1.1.4-250620$' "$T/walk"
 has '^SNMPv2-MIB::sysObjectID.0 = OID: ODI-MIB::odiMIB$' "$T/walk"
 has '^SNMPv2-MIB::sysName.0 = STRING: stick$' "$T/walk"
 has '^ODI-MIB::odiGponState.0 = INTEGER: o5Operation(5)$' "$T/walk"
@@ -97,7 +97,7 @@ has '^ODI-MIB::odiGponAlarmLos.0 = INTEGER: false(2)$' "$T/walk"
 has '^ODI-MIB::odiGponInOctets.0 = Counter64: ' "$T/walk"
 has '^ODI-MIB::odiOpticsRxPower.0 = INTEGER: -2000 0.01 dBm$' "$T/walk"
 has '^ODI-MIB::odiOpticsTemperature.0 = INTEGER: 455 0.1 degrees Celsius$' "$T/walk"
-has '^ODI-MIB::odiFirmwareVersion.0 = STRING: V2.0.0-odi$' "$T/walk"
+has '^ODI-MIB::odiStockBase.0 = STRING: V1.1.4-250620$' "$T/walk"
 has '^ODI-MIB::odiHostLinkDropped.0 = INTEGER: false(2)$' "$T/walk"
 has '^ODI-MIB::odiSafeModeActive.0 = INTEGER: false(2)$' "$T/walk"
 has '^ODI-MIB::odiGponSerial.0 = STRING: ABCD00000001$' "$T/walk"

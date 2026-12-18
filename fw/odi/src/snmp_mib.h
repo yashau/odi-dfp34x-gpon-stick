@@ -26,7 +26,7 @@ struct mib_ctx {
 	const struct odi_stat *st;
 	uint32_t ticks;          /* sysUpTime */
 	const char *descr, *name, *location, *contact;
-	const char *odi_version, *fw_version, *gpon_sn;
+	const char *odi_version, *stock_base, *gpon_sn;
 	int olt_mode;
 	/* PON port octets (0 in, 1 out), read when asked; 0 or rc. */
 	int (*octets)(void *ctx, int dir, uint64_t *v);

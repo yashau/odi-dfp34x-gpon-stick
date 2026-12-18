@@ -587,9 +587,14 @@ static void safe_banner(void)
 
 static int show_system(const struct hw_ro *ro)
 {
-	char why[160];
+	char why[160], vf[128], base[40];
 	int n = safe_boots(), t;
+	long r = ro->read_file(ro->ctx, "/etc/version", vf, sizeof(vf) - 1);
 
+	vf[r > 0 ? r : 0] = 0;
+	stock_base(vf, base, sizeof(base));
+	/* odi is the firmware; the stock release is only what it is built on */
+	printf("odi         %s\nstock base  %s\n", ODI_VERSION, base);
 	if (safe_active(why, sizeof(why)))
 		printf(
 		    "mode        SAFE MODE: %s\n"

@@ -922,7 +922,7 @@ ttyS0::respawn:-/bin/sh
 | `/bin/dropbear`, `/bin/dropbearkey` | what `odi sshd` and `odi init` run |
 | `/lib/modules/omcidrv.ko`, `pf_rg.ko` | loaded by `odi init` |
 | `/etc/omci_mib.cfg`, `/etc/omci_custom_opt.conf` | copied to `/var/config` by `odi init` |
-| `/etc/version` | the stock image version (`odi show`, SNMP, metrics) |
+| `/etc/version` | the stock release odi is built on; its first word is the "stock base" in sysDescr, `odiStockBase` and the `stock_base` metrics label |
 | `/etc/odi/authorized_keys` | baked-in keys |
 | `/.ssh/authorized_keys` | link to `/var/run/odi/authorized_keys` (root's home is `/`) |
 | `/etc/resolv.conf` | link to `/var/run/odi/resolv.conf`, which `odi daemon` writes ([DNS](#dns)) |
@@ -1585,7 +1585,7 @@ the daemon's uptime, `sysContact`, `sysName`, `sysLocation`) and
 |---|---|
 | `odiGpon` | ONU state (O1–O7), seconds in it, `sysUpTime` of the last change, the 7 alarms, OLT mode, `identity.gpon_sn`, signal detect and sync, PON port octets in and out (Counter64), the PON stall recovery state and its action count |
 | `odiOptics` | temperature, voltage, bias, TX and RX power, the SFF-8472 words of `rtk_ponmac_transceiver_get` as the module reports them (the vendor's `diag` invents its temperature with `rand()`; this one is the module's word) |
-| `odiSystem` | odi version, image version, running and committed bank, trial boot, daemon uptime, `omci_app` running and its restarts, `config apply --confirm` state, the last config event (applied, confirmed, rolled back) and its time, host link dropped |
+| `odiSystem` | odi version, stock base (`/etc/version`'s first word), running and committed bank, trial boot, daemon uptime, `omci_app` running and its restarts, `config apply --confirm` state, the last config event (applied, confirmed, rolled back) and its time, host link dropped |
 
 Requests are answered from the snapshot the daemon takes every pass, so a
 walk costs no hardware access except the two octet counters, read when
@@ -1697,7 +1697,7 @@ the same loop: no extra process, no thread.
 
 | Metric | Type | From |
 |---|---|---|
-| `odi_info{version,firmware}` | gauge (1) | odi and the image versions |
+| `odi_info{version,stock_base}` | gauge (1) | odi's version and the stock release it is built on |
 | `odi_gpon_state`, `odi_gpon_state_seconds` | gauge | ONU state 1..7 (O1–O7) and the seconds in it |
 | `odi_gpon_alarm{alarm}` | gauge | the 7 PON alarms, 0 or 1 |
 | `odi_gpon_signal_detect`, `odi_gpon_sync` | gauge | the PON link |
@@ -1881,7 +1881,9 @@ Any failure before step 6 leaves the boot settings alone ("bank N is not
 usable now"). After the trial boot works, `odi system firmware install
 --commit` sets `sw_commit` to the running bank (nothing to do if it already
 is). `odi system firmware status` prints the running bank, the variables,
-whether this boot is a trial and the guard's state.
+whether this boot is a trial and the guard's state. `sw_version0/1` are
+what the OLT is told (decision 30), not what runs: odi never updates
+them, so they can name an older stock release than the stock base.
 Nothing else may touch the bank variables: not the OLT, not `nv` from a shell.
 
 ### The trial guard

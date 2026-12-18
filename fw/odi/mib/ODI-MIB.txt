@@ -11,7 +11,7 @@ IMPORTS
         FROM SNMPv2-CONF;
 
 odiMIB MODULE-IDENTITY
-    LAST-UPDATED "202612161200Z"
+    LAST-UPDATED "202612190000Z"
     ORGANIZATION "odi-dfp34x-gpon-stick"
     CONTACT-INFO
         "https://github.com/yashau/odi-dfp34x-gpon-stick"
@@ -30,6 +30,10 @@ odiMIB MODULE-IDENTITY
         Values read through the Realtek RTDRV interface are unverified
         until checked on a stick (docs/custom-firmware.md, Testing on a
         stick)."
+    REVISION "202612190000Z"
+    DESCRIPTION
+        "odiFirmwareVersion renamed odiStockBase (same OID): odi is
+        the firmware; the object is the stock release it is built on."
     REVISION "202612161200Z"
     DESCRIPTION
         "odiSafeModeActive and odiSafeMode (boot-loop safe mode)."
@@ -279,12 +283,14 @@ odiVersion OBJECT-TYPE
         "The odi build."
     ::= { odiSystem 1 }
 
-odiFirmwareVersion OBJECT-TYPE
+odiStockBase OBJECT-TYPE
     SYNTAX      DisplayString
     MAX-ACCESS  read-only
     STATUS      current
     DESCRIPTION
-        "The image version (/etc/version)."
+        "The stock release odi is built on: the first word of the
+        stock /etc/version (e.g. V1.1.4-250620). Not what the OLT is
+        told: that is omci.sw_version or the U-Boot sw_version0/1."
     ::= { odiSystem 2 }
 
 odiRunningBank OBJECT-TYPE
@@ -552,7 +558,7 @@ odiStatusGroup OBJECT-GROUP
         odiGponOutOctets, odiGponRecoveryState, odiGponRecoveryActions,
         odiOpticsTemperature, odiOpticsVoltage, odiOpticsBias,
         odiOpticsTxPower, odiOpticsRxPower,
-        odiVersion, odiFirmwareVersion, odiRunningBank,
+        odiVersion, odiStockBase, odiRunningBank,
         odiCommittedBank, odiFirmwareTrial, odiDaemonUptime,
         odiOmciAppRunning, odiOmciAppRestarts, odiConfigState,
         odiConfigLastEvent, odiConfigLastEventTime, odiHostLinkDropped,

@@ -389,12 +389,12 @@ static void test_metrics_render(void)
 	memset(&m, 0, sizeof(m));
 	m.st = &tst;
 	m.odi_version = "dev";
-	m.fw_version = "V2\"x\\y\nz";
+	m.stock_base = "V2\"x\\y\nz";
 	m.uptime = 61;
 	m.octets = fake_octets;
 	n = metrics_render(out, sizeof(out), &m);
 	CHECK(n > 0 && n == strlen(out) && well_formed(out));
-	CHECK(has_line(out, "odi_info{version=\"dev\",firmware=\"V2\\\"x\\\\yz\"} 1"));
+	CHECK(has_line(out, "odi_info{version=\"dev\",stock_base=\"V2\\\"x\\\\yz\"} 1"));
 	CHECK(has_line(out, "odi_daemon_uptime_seconds 61"));
 	CHECK(has_line(out, "odi_gpon_state 5"));
 	CHECK(has_line(out, "odi_gpon_state_seconds 60"));
@@ -444,7 +444,7 @@ static void test_metrics_render(void)
 	ctx_init(&mc);
 	tst.rec_state = PRS_RECOVERING;
 	m.octets = fake_octets;
-	m.fw_version = "V2.0.0-odi-a-long-version-string-of-forty-bytes";
+	m.stock_base = "V2.0.0-odi-a-long-version-string-of-forty-bytes";
 	n = metrics_render(out, sizeof(out), &m);
 	CHECK(n > 0 && n + HTTP_HEAD_MAX < METRICS_OUT_MAX);
 
@@ -530,7 +530,7 @@ static void test_metrics_socket(void)
 	memset(&m, 0, sizeof(m));
 	m.st = &tst;
 	m.odi_version = "dev";
-	m.fw_version = "V2";
+	m.stock_base = "V2";
 	snprintf(t, sizeof(t), "[metrics]\nenable = true\nlisten = \"127.0.0.1\"\nport = %u\n", port);
 	cfg_init(&ca);
 	CHECK(cfg_load_text(&ca, t, strlen(t), "t", NULL, err, sizeof(err)) == 0);
