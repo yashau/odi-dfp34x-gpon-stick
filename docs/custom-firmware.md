@@ -250,6 +250,7 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
+| new: `lib/odi/mib_ExtVlanTagOperCfgData.so` | 26,221 | the stock ME 171 plugin with 8 bytes patched, for `vlan.mode = "pvid"` ([The LAN port's VLAN](#the-lan-ports-vlan)) |
 | new: `bin/odi` | 363,076 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | 342,720 | key-only SSH, ed25519 only ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
@@ -408,7 +409,7 @@ stock bank still boots with its own settings.
 | `OMCI_OLT_MODE` | `omci.olt_mode` | 0–3; `OMCI_SW_VER1/2` and `OMCC_VER` only for modes 1–3 (generic takes them from U-Boot) |
 | `OMCI_VENDOR_PRODUCT_CODE`, `OMCI_TM_OPT`, `OMCI_CUSTOM_*`, `OMCI_VEIP_SLOT_ID` | `identity.vendor_product_code`, `omci.*` | as is |
 | `OMCI_LOGFILE`, `OMCI_LOGFILE_MASK`, `OMCI_DBGLVL` | `omci.log`, `log_mask`, `debug` | `runomci.sh`'s names |
-| `VLAN_CFG_TYPE` 1 with `VLAN_MANU_MODE` 0 / 1 | `vlan.mode` `transparent` / `pvid` + `vid`, `priority` | other manual modes are reported and stay `auto` |
+| `VLAN_CFG_TYPE` 1 with `VLAN_MANU_MODE` 1 | `vlan.mode` `pvid` + `vid`, `priority` | other manual modes are reported and stay `auto` |
 | `LAN_SDS_MODE` | `host.sds_mode` | `auto` for 0..7 (stock `boa` searches whatever it holds; the 2IY3 holds 0); another value is reported |
 | `LAN_IP_ADDR`, `LAN_SUBNET` | `management.address` | CIDR; a non-contiguous mask is reported |
 
@@ -864,6 +865,38 @@ can show. The debug image turns the L2 pins off with
 ([first-flash.md](first-flash.md#trial-variables)); normal builds always
 add them.
 
+### The LAN port's VLAN
+
+- `vlan.mode = "auto"`: the OLT's VLAN rules as given. The router tags the
+  VLAN they expect on the LAN side (VLAN 10 on the
+  [Calix line](calix-axos.md#vlan-translation)). Any ISP, any number of VLANs.
+- `vlan.mode = "pvid"` + `vlan.vid`: untagged router, as on the 2C3; a
+  single-VLAN service only. `vid` is the PON-side VID (66 there), never the
+  LAN-side one.
+
+**The ME 171 attach.** The 2IY3's `mib_ExtVlanTagOperCfgData.so`
+(`ExtVlanTagOperCfgDataConnCheck`, 0x2bb0) attaches the OLT's Extended VLAN
+tagging ME to the bridge connection. `libomci_mib.so`'s `OMCI_GenTrafficRule`
+then builds the rules from ME 171 alone and never calls
+`omci_UpdateTrafficRuleByManual`, so `omci_app`'s manual PVID (`-iot_vt 1
+-iot_vm 1 -iot_vid`) has no effect. The 2C3's function is a stub that returns
+0. `fw/image/patches/ext-vlan-off.patch` makes a copy of the 2IY3's do the same
+(`jr ra; move v0,zero` at 0x2bb0). `fw/scripts/patch-bin.py` applies it when
+the image is assembled, and the build fails if the stock file's md5 or the 8
+bytes differ. In pvid mode `odi init` and `odi config apply` bind-mount
+`/lib/odi/mib_ExtVlanTagOperCfgData.so` over the stock one before `omci_app`
+starts; other modes unmount it. This turns off the OLT's VLAN translation for
+the port. `odi show status`: `ext-vlan    attach: off (2C3 behaviour, pvid
+mode)`; `odi probe`: `omci ext-vlan attach: ...`.
+
+**What the OLT expects.** In O5 `odi daemon` reads `/proc/omci/l2` (pf_rg
+prints the rules into the kernel log) and keeps the upstream rules for the
+LAN port. `odi show status` and `odi probe` show them; nothing changes:
+`vlan        auto: OLT expects C-VID 10 on LAN (rule 128 -> PON 66);
+untagged router possible: vlan.mode pvid, vlan.vid 66`. The suggestion is
+only shown for a single translation. The line format is taken from pf_rg's
+format strings; unverified on a stick.
+
 ### odi init and odi daemon
 
 The interface the image follows (`fw/image` builds it):
@@ -940,6 +973,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
 | 10 s | the [management trap](#rg-init-and-the-lan-interface) missing from RG's ACL table → added again; after 3 checks in a row without it, no longer checked |
 | 2 s | the LAN port's PVID changed → br0's MAC pinned in the new VLAN ([management pins](#management-pins)) |
+| O5 +15, +45, +120 s, then 600 s | the OLT's upstream VLAN rules for the LAN port read and kept for `show status` and `probe`; a change is logged ([The LAN port's VLAN](#the-lan-ports-vlan)) |
 | 10 s | a [management pin](#management-pins) gone (an L2 entry, the ARP copy RG ACL) → added again |
 | 10 s | storm control differs from the config → re-asserted (`switch.enforce_storm_control`). It compares each port/type enable, the meter index of each enabled one, the per-type global enables, and each meter's rate and mode. Calix's `Dot1RateLimiter` can change any of these: an RG share meter at 0 kbps on the LAN port |
 | 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
@@ -1224,8 +1258,8 @@ mib_cfg = []               # lines appended to omci_mib.cfg, 0-32
 custom = { bdp = 136, rdp = 0, mcast = 0, me = 36928 }   # -cb -cr -cmc -cme
 
 [vlan]                     # omci restart
-mode = "auto"              # auto|transparent|pvid -> -iot_vt/-iot_vm
-vid = 0                    # -iot_vid (pvid mode)
+mode = "auto"              # auto|pvid -> -iot_vt/-iot_vm
+vid = 0                    # -iot_vid (pvid mode): the PON-side VID
 priority = 0               # -iot_pri
 
 [host]

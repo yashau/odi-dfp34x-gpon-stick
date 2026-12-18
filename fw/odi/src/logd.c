@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "clock.h"
+#include "l2hint.h"
 #include "util.h"
 
 static struct logd *cur; /* the sink's */
@@ -173,6 +174,7 @@ static void kmsg_line_in(struct logd *l, char *s)
 	struct lrec r;
 	long long kts;
 
+	l2_kmsg(s); /* the scan of the OLT's VLAN rules (l2hint.h) */
 	log_parse_kmsg(s, &r, &kts);
 	stamp(l, &r, kts);
 	ring_put(&l->ring, &r);

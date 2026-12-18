@@ -102,8 +102,8 @@ Defaults are TOML values, as in `odi.toml`.
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `vlan.mode` | enum | `auto`, `transparent`, `pvid` | `"auto"` | omci-restart | auto: follow OMCI; transparent; pvid: tag untagged LAN frames with vid |
-| `vlan.vid` | integer | 0 to 4094 | `0` | omci-restart | PVID for vlan.mode = pvid |
+| `vlan.mode` | enum | `auto`, `pvid` | `"auto"` | omci-restart | auto: the OLT's VLAN rules as given, the router tags what they expect; pvid: untagged router, single-VLAN service only (2IY3: the OLT's VLAN translation off) |
+| `vlan.vid` | integer | 0 to 4094 | `0` | omci-restart | vlan.mode = pvid: the PON-side VID, never the LAN-side one the OLT translates |
 | `vlan.priority` | integer | 0 to 7 | `0` | omci-restart | 802.1p priority for vlan.mode = pvid |
 
 ### [host]

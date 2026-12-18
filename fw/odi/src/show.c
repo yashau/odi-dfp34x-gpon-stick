@@ -9,6 +9,8 @@
 
 #include "confirm.h"
 #include "dns.h"
+#include "extvlan.h"
+#include "l2hint.h"
 #include "omci.h"
 #include "pin.h"
 #include "util.h"
@@ -305,6 +307,10 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 		fprintf(out, " on br0\n");
 	mac_table_line(h, out);
 	pin_summary(h, out);
+	snprintf(buf, sizeof(buf), "%-12s%s: ", "vlan", cfg_str(applied, K("vlan.mode")));
+	l2_hint(buf, out);
+	fprintf(out, "%-12sattach: ", "ext-vlan");
+	ev_state(h, applied, out);
 	pid = h->find_pid(h->ctx, "omci_app");
 	if (pid)
 		fprintf(out, "%-12srunning (pid %d)\n", "omci_app", pid);
@@ -1062,4 +1068,7 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 			fprintf(out, "rg-intf none (%s)\n", rc ? rterr(rc) : "-");
 	}
 	pin_status(h, out);
+	l2_hint("vlan: ", out);
+	fprintf(out, "omci ext-vlan attach: ");
+	ev_state(h, NULL, out);
 }

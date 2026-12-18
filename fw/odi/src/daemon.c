@@ -34,6 +34,10 @@
  *               (an RG ACL: after 3 re-adds in a row that do not stay,
  *               no longer checked; a failed add is retried every 10 s,
  *               said at the 1st, 2nd, 4th, 8th... failure)
+ *   O5 +15, +45, +120 s, then every 600 s  the OLT's upstream VLAN
+ *               rules for the LAN port read (/proc/omci/l2, into the
+ *               kernel log) for odi show status and probe; a change is
+ *               said (l2hint.h). Changes nothing.
  *   every 10 s  storm control re-asserted if OMCI changed a port
  *               enable, meter index or meter rate
  *               (switch.enforce_storm_control); the MAC table
@@ -79,6 +83,7 @@
 #include "metrics.h"
 #include "omci.h"
 #include "pin.h"
+#include "l2hint.h"
 #include "safe.h"
 #include "snmp_agent.h"
 #include "sntp.h"
@@ -114,6 +119,10 @@ struct dstate {
 	int pin_have;      /* pin_pvid is set */
 	int arp_readds;    /* ARP copy re-adds in a row that did not stay */
 	int port_fails;    /* failed adds of eth0.2 to br0 in a row */
+ /* the scan of the OLT's VLAN rules (l2hint.h) */
+	int o5_at;   /* the pass the PON entered O5, 0 not in O5 */
+	int scan_k;  /* the scans done since */
+	int scan_at; /* the pass a scan started, 0 none running */
 	struct prec rec; /* PON stall recovery */
 	char rec_file[128];
 #ifdef ODI_DEBUG
@@ -714,6 +723,65 @@ static void pass_pins(const struct hw *h, struct dstate *d, int full, FILE *o)
 	}
 }
 
+/* The scans of the OLT's VLAN rules: their start in s after O5, then
+ * every L2_SCAN_EVERY; the kernel lines reach logd within L2_SCAN_WAIT. */
+static const int l2_scan_at[] = { 15, 45, 120 };
+#define L2_SCAN_N 3
+#define L2_SCAN_EVERY 600
+#define L2_SCAN_WAIT 3
+
+/* A finished scan: kept for show status and probe, and said when the
+ * rules are not the last scan's. */
+static void l2_scan_done(FILE *o)
+{
+	struct l2rule r[L2_MAX], was[L2_MAX];
+	char lead[64];
+	int n = l2_scan_end(r), k = n < L2_MAX ? n : L2_MAX, m = l2_load(was);
+
+	if (n < 0)
+		return;
+	if (n == m && !memcmp(r, was, (size_t)k * sizeof(r[0])))
+		return;
+	if (l2_save(r, n))
+		fprintf(o, "odi daemon: keeping the OLT's VLAN rules: %s\n", strerror(errno));
+	snprintf(lead, sizeof(lead), "odi daemon: vlan %s: ", cfg_str(&ca, K("vlan.mode")));
+	l2_hint(lead, o);
+}
+
+static void pass_l2scan(const struct hw *h, struct dstate *d, int n, FILE *o)
+{
+	struct l2rule none[L2_MAX];
+	char buf[64];
+	int age;
+
+	if (d->pon_state != 5) {
+		if (d->scan_at)
+			(void)l2_scan_end(none);
+		d->o5_at = d->scan_at = d->scan_k = 0;
+		return;
+	}
+	if (!d->o5_at)
+		d->o5_at = n;
+	age = n - d->o5_at;
+	if (d->scan_at) {
+		if (n - d->scan_at >= L2_SCAN_WAIT) {
+			d->scan_at = 0;
+			l2_scan_done(o);
+		}
+		return;
+	}
+	if (age < (d->scan_k < L2_SCAN_N
+		       ? l2_scan_at[d->scan_k]
+		       : l2_scan_at[L2_SCAN_N - 1] + (d->scan_k - L2_SCAN_N + 1) * L2_SCAN_EVERY))
+		return;
+	d->scan_k++;
+	d->scan_at = n;
+	l2_scan_start();
+	/* the read makes pf_rg print the rules (printk); what it returns is
+	 * not the text */
+	(void)h->read_file(h->ctx, "/proc/omci/l2", buf, sizeof(buf));
+}
+
 /* One pass: the timed work, every tick. */
 static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 {
@@ -733,6 +801,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 			pass_sds(h, d, o);
 			pass_pins(h, d, n % 10 == 0, o);
 		}
+		pass_l2scan(h, d, n, o);
 		if (n % 5 == 0) {
 			if (s.st != CS_IDLE) {
 				do_tick(o);

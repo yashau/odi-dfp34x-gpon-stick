@@ -6,8 +6,10 @@
 # Writes the image's tree to <rootfs.bin>.tree, then fails if:
 #  - anything of the stock firmware that must not ship is in it (web UI,
 #    telnet, diag, configd and the rest of the vendor settings stack);
-#  - an ELF is neither one of ours (audited with fw/build/audit.sh) nor in
-#    the keep list (KEEP, default fw/image/keep);
+#  - an ELF is neither one of ours (audited with fw/build/audit.sh), nor in
+#    the keep list (KEEP, default fw/image/keep), nor a patched copy
+#    (PATCHES, default fw/image/patches), or a patched copy's md5 is not
+#    its patch's;
 #  - a vendor ELF's interpreter or NEEDED library is missing;
 #  - /etc/odi/manifest is missing, malformed, for another device, or its
 #    payload_sha256 isn't the image's (fw/scripts/payload-sha256.py); or the
@@ -20,6 +22,7 @@ umask 022
 [ $# -eq 1 ] || { echo "usage: $0 <rootfs.bin>" >&2; exit 2; }
 IMG=$1
 KEEP=${KEEP:-$FW/image/keep}
+PATCHES=${PATCHES:-$FW/image/patches}
 X=$WORK/check
 OURS="bin/busybox bin/dropbearmulti bin/odi"
 bad=0
@@ -68,6 +71,11 @@ else
 fi
 
 grep -vE '^[[:space:]]*(#|$)' "$KEEP" | sed 's|^bin/nv$|bin/nv.real|' > "$WORK/keep.list"
+for p in "$PATCHES"/*.patch; do
+	[ -e "$p" ] || continue
+	sed -n 's/^out[[:space:]]\{1,\}\([^[:space:]#]*\).*/\1/p' "$p" >> "$WORK/keep.list"
+	python3 -I "$FW/scripts/patch-bin.py" --check "$p" "$X" || problem "$(basename "$p"): patched copy wrong"
+done
 kept() { # <path relative to the root>: is it in the keep list?
 	while read -r kp; do
 		# shellcheck disable=SC2254 # $kp is a pattern

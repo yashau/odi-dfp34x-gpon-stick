@@ -1,0 +1,23 @@
+# The 2C3's ME 171 behaviour for vlan.mode = pvid (docs/custom-firmware.md,
+# "The LAN port's VLAN"). Applied by fw/scripts/patch-bin.py when the image
+# is assembled; only these values are in the repo, never the library.
+#
+# The 2IY3's ExtVlanTagOperCfgDataConnCheck (0x2bb0) attaches the OLT's
+# Extended VLAN tagging ME (171) to each bridge connection. With it
+# attached, libomci_mib.so's OMCI_GenTrafficRule builds the connection's
+# rules from ME 171 alone and never reaches omci_UpdateTrafficRuleByManual,
+# so omci_app's manual PVID (-iot_vt 1 -iot_vm 1 -iot_vid) has no effect.
+# The 2C3's function (its 0x282c) is a stub that returns 0 without
+# attaching. The patch makes the 2IY3's the same: its first two
+# instructions become
+#   jr   ra          03e00008
+#   move v0,zero     00001021
+# The copy goes to "out"; odi bind-mounts it over "in" before omci_app
+# starts, in pvid mode only.
+in      lib/omci/mib_ExtVlanTagOperCfgData.so
+out     lib/odi/mib_ExtVlanTagOperCfgData.so
+md5     4476e9c85ba913fbdde74403dfff4c38
+offset  0x2bb0
+old     3c1c0002279c9470
+new     03e0000800001021
+md5_out a85bac7de073beeca6364560800d4351

@@ -7,6 +7,7 @@
 
 #include "boot.h"
 #include "dbg.h"
+#include "extvlan.h"
 #include "omci.h"
 #include "util.h"
 
@@ -573,6 +574,7 @@ int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
 {
 	struct omci_argv a;
 	char err[160];
+	int bad;
 
 	if (apply_omci_files(c, hw, out))
 		return -1;
@@ -580,12 +582,14 @@ int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
 		fprintf(out, "  omci_app: %s\n", err);
 		return -1;
 	}
+	/* a failure is said; omci_app still restarts */
+	bad = ev_sync(c, hw, "  ", out) != 0;
 	if (hw->omci_restart(hw->ctx, a.argv, err, sizeof(err))) {
 		fprintf(out, "  omci_app restart failed: %s\n", err);
 		return -1;
 	}
 	fprintf(out, "  omci_app restarted\n");
-	return 0;
+	return bad ? -1 : 0;
 }
 
 int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to,

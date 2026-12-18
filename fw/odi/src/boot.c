@@ -15,6 +15,7 @@
 #include "guard.h"
 #include "ctl.h"
 #include "dbg.h"
+#include "extvlan.h"
 #include "import.h"
 #include "omci.h"
 #include "pin.h"
@@ -998,6 +999,8 @@ rg_done:
 
 	STEP(o, "OMCI");
 	fails += apply_omci_files(c, h, o) != 0;
+	if (!safe)
+		fails += ev_sync(c, h, "odi init:   ", o) != 0;
 	if (safe) {
 		fprintf(o, "odi init:   SAFE MODE: omci_app not started\n");
 	} else if (omci_build_argv(c, &av, e, sizeof(e))) {

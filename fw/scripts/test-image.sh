@@ -46,6 +46,7 @@ exe "$F/bin/omci_app" -lomci_gos -lomci_fal -lomci_mib -lpr -lrtk -l:libpthread.
 exe "$F/bin/omcicli" -lomci_gos -lomci_api -l:libc.so.0
 exe "$F/bin/nv" -l:libc.so.0
 solib "$F/lib/omci/me_a.so" me_a.so -lomci_mib -lrtk -l:libc.so.0
+solib "$F/lib/omci/mib_ExtVlanTagOperCfgData.so" mib_ExtVlanTagOperCfgData.so -lomci_mib -l:libc.so.0
 solib "$F/lib/features/internal/bdp_00000080.so" bdp_00000080.so -lomci_mib -l:libc.so.0
 for f in lib/omci/me_b.so lib/modules/features/me_00100000.ko lib/modules/omcidrv.ko \
 	lib/modules/pf_rg.ko etc/omci_mib.cfg etc/omci_custom_opt.conf etc/version etc/buildtime; do
@@ -59,6 +60,25 @@ done
 mksquashfs "$F" "$D/dump.bin" -comp lzma -b 262144 -all-root -noappend -quiet -no-progress
 echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFake test' > "$D/keys"
 
+# The byte patches (fw/image/patches): the real one is for the stock
+# library, so these tests patch the fake one with a spec made for it: the
+# real patch's new bytes at the start of the fake's .text.
+EV=lib/omci/mib_ExtVlanTagOperCfgData.so
+mkdir -p "$D/patches"
+EVOFF=$(( 0x$("$T-readelf" -SW "$F/$EV" | sed -n 's/.* \.text  *PROGBITS  *[0-9a-f]* \([0-9a-f]*\) .*/\1/p') ))
+python3 -I - "$F/$EV" "$D/patches/ev.patch" "$EVOFF" <<'PY'
+import hashlib, sys
+d = bytearray(open(sys.argv[1], "rb").read())
+o = int(sys.argv[3])
+old, new = bytes(d[o:o + 8]).hex(), "03e0000800001021"
+md5 = hashlib.md5(d).hexdigest()
+d[o:o + 8] = bytes.fromhex(new)
+open(sys.argv[2], "w").write(
+    "in lib/omci/mib_ExtVlanTagOperCfgData.so\nout lib/odi/mib_ExtVlanTagOperCfgData.so\n"
+    "md5 %s\noffset %d\nold %s\nnew %s\nmd5_out %s\n" % (md5, o, old, new, hashlib.md5(d).hexdigest()))
+PY
+export PATCHES="$D/patches"
+
 A="$FW/scripts/assemble-rootfs.sh"
 if sh "$A" "$D/dump.bin" "$D/keys" "$D/rootfs.bin" > "$D/ok.log" 2>&1; then
 	pass "assemble + check"
@@ -69,7 +89,8 @@ tree=$D/rootfs.bin.tree
 for want in "/bin/nv.real" "/bin/nv -> odi" "/etc/scripts/flash -> /bin/odi" \
 	"/.ssh/authorized_keys -> /var/run/odi/authorized_keys" "/etc/odi/authorized_keys" "/etc/odi/manifest" \
 	"/etc/passwd" "/bin/flash -> odi" "/dev/console" "/sbin -> bin" "/bin/sh -> busybox" \
-	"/bin/dropbear -> dropbearmulti" "/etc/init.d/rcS" "/lib/omci/me_a.so"; do
+	"/bin/dropbear -> dropbearmulti" "/etc/init.d/rcS" "/lib/omci/me_a.so" "/$EV" \
+	"/lib/odi/mib_ExtVlanTagOperCfgData.so"; do
 	if [ -f "$tree" ] && awk '{ $1 = ""; print substr($0, 2) }' "$tree" | grep -qxF "$want"; then
 		pass "has $want"
 	else
@@ -79,6 +100,37 @@ done
 for no in /bin/boa /bin/diag /bin/configd /home/httpd /lib/libmib.so; do
 	if [ -f "$tree" ] && awk '{ print $2 }' "$tree" | grep -qx "$no"; then fail "lacks $no"; else pass "lacks $no"; fi
 done
+
+# The patched copy has the new bytes; the stock library is untouched.
+P=$D/p
+rm -rf "$P" && unsquashfs -n -d "$P" "$D/rootfs.bin" lib/omci lib/odi > /dev/null 2>&1 || true
+if [ "$(od -An -tx1 -j "$EVOFF" -N 8 "$P/lib/odi/mib_ExtVlanTagOperCfgData.so" 2>/dev/null | tr -d ' \n')" = 03e0000800001021 ] &&
+	cmp -s "$P/$EV" "$F/$EV"; then
+	pass "patched copy beside the untouched stock library"
+else
+	fail "patched copy beside the untouched stock library"
+fi
+
+# A patch refuses a library that is not the one it is for: the real
+# patch on the fake library (md5), and one whose md5 matches but whose
+# bytes at the offset do not.
+if PATCHES=$FW/image/patches sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/md5.log" 2>&1; then
+	fail "patch on another build of the library rejected"
+elif grep -qF "$EV: md5 " "$D/md5.log" && grep -qF 'want 4476e9c85ba913fbdde74403dfff4c38' "$D/md5.log" &&
+	grep -qF 'patch ext-vlan-off.patch not applied' "$D/md5.log"; then
+	pass "patch on another build of the library rejected"
+else
+	cat "$D/md5.log" >&2; fail "patch on another build of the library rejected (for the right reason)"
+fi
+mkdir -p "$D/patches.old"
+sed 's/^old .*/old 0000000000000000/' "$D/patches/ev.patch" > "$D/patches.old/ev.patch"
+if PATCHES=$D/patches.old sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/old.log" 2>&1; then
+	fail "patch whose bytes differ rejected"
+elif grep -qF "$EV: bytes at $(printf 0x%x "$EVOFF") are " "$D/old.log"; then
+	pass "patch whose bytes differ rejected"
+else
+	cat "$D/old.log" >&2; fail "patch whose bytes differ rejected (for the right reason)"
+fi
 
 # The debug image (ODI_DEBUG=1) has fw/image/debug over fw/image/root; the
 # normal one has none of it. Either refuses the other flavour's odi.

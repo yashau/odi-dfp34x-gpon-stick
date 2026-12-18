@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../src/l2hint.h"
 #include "../src/omci.h"
 #include "../src/ubootenv.h"
 #include "../src/util.h"
@@ -854,6 +855,22 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 	long r;
 
 	(void)ctx;
+	/* pf_rg prints the OMCI L2 rules to the kernel log when the file is
+	 * read: ODI_FAKE_ROOT/fake/omci-l2's lines go where logd hands the
+	 * kernel's (l2_kmsg); the read itself returns nothing */
+	if (!strcmp(path, "/proc/omci/l2")) {
+		static char l2[4096];
+		const char *line;
+		char *save = NULL;
+
+		logf_("read /proc/omci/l2");
+		if ((r = root_file("/fake/omci-l2", l2, sizeof(l2) - 1)) < 0)
+			return 0;
+		l2[r] = 0;
+		for (line = strtok_r(l2, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+			l2_kmsg(line);
+		return 0;
+	}
 	if ((r = root_file(path, buf, cap)) >= 0)
 		return r;
 	if (!strcmp(path, "/proc/lan_sds/lan_sds_cfg"))
@@ -1017,6 +1034,55 @@ static int fk_mount(void *ctx, const char *src, const char *dir, const char *typ
 	snprintf(a, sizeof(a), "%s %s", src, type);
 	logf_("mount %s on %s", a, dir);
 	return getenv("FAKE_MOUNT_FAIL") ? -EINVAL : 0;
+}
+
+/* A bind mount is a line in ODI_FAKE_ROOT/proc/mounts, so later odi
+ * processes see it; $FAKE_BIND_FAIL fails it. */
+static int fk_bind_mount(void *ctx, const char *src, const char *dir)
+{
+	const char *root = getenv("ODI_FAKE_ROOT");
+	char p[512];
+	FILE *f;
+
+	(void)ctx;
+	logf_("bind %s on %s", src, dir);
+	if (getenv("FAKE_BIND_FAIL"))
+		return -EPERM;
+	snprintf(p, sizeof(p), "%s/proc/mounts", root ? root : "");
+	if (root && (f = fopen(p, "a"))) {
+		fprintf(f, "/dev/root %s squashfs ro,relatime 0 0\n", dir);
+		fclose(f);
+	}
+	return 0;
+}
+
+static int fk_umount(void *ctx, const char *dir)
+{
+	const char *root = getenv("ODI_FAKE_ROOT");
+	char p[512], q[520], line[512];
+	FILE *f, *g;
+
+	(void)ctx;
+	logf_("umount %s", dir);
+	if (!root)
+		return 0;
+	snprintf(p, sizeof(p), "%s/proc/mounts", root);
+	snprintf(q, sizeof(q), "%s.new", p);
+	if (!(f = fopen(p, "r")))
+		return -EINVAL;
+	if (!(g = fopen(q, "w"))) {
+		fclose(f);
+		return -EIO;
+	}
+	while (fgets(line, sizeof(line), f)) {
+		const char *s = strchr(line, ' ');
+
+		if (!s || strncmp(s + 1, dir, strlen(dir)) || s[1 + strlen(dir)] != ' ')
+			fputs(line, g);
+	}
+	fclose(f);
+	fclose(g);
+	return rename(q, p) ? -errno : 0;
 }
 
 static int fk_insmod(void *ctx, const char *path)
@@ -1312,6 +1378,8 @@ struct hw *fake_hw(void)
 	h.find_pid = fk_find_pid;
 	h.reboot = fk_reboot;
 	h.mount = fk_mount;
+	h.bind_mount = fk_bind_mount;
+	h.umount = fk_umount;
 	h.insmod = fk_insmod;
 	h.run = fk_run;
 	h.bridge = fk_bridge;

@@ -390,6 +390,18 @@ static int lx_mount(void *ctx, const char *src, const char *dir, const char *typ
 	return mount(src, dir, type, 0, NULL) < 0 ? -errno : 0;
 }
 
+static int lx_bind_mount(void *ctx, const char *src, const char *dir)
+{
+	(void)ctx;
+	return mount(src, dir, NULL, MS_BIND, NULL) < 0 ? -errno : 0;
+}
+
+static int lx_umount(void *ctx, const char *dir)
+{
+	(void)ctx;
+	return umount2(dir, MNT_DETACH) < 0 ? -errno : 0;
+}
+
 /* init_module(2) straight from the file: no insmod fork. The module
  * buffer lives only for the call. */
 static int lx_insmod(void *ctx, const char *path)
@@ -717,6 +729,8 @@ struct hw *hw_linux(void)
 	h.find_pid = lx_find_pid;
 	h.reboot = lx_reboot;
 	h.mount = lx_mount;
+	h.bind_mount = lx_bind_mount;
+	h.umount = lx_umount;
 	h.insmod = lx_insmod;
 	h.run = lx_run;
 	h.bridge = lx_bridge;

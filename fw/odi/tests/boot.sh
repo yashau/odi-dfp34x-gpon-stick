@@ -30,10 +30,12 @@ absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 same() { if cmp -s "$1" "$2"; then ok; else bad "$1 differs from $2"; fi; }
 # reboot: RAM (the run directory) is gone, the log starts empty, the clock
 # is back to where it starts (the host's, in these tests)
-reboot() { rm -rf "${T:?}/run" "$R/fake/clock"; : >"$T/log"; }
+reboot() { rm -rf "${T:?}/run" "$R/fake/clock" "$R/proc/mounts"; : >"$T/log"; }
 
 # The 2IY3 flash layout (sizes scaled down: 16 KiB kernels, 64 KiB rootfs).
 mkdir -p "$R/proc" "$R/etc" "$R/dev" "$T/cfg"
+# the image's patched ME 171 library (extvlan.h)
+mkdir -p "$R/lib/odi" && echo patched >"$R/lib/odi/mib_ExtVlanTagOperCfgData.so"
 cat >"$R/proc/mtd" <<'EOF'
 dev:    size   erasesize  name
 mtd0: 00040000 00001000 "boot"
@@ -514,6 +516,162 @@ has 'the ARP copy RG ACL was gone; added again' "$T/out"
 FAKE_PIN_GONE=1 FAKE_ARP_GONE=1 run 0 show status
 has '^mgmt pins   br0 port eth0.2 ok, L2 0 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy missing (unverified)$' "$T/out"
 rm -f "$R/fake/lan_pvid"
+# -- vlan.mode pvid (extvlan.h): the patched ME 171 library is
+# bind-mounted over the stock one before omci_app starts, in pvid mode
+# only; any other mode unmounts it before omci_app restarts
+EV=/lib/omci/mib_ExtVlanTagOperCfgData.so EVP=/lib/odi/mib_ExtVlanTagOperCfgData.so
+evorder() { grep '^bind \|^umount \|^omci_restart ' "$T/log" | cut -d' ' -f1 | tr '\n' ,; }
+run 0 set vlan.mode auto
+run 0 unset vlan.vid
+run 0 config apply --yes
+run 0 config save
+reboot
+run 0 init
+lacks '^bind \|^umount ' "$T/log"
+run 0 show status
+has '^ext-vlan    attach: on (stock)$' "$T/out"
+run 0 probe
+has '^omci ext-vlan attach: on (stock)$' "$T/out"
+run 0 set vlan.mode pvid
+run 0 set vlan.vid 66
+: >"$T/log"
+run 0 config apply --yes
+if [ "$(evorder)" = "bind,omci_restart," ]; then ok; else bad "pvid apply: $(evorder)"; fi
+has "^bind $EVP on $EV\$" "$T/log"
+has "  vlan.mode pvid: $EVP mounted over $EV: omci ext-vlan attach off (2C3 behaviour), so omci_app.s manual PVID applies$" "$T/out"
+run 0 show status
+has '^ext-vlan    attach: off (2C3 behaviour, pvid mode)$' "$T/out"
+run 0 probe
+has '^omci ext-vlan attach: off (2C3 behaviour, pvid mode)$' "$T/out"
+# a boot in pvid mode mounts it before omci_app starts
+run 0 config save
+reboot
+run 0 init
+if [ "$(evorder)" = "bind,omci_restart," ]; then ok; else bad "pvid boot: $(evorder)"; fi
+has "odi init:   vlan.mode pvid: $EVP mounted over $EV" "$T/out"
+has 'done, 0 failures' "$T/out"
+# an apply that keeps pvid mounts nothing again
+run 0 set vlan.vid 67
+: >"$T/log"
+run 0 config apply --yes
+if [ "$(evorder)" = "omci_restart," ]; then ok; else bad "pvid re-apply: $(evorder)"; fi
+# back to auto: unmounted before omci_app restarts
+run 0 set vlan.mode auto
+run 0 unset vlan.vid
+: >"$T/log"
+run 0 config apply --yes
+if [ "$(evorder)" = "umount,omci_restart," ]; then ok; else bad "auto apply: $(evorder)"; fi
+has "  vlan.mode auto: $EV unmounted: omci ext-vlan attach on (stock)$" "$T/out"
+run 0 show status
+has '^ext-vlan    attach: on (stock)$' "$T/out"
+# the mount fails: said, the apply fails, omci_app still restarts
+run 0 set vlan.mode pvid
+run 0 set vlan.vid 66
+FAKE_BIND_FAIL=1 run 1 config apply --yes
+has "  vlan.mode pvid: mounting $EVP over $EV: " "$T/out"
+has 'omci_app restarted' "$T/out"
+# at boot: a failure; status says what pvid mode wants
+run 0 set vlan.mode pvid
+run 0 set vlan.vid 66
+run 0 config apply --yes
+run 0 config save
+reboot
+FAKE_BIND_FAIL=1 run 1 init
+has "odi init:   vlan.mode pvid: mounting $EVP over $EV: " "$T/out"
+run 0 show status
+has '^ext-vlan    attach: on (stock); vlan.mode pvid wants it off from omci_app.s next start$' "$T/out"
+# no patched copy in the image: init says so and counts a failure
+mv "$R$EVP" "$T/evp"
+reboot
+run 1 init
+has "odi init:   vlan.mode pvid: $EVP is not in the image: the OLT.s ME 171 stays attached and the manual PVID has no effect$" "$T/out"
+lacks '^bind ' "$T/log"
+mv "$T/evp" "$R$EVP"
+run 0 set vlan.mode auto
+run 0 unset vlan.vid
+run 0 config apply --yes
+run 0 config save
+reboot
+run 0 init
+
+# -- the OLT's VLAN rules (l2hint.h): in O5 the daemon reads
+# /proc/omci/l2 (pf_rg prints it into the kernel log) at 15, 45 and
+# 120 s, then every 600 s, keeps the upstream rules for the LAN port
+# and says a change; show status and probe give one line. It changes
+# nothing.
+l2rules() { # <rule for the LAN port: "<cvid|-> <ponvid>">...
+	{
+		printf '<4>======== OMCI L2 Service Rule ============\n'
+		printf '<4>Application ID: 0, uniMask: 1, dsCf=129 usCf[0]=128 \n'
+		i=128
+		for r in "$@"; do
+			printf '<4>==========================================\n<4>Index: %d\n' $i
+			printf '<4>      direction: Upstream\n'
+			[ "${r% *}" = - ] || printf '<4>         TagVID: %s\n' "${r% *}"
+			printf '<4>            UNI: 0\n<4>Upstream action: \n<4>Ctag action: Tagging\n'
+			printf '<4>Ctag VID action: Assign\n<4>Ctag VID: %s\n' "${r#* }"
+			printf '<4>Ctag PRI action: Copy from 1st tag\n'
+			i=$((i + 2))
+		done
+		# not the LAN port's upstream: a downstream rule, another UNI's
+		# rule, and an internal-VID assign
+		printf '<4>==========================================\n<4>Index: 129\n'
+		printf '<4>      direction: Downstream\n<4>         TagVID: 66\n'
+		printf '<4>Downstream action: \n<4>Ctag VID action: Assign\n<4>Ctag VID: 10\n'
+		printf '<4>Application ID: 1, uniMask: 8, dsCf=131 usCf[0]=200 \n'
+		printf '<4>==========================================\n<4>Index: 200\n'
+		printf '<4>      direction: Upstream\n<4>         TagVID: 30\n'
+		printf '<4>Upstream action: \n<4>Ctag VID action: Assign\n<4>Ctag VID: 99\n'
+		printf '<4>Application ID: 2, uniMask: 1, dsCf=135 usCf[0]=202 \n'
+		printf '<4>==========================================\n<4>Index: 202\n'
+		printf '<4>      direction: Downstream\n'
+		printf '<4>Downstream action: \n<4>Ctag VID action: Assign from internal VID\n'
+		printf '<4>Ctag VID: 98\n'
+		printf '<4>=======================================End.\n'
+	} >"$R/fake/omci-l2"
+}
+mkdir -p "$R/fake"
+run 0 show status
+has '^vlan        auto: OLT rules not read yet (odi daemon reads /proc/omci/l2 in O5)$' "$T/out"
+# a single translation: C-VID 10 on the LAN -> 66 on the PON
+l2rules '10 66'
+: >"$T/log"
+FAKE_PON=1 run 0 daemon --passes 20
+lacks 'read /proc/omci/l2' "$T/log"
+run 0 daemon --passes 20
+if [ "$(grep -c '^read /proc/omci/l2$' "$T/log")" = 1 ]; then ok; else bad "want 1 read of /proc/omci/l2"; fi
+has '^odi daemon: vlan auto: OLT expects C-VID 10 on LAN (rule 128 -> PON 66); untagged router possible: vlan.mode pvid, vlan.vid 66$' "$T/out"
+lacks '^omci_restart\|^bind \|^umount ' "$T/log"
+run 0 show status
+has '^vlan        auto: OLT expects C-VID 10 on LAN (rule 128 -> PON 66); untagged router possible: vlan.mode pvid, vlan.vid 66$' "$T/out"
+run 0 probe
+has '^vlan: OLT expects C-VID 10 on LAN (rule 128 -> PON 66); untagged router possible: vlan.mode pvid, vlan.vid 66$' "$T/out"
+# several rules for the LAN port: listed, no suggestion
+l2rules '10 66' '20 77'
+run 0 daemon --passes 20
+has '^odi daemon: vlan auto: OLT has 2 upstream rules for the LAN port: C-VID 10 -> PON 66 (rule 128), C-VID 20 -> PON 77 (rule 130)$' "$T/out"
+run 0 show status
+has '^vlan        auto: OLT has 2 upstream rules for the LAN port: C-VID 10 -> PON 66 (rule 128), C-VID 20 -> PON 77 (rule 130)$' "$T/out"
+lacks 'untagged router possible' "$T/out"
+# untagged on the LAN already: no suggestion
+l2rules '- 66'
+run 0 daemon --passes 20
+run 0 show status
+has '^vlan        auto: OLT expects untagged on LAN (rule 128 -> PON 66)$' "$T/out"
+lacks 'untagged router possible' "$T/out"
+# no rule for the LAN port
+l2rules
+run 0 daemon --passes 20
+has '^odi daemon: vlan auto: no upstream OLT rule for the LAN port$' "$T/out"
+run 0 show status
+has '^vlan        auto: no upstream OLT rule for the LAN port$' "$T/out"
+# the same rules again, later: read again, not said again
+: >"$T/log"
+run 0 daemon --passes 50
+if [ "$(grep -c '^read /proc/omci/l2$' "$T/log")" = 2 ]; then ok; else bad "want 2 reads in 50 s"; fi
+lacks 'odi daemon: vlan auto:' "$T/out"
+rm -f "$R/fake/omci-l2" "$T/run/omci-l2-rules"
+
 # -- br0's port (pin.h): omci_app's mib_EthUni runs `brctl delif br0
 # eth0.2` when the OLT sets the PPTP UNI to bridged, which leaves br0
 # with no port. The daemon checks every pass (1 s) and adds it back,

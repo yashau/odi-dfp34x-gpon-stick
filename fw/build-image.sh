@@ -11,6 +11,9 @@
 # tools/flash-inactive-bank.sh, and writes the image's tree to
 # <rootfs.bin>.tree and its manifest (what /etc/odi/manifest says, plus the
 # image's size, sha256 and padded MD5) to <rootfs.bin>.manifest.
+# The byte patches in fw/image/patches are applied to copies of the dump's
+# files (fw/scripts/patch-bin.py); the build fails if a file's md5 or the
+# patched bytes are not the ones a patch is for.
 # ODI_DEBUG=1 builds the debug image (docs/first-flash.md, "Debug image").
 set -eu
 
