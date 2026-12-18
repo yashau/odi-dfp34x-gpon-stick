@@ -206,8 +206,9 @@ odi log [-f] [-n <lines>]
 ```
 
 Prints the log ring (`/var/run/odi/log`, kept by `odi daemon` in RAM,
-`log.ring_kb` KiB), oldest first. `-n N`: the last N lines. `-f`: keep
-following (polls every 250 ms; follows a resized ring). Exit 1 if the ring
+`log.ring_kb` KiB), oldest first, as it is when the command starts. `-n N`:
+the last N lines of that. `-f`: then keep following (polls every 250 ms;
+follows a resized ring). Exit 1 if the ring
 does not exist (no daemon since boot).
 
 The time column says how far to trust the clock:
