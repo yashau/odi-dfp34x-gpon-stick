@@ -39,28 +39,25 @@ has '| `omci.sw_version` | list | 2 items of up to 14 bytes | ' "$T/ref.md"
 has '(secret) |$' "$T/ref.md"
 run 2 config keys --html
 
-# -- set / diff / apply with an omci_app restart
+# -- set / diff / apply: omci keys take effect at the next boot
 run 0 set identity.gpon_sn ABCD12345678
-has 'pending; omci-restart' "$T/out"
+has 'pending; reboot' "$T/out"
 run 1 set identity.gpon_sn bad
 run 1 set no.such.key 1
 has 'unknown key' "$T/out"
 run 0 config diff
 has 'identity.gpon_sn *"" -> "ABCD12345678"' "$T/out"
-run 1 config apply
-has 'add --yes' "$T/out"
-run 0 config apply --yes
-has 'omci_app restarted' "$T/out"
-has 'omci_restart /bin/omci_app -s ABCD12345678 ' "$T/log"
+run 0 config apply
+has 'takes effect at the next boot' "$T/out"
+has 'startup config written; reboot to use it' "$T/out"
+lacks 'omci_restart' "$T/log"
+has 'identity.gpon_sn' "$T/run/reboot-required"
 absent "$T/run/pending.toml"
 has 'gpon_sn = "ABCD12345678"' "$T/run/applied.toml"
 run 0 config apply
 has 'nothing to apply' "$T/out"
 
-# -- save writes the startup config once
-absent "$T/cfg/odi.toml"
-run 0 config save
-has 'saved to' "$T/out"
+# -- save writes the startup config once (that apply wrote it)
 has 'gpon_sn = "ABCD12345678"' "$T/cfg/odi.toml"
 run 0 config save
 has 'already up to date' "$T/out"
@@ -75,6 +72,9 @@ has 'max frame 2000' "$T/out"
 has 'set 12729 len 64' "$T/log"
 has 'set 12127 len 656' "$T/log"
 lacks 'omci_restart' "$T/log"
+run 0 config save
+has 'saved to' "$T/out"
+has 'broadcast = 500' "$T/cfg/odi.toml"
 
 # -- MAC table: ageing is live; the learning limit needs --confirm
 : >"$T/log"
@@ -179,18 +179,34 @@ run 0 config confirm
 run 0 set management.address 10.0.4.1/24
 run 0 unset identity.gpon_sn
 : >"$T/log"
-run 1 config apply --yes --confirm 5m
+run 1 config apply --confirm 5m
 has 'omci_app: identity.gpon_sn is not set' "$T/out"
 has 'rolling back 2 keys' "$T/out"
 has 'mgmt 10.0.4.1/24' "$T/log"
 has 'mgmt 192.168.1.1/24' "$T/log"
-has 'omci_restart /bin/omci_app -s ABCD12345678 ' "$T/log"
+lacks 'omci_restart' "$T/log"
 has 'gpon_sn = "ABCD12345678"' "$T/run/applied.toml"
 absent "$T/run/confirm"
 run 0 unset management.address
 run 0 set identity.gpon_sn ABCD12345678
 run 0 config apply
 has 'no changes' "$T/out"
+
+# -- a next-boot change under --confirm: a rollback takes it off the
+# reboot list and leaves what waited before
+run 0 set vlan.mode pvid
+run 0 set vlan.vid 66
+run 0 config apply --confirm 5m
+has '^vlan.mode$' "$T/run/reboot-required"
+has 'mode = "pvid"' "$T/cfg/odi.toml"
+run 0 config rollback
+has 'startup config restored' "$T/out"
+lacks 'vlan' "$T/run/reboot-required"
+has '^identity.gpon_sn$' "$T/run/reboot-required"
+lacks 'mode = "pvid"' "$T/cfg/odi.toml"
+absent "$T/run/reboot-required.prev"
+run 0 show status
+has '^reboot      needed for: identity.gpon_sn $' "$T/out"
 
 # -- extra addresses: aliases br0:0..3, only under --confirm, rolled back
 run 1 set management.extra_addresses 10.0.9.0/24
@@ -224,21 +240,21 @@ lacks 'extra_addresses' "$T/run/applied.toml"
 # -- MAC: both keys together, only under --confirm
 cp "$T/cfg/odi.toml" "$T/startup.before"
 run 0 set identity.mac 02:11:22:33:44:55
-run 1 config apply --yes --confirm 5m
+run 1 config apply --confirm 5m
 has 'change together' "$T/out"
 run 0 set identity.mac_key 0123456789abcdef
-run 1 config apply --yes
+run 1 config apply
 has 'apply them with --confirm' "$T/out"
 has 'identity.mac$' "$T/out"
 has 'identity.mac_key' "$T/out"
-run 0 config apply --yes --confirm 5m
+run 0 config apply --confirm 5m
 has 'startup config written; reboot' "$T/out"
 has 'mac = "02:11:22:33:44:55"' "$T/cfg/odi.toml"
 has 'mac=1' "$T/cfg/odi.confirm"
 has 'identity.mac' "$T/run/reboot-required"
 exists "$T/cfg/odi.toml.prev"
 run 0 show status
-has 'reboot      needed for: identity.mac identity.mac_key' "$T/out"
+has 'reboot      needed for: identity.gpon_sn identity.mac identity.mac_key ' "$T/out"
 
 # reboot: RAM is gone, the flash marker turns into a trial
 rm -rf "${T:?}/run"
@@ -263,7 +279,7 @@ absent "$T/cfg/odi.toml.prev"
 rm -rf "${T:?}/run"
 run 0 set identity.mac 02:11:22:33:44:55
 run 0 set identity.mac_key 0123456789abcdef
-run 0 config apply --yes --confirm 5m
+run 0 config apply --confirm 5m
 rm -rf "${T:?}/run"
 run 0 config boot
 run 0 config confirm
@@ -304,7 +320,7 @@ run 0 config show
 has 'ploam_password = (set, hidden)' "$T/out"
 run 0 config show --reveal
 has 'ploam_password = "s3cret"' "$T/out"
-run 0 config apply --yes
+run 0 config apply
 run 0 show omci
 has ' -p \*\*\* ' "$T/out"
 lacks 's3cret' "$T/out"

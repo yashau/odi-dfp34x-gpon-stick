@@ -36,7 +36,6 @@ enum {
 	F_STARTUP = 1,   /* write odi.toml */
 	F_PENDING = 2,   /* write pending.toml */
 	F_APPLIED = 4,   /* write applied.toml after init */
-	F_YES = 8,       /* config apply --yes */
 	F_CONFIRM = 16,  /* config apply --confirm 5m */
 };
 
@@ -127,13 +126,10 @@ static int run(int argc, char **argv)
 
 static int apply(unsigned flags)
 {
-	static char a0[] = "odi", a1[] = "config", a2[] = "apply", yes[] = "--yes",
-		    conf[] = "--confirm", t[] = "5m";
+	static char a0[] = "odi", a1[] = "config", a2[] = "apply", conf[] = "--confirm", t[] = "5m";
 	char *argv[8] = { a0, a1, a2 };
 	int n = 3;
 
-	if (flags & F_YES)
-		argv[n++] = yes;
 	if (flags & F_CONFIRM) {
 		argv[n++] = conf;
 		argv[n++] = t;
