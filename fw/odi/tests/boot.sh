@@ -524,7 +524,7 @@ run 0 show status
 has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 ' "$T/out"
 absent "$T/run/br0-readds"
 run 0 probe
-has '^pin br0 port eth0.2: ok (flags 0x1103, re-added 0 times)$' "$T/out"
+has '^pin br0 port eth0.2: ok (brport=yes promisc=yes flags=0x1103, re-added 0 times)$' "$T/out"
 # what omci_app wrote to RG, when RG has the file (here it does not)
 has '^pin hybrid_pptp_portmask: unreadable (' "$T/out"
 mkdir -p "$R/proc/rg" "$R/fake"
@@ -540,7 +540,7 @@ has '^mgmt pins   br0 port eth0.2 missing, L2 4 of 4 ' "$T/out"
 run 0 daemon --passes 1
 has '^bridge br0 eth0.2 mac 00:e0:4c:86:70:01$' "$T/log"
 lacks '^setmac ' "$T/log"
-has '^odi daemon: uptime [0-9]*\.[0-9][0-9] s: eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back (1 since boot)$' "$T/out"
+has '^odi daemon: uptime [0-9]*\.[0-9][0-9] s: eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back (1 since boot): eth0.2 brport=yes promisc=yes$' "$T/out"
 absent "$R/fake/brport-gone"
 has '^1$' "$T/run/br0-readds"
 run 0 show status
@@ -560,7 +560,7 @@ run 0 daemon --passes 1
 has "^odi daemon: eth0.2's MAC 02:00:00:00:00:99 is not br0's (00:e0:4c:86:70:01): set to br0's$" "$T/out"
 has '^setmac eth0.2 00:e0:4c:86:70:01$' "$T/log"
 if grep -n '^setmac eth0.2\|^bridge br0 eth0.2' "$T/log" | head -1 | grep -q setmac; then ok; else bad "eth0.2's MAC is set before the add"; cat "$T/log" >&2; fi
-has '(2 since boot)$' "$T/out"
+has '(2 since boot): eth0.2 brport=yes promisc=yes$' "$T/out"
 rm -rf "${R:?}/sys"
 # the add fails: said at the 1st, 2nd and 4th failure, show status says
 # the port is missing
@@ -575,7 +575,7 @@ has '^mgmt pins   br0 port eth0.2 missing (re-added 2 times), L2 4 of 4 ' "$T/ou
 # back, but not promiscuous: said
 : >"$T/log"
 FAKE_NOPROMISC=1 run 0 daemon --passes 1
-has '(3 since boot)$' "$T/out"
+has '(3 since boot): eth0.2 brport=yes promisc=no$' "$T/out"
 has '^odi daemon: eth0.2 is back in br0 but not promiscuous (flags 0x1003)$' "$T/out"
 # omci_app's delif while the daemon runs: added back within a pass
 : >"$T/log"
@@ -589,7 +589,7 @@ done
 sleep 0.3
 : >"$R/fake/brport-gone"
 wait $dpid
-has 'eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back (4 since boot)$' "$T/out"
+has 'eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back (4 since boot): eth0.2 brport=yes promisc=yes$' "$T/out"
 absent "$R/fake/brport-gone"
 if [ "$(grep -c '^bridge br0 eth0.2 ' "$T/log")" = 1 ]; then ok; else bad "want 1 re-add"; cat "$T/log" >&2; fi
 # signal without sync: CDR reset every 2 s, logged once per episode

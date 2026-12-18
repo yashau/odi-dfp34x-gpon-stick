@@ -766,8 +766,11 @@ init` adds them after the management trap, and `odi daemon` keeps them:
 
   **What it logs:**
   - each re-add: `odi daemon: uptime 160.42 s: eth0.2 had left br0 (OMCI
-    set the UNI to bridged?); added it back (1 since boot)`, counted in
-    `/var/run/odi/br0-readds`;
+    set the UNI to bridged?); added it back (1 since boot): eth0.2
+    brport=yes promisc=yes`, counted in `/var/run/odi/br0-readds`. The
+    fields after the colon are the ones the debug image's 1 s lines use
+    (`br0 ports=1 eth0.2 brport=yes promisc=yes`), read again after the
+    add;
   - a failed add: at the 1st, 2nd, 4th... failure in a row.
 
   **The cost:** management is cut from the `delif` to the next pass, at
@@ -839,9 +842,11 @@ init` adds them after the management trap, and `odi daemon` keeps them:
   daemon has put it back, `br0 port eth0.2 missing` while it is out,
   `(<n> failed adds)` after the ARP copy once an add has failed, and `ARP
   copy missing` while it is not there), and the end of `odi probe` reads
-  each back (`pin br0 port eth0.2: ok (flags 0x1103, re-added 0 times)`,
-  `pin hybrid_pptp_portmask: 5`, `pin l2 vlan 4009 ivl 4009: ok (port=3
-  flags=0x44 index=...)`,
+  each back (`pin br0 port eth0.2: ok (brport=yes promisc=yes
+  flags=0x1103, re-added 0 times)` and `pin hybrid_pptp_portmask: 5`,
+  which the debug image's state dumps leave to its 1 s `br0 ports=N
+  eth0.2 brport=... promisc=...` lines; `pin l2 vlan 4009 ivl 4009: ok
+  (port=3 flags=0x44 index=...)`,
   `pin arp rg-acl 12: ok (ports=0x1 ethertype=0x806 action=4)`), with each
   port's VLAN ingress and ACL state (`port lan accept=0 igr-filter=1
   acl=1`) and the switch ACL entries in use, all RG's (`acl 94 template=0

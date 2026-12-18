@@ -671,7 +671,7 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   copy RG ACL was gone; added again`, `daemon: the ARP copy RG ACL is gone
   and could not be added (<n> failed adds)`, `daemon: the LAN port's PVID changed 1 -> 66:
   pinning br0's MAC there`, `daemon: eth0.2 had left br0; added it back (<n>
-  since boot)`). A result is noted when it changes; the same
+  since boot): eth0.2 brport=yes promisc=yes`). A result is noted when it changes; the same
   result again at most every 5 minutes, the same action at most every
   minute. The limit holds back lines, not checks: every line after a
   kind's first says how many checks of that kind ran since its last line
@@ -734,9 +734,8 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   VLAN ingress and ACL state (`port lan accept=0 igr-filter=1 acl=1`: which
   frames it accepts, 0 being all; whether it drops frames of VLANs it isn't
   a member of; whether its switch ACLs apply); and odi's
-  [management pins](custom-firmware.md#management-pins) (`pin br0 port
-  eth0.2: ok (flags 0x1103, re-added 0 times)`, `pin hybrid_pptp_portmask:
-  5`, `pin l2 vlan 4009 ivl 4009: ok (port=3 flags=0x44 index=...)`, `pin
+  [management pins](custom-firmware.md#management-pins) (`pin l2 vlan 4009
+  ivl 4009: ok (port=3 flags=0x44 index=...)`, `pin
   arp rg-acl 12: ok (...)`).
 - The [management ladder](#the-management-ladder) is off unless
   `/var/config/odi-debug/ladder` exists.

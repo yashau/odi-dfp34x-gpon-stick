@@ -89,6 +89,13 @@ int pin_port_present(long (*read_file)(void *, const char *, char *, unsigned lo
 int pin_port(const struct hw *h, const char *pfx, FILE *o, int *fails);
 /* eth0.2's re-adds since boot. */
 int pin_port_readds(void);
+/* `odi probe`: br0's port ("pin br0 port eth0.2: ok (brport=yes
+ * promisc=yes flags=0x1103, re-added 0 times)") and what omci_app last
+ * wrote to RG's hybrid PPTP port mask with its delif (mib_EthUni: 1 <<
+ * the PON port, plus 1 << each UNI port set to bridged). Not in
+ * pin_status: the debug image's state dumps are compared second by
+ * second, and its 1 s lines already carry br0's ports (debug.sh). */
+void pin_port_status(const struct hw_ro *h, FILE *out);
 
 /* `odi show status` and the bridge capture: one line per pin. */
 void pin_status(const struct hw_ro *h, FILE *out);

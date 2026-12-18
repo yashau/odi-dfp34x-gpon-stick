@@ -260,6 +260,21 @@ static int port_flags(long (*read_file)(void *, const char *, char *, unsigned l
 	return end == b ? -1 : 0;
 }
 
+/* eth0.2's part in br0 in the debug image's field names (debug.sh's
+ * 1 s lines: "br0 ports=N eth0.2 brport=yes promisc=yes"): "brport=yes
+ * promisc=yes", each no, or ? when the flags are unreadable. */
+static void port_fields(long (*read_file)(void *, const char *, char *, unsigned long), void *ctx,
+			char *s, size_t cap)
+{
+	unsigned long fl;
+	int f = port_flags(read_file, ctx, &fl);
+
+	snprintf(s, cap, "brport=%s promisc=%s", pin_port_present(read_file, ctx) ? "yes" : "no",
+		 f              ? "?"
+		 : (fl & 0x100) ? "yes"
+				: "no"); /* 0x100 IFF_PROMISC */
+}
+
 static void fmt_mac(const unsigned char m[6], char *s, size_t cap)
 {
 	snprintf(s, cap, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
@@ -299,7 +314,7 @@ int pin_port(const struct hw *h, const char *pfx, FILE *o, int *fails)
 {
 	unsigned char br[6];
 	unsigned long fl;
-	char up[32], e[96];
+	char up[32], e[96], st[40];
 	int have, n;
 
 	if (pin_port_present(h->read_file, h->ctx))
@@ -322,12 +337,15 @@ int pin_port(const struct hw *h, const char *pfx, FILE *o, int *fails)
 	}
 	*fails = 0;
 	n = count_up(P_BRREADD);
+	port_fields(h->read_file, h->ctx, st, sizeof(st));
 	fprintf(o,
 		"%suptime %s s: " PIN_PORT " had left br0 (OMCI set the UNI to bridged?); added it "
-		"back (%d since boot)\n",
-		pfx, up, n);
+		"back (%d since boot): " PIN_PORT " %s\n",
+		pfx, up, n, st);
 #ifdef ODI_DEBUG
-	dbg_note("daemon: " PIN_PORT " had left br0; added it back (%d since boot)", n);
+	dbg_note("daemon: " PIN_PORT " had left br0; added it back (%d since boot): " PIN_PORT
+		 " %s",
+		 n, st);
 #endif
 	if (!port_flags(h->read_file, h->ctx, &fl) && !(fl & 0x100)) /* IFF_PROMISC */
 		fprintf(o, "%s" PIN_PORT " is back in br0 but not promiscuous (flags 0x%lx)\n", pfx,
@@ -355,21 +373,17 @@ int pin_arp(const struct hw *h, int force, const char *pfx, FILE *o)
 	return -1;
 }
 
-/* pin_status's br0 port lines, and what omci_app last wrote to RG's
- * hybrid PPTP port mask with the delif (mib_EthUni: 1 << the PON port,
- * plus 1 << each UNI port set to bridged) */
-static void status_port(const struct hw_ro *h, FILE *out)
+void pin_port_status(const struct hw_ro *h, FILE *out)
 {
 	unsigned long fl;
-	char b[32];
+	char b[32], st[40];
 	long n;
 
-	fprintf(out, "pin br0 port " PIN_PORT ": %s",
-		pin_port_present(h->read_file, h->ctx) ? "ok" : "missing");
+	port_fields(h->read_file, h->ctx, st, sizeof(st));
+	fprintf(out, "pin br0 port " PIN_PORT ": %s (%s",
+		pin_port_present(h->read_file, h->ctx) ? "ok" : "missing", st);
 	if (!port_flags(h->read_file, h->ctx, &fl))
-		fprintf(out, " (flags 0x%lx", fl);
-	else
-		fprintf(out, " (flags ?");
+		fprintf(out, " flags=0x%lx", fl);
 	fprintf(out, ", re-added %d times)\n", pin_port_readds());
 	n = h->read_file(h->ctx, "/proc/rg/hybrid_pptp_portmask", b, sizeof(b) - 1);
 	if (n < 0) {
@@ -398,7 +412,6 @@ void pin_status(const struct hw_ro *h, FILE *out)
 	if (off)
 		fprintf(out, "pin arp: off (%s)\n", off);
 #endif
-	status_port(h, out);
 	if (pin_br0_mac(h->read_file, h->ctx, mac)) {
 		fprintf(out, "pin l2: br0's MAC unknown\n");
 	} else {
