@@ -293,9 +293,9 @@ omci_o5() { # <uptime>
 			continue
 		fi
 		tag="odi-debug: omci $f at $1"
-		echo "<6>$tag begin" > "$KMSG" 2>/dev/null
+		echo "<6>$tag begin" >> "$KMSG" 2>/dev/null
 		head -c 4096 "$P/omci/$f" > "$TMPF.o.read" 2>&1
-		echo "<6>$tag end" > "$KMSG" 2>/dev/null
+		echo "<6>$tag end" >> "$KMSG" 2>/dev/null
 		dmesg 2>/dev/null | awk -v b="$tag begin" -v e="$tag end" -v shm="$SHM" '
 			index($0, b) { on = 1; seen = 1; next }
 			index($0, e) { on = 0; next }
