@@ -141,13 +141,22 @@ reboot
 upstream. On the router, run the WAN client (PPPoE, DHCP, ...) directly on the
 interface facing the stick, with no VLAN interface.
 
+### odi (2IY3)
+
+- `vlan.mode = "auto"`: the OLT's rules as given; the router tags VLAN 10.
+- `vlan.mode = "pvid"`, `vlan.vid = 66`: untagged router, as on the 2C3.
+  `vid` is the PON-side VID (66), never 10. On the 2IY3 this needs the ME 171
+  attach patch, which turns off the OLT's VLAN translation for the port
+  ([custom-firmware.md](custom-firmware.md#the-lan-ports-vlan)).
+
 ## DFP-34X-2IY3
 
 What carries over from the 2C3, and what the 2IY3 on a Huawei OLT showed:
 
 - `DEVICE_TYPE 0` (bridge), as on any OLT.
-- VLAN: PVID mode with the PON-side VLAN and an untagged router, as above. The
-  2IY3 uses the same mode on Huawei.
+- VLAN: stock manual PVID has no effect here: the 2IY3 attaches the OLT's
+  ME 171, and its rules then ignore the manual setting. On stock the router
+  tags VLAN 10; on odi see [above](#odi-2iy3).
 - `OMCI_FAKE_OK=1` is already the 2IY3 default.
 
 **Stock firmware loses management in bridge mode.** On a Calix line (2026-12-18),

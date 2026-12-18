@@ -453,6 +453,12 @@ output to a file (names in brackets). Mask identities before sending.
    range as in `show-old.txt`, and `omci_app`'s arguments (secrets masked).
    Also ask the owner whether their internet works again.
 
+   VLAN: `odi show status`'s `vlan` line shows what the OLT expects on the
+   LAN side. With `vlan.mode = "auto"` the router tags that VLAN. For an
+   untagged router on a single-VLAN service, set `vlan.mode = "pvid"` and
+   `vlan.vid` to the PON-side VID the line names (`-> PON 66`), never the
+   LAN-side one ([custom-firmware.md](custom-firmware.md#the-lan-ports-vlan)).
+
    **The PON must reach O5.** It is the check that `odi init` clears the
    laser's TX-disable and TX-power pins as stock does (decision 17). If
    the stick stays below O5 where stock reached it, with transmit power
