@@ -2,6 +2,7 @@
 #include "pin.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -196,10 +197,11 @@ void pin_arp_rule(struct rt_rg_acl *a)
 	a->action = RT_ACL_TRAP_TO_PS;
 }
 
-int pin_arp_fails(void)
+/* A count kept in a run directory file (which: P_ARPFAIL, P_BRREADD). */
+static int count_get(int which)
 {
 	char b[24];
-	FILE *f = fopen(odi_path(P_ARPFAIL), "r");
+	FILE *f = fopen(odi_path(which), "r");
 	int n = 0;
 
 	if (!f)
@@ -210,13 +212,127 @@ int pin_arp_fails(void)
 	return n;
 }
 
-static void arp_failed(void)
+/* The count one up; the new count. */
+static int count_up(int which)
 {
 	char num[24];
-	int k = snprintf(num, sizeof(num), "%d\n", pin_arp_fails() + 1);
+	int n = count_get(which) + 1;
+	int k = snprintf(num, sizeof(num), "%d\n", n);
 
 	if (!ensure_dir(odi_path(P_RUNDIR)))
-		(void)atomic_write(odi_path(P_ARPFAIL), num, (size_t)k);
+		(void)atomic_write(odi_path(which), num, (size_t)k);
+	return n;
+}
+
+int pin_arp_fails(void)
+{
+	return count_get(P_ARPFAIL);
+}
+
+static void arp_failed(void)
+{
+	(void)count_up(P_ARPFAIL);
+}
+
+int pin_port_readds(void)
+{
+	return count_get(P_BRREADD);
+}
+
+int pin_port_present(long (*read_file)(void *, const char *, char *, unsigned long), void *ctx)
+{
+	char b[16];
+
+	return read_file(ctx, "/sys/class/net/br0/brif/" PIN_PORT "/port_no", b, sizeof(b)) > 0;
+}
+
+/* eth0.2's interface flags (sysfs, "0x1103"): 0 and *fl, or -1. */
+static int port_flags(long (*read_file)(void *, const char *, char *, unsigned long), void *ctx,
+		      unsigned long *fl)
+{
+	char b[24], *end;
+	long n = read_file(ctx, "/sys/class/net/" PIN_PORT "/flags", b, sizeof(b) - 1);
+
+	if (n <= 0)
+		return -1;
+	b[n] = 0;
+	*fl = strtoul(b, &end, 16);
+	return end == b ? -1 : 0;
+}
+
+static void fmt_mac(const unsigned char m[6], char *s, size_t cap)
+{
+	snprintf(s, cap, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+}
+
+/* Seconds since boot (CLOCK_MONOTONIC: the kernel's uptime on the
+ * stick, which has no suspend), as "160.42". */
+static void fmt_uptime(char *s, size_t cap)
+{
+	long long ms = mono_ms();
+
+	snprintf(s, cap, "%lld.%02lld", ms / 1000, ms % 1000 / 10);
+}
+
+/* br0's MAC back on eth0.2 when it differs (a line either way). */
+static void port_mac(const struct hw *h, const unsigned char br[6], const char *pfx, FILE *o)
+{
+	unsigned char m[6];
+	char s[32], a[24], b[24], e[96];
+	long n = h->read_file(h->ctx, "/sys/class/net/" PIN_PORT "/address", s, sizeof(s) - 1);
+
+	if (n < 17)
+		return;
+	s[17] = 0;
+	if (parse_mac(s, m) || !memcmp(m, br, 6))
+		return;
+	fmt_mac(m, a, sizeof(a));
+	fmt_mac(br, b, sizeof(b));
+	if (h->set_mac(h->ctx, PIN_PORT, br, e, sizeof(e)))
+		fprintf(o, "%s" PIN_PORT "'s MAC %s is not br0's (%s): setting it failed: %s\n",
+			pfx, a, b, e);
+	else
+		fprintf(o, "%s" PIN_PORT "'s MAC %s is not br0's (%s): set to br0's\n", pfx, a, b);
+}
+
+int pin_port(const struct hw *h, const char *pfx, FILE *o, int *fails)
+{
+	unsigned char br[6];
+	unsigned long fl;
+	char up[32], e[96];
+	int have, n;
+
+	if (pin_port_present(h->read_file, h->ctx))
+		return 0;
+	fmt_uptime(up, sizeof(up));
+	if ((have = !pin_br0_mac(h->read_file, h->ctx, br)))
+		port_mac(h, br, pfx, o);
+	/* br0's MAC again too: a 2.6.30 bridge may take a port's */
+	if (h->bridge(h->ctx, "br0", PIN_PORT, have ? br : NULL, e, sizeof(e))) {
+		n = ++*fails;
+		if (!(n & (n - 1)))
+			fprintf(o,
+				"%suptime %s s: " PIN_PORT " is not a port of br0 and could not be "
+				"added back: %s (%d failed tr%s)\n",
+				pfx, up, e, n, n == 1 ? "y" : "ies");
+#ifdef ODI_DEBUG
+		dbg_note("daemon: " PIN_PORT " is not a port of br0; adding it back failed: %s", e);
+#endif
+		return -1;
+	}
+	*fails = 0;
+	n = count_up(P_BRREADD);
+	fprintf(o,
+		"%suptime %s s: " PIN_PORT " had left br0 (OMCI set the UNI to bridged?); added it "
+		"back (%d since boot)\n",
+		pfx, up, n);
+#ifdef ODI_DEBUG
+	dbg_note("daemon: " PIN_PORT " had left br0; added it back (%d since boot)", n);
+#endif
+	if (!port_flags(h->read_file, h->ctx, &fl) && !(fl & 0x100)) /* IFF_PROMISC */
+		fprintf(o, "%s" PIN_PORT " is back in br0 but not promiscuous (flags 0x%lx)\n", pfx,
+			fl);
+	return 1;
 }
 
 int pin_arp(const struct hw *h, int force, const char *pfx, FILE *o)
@@ -239,6 +355,32 @@ int pin_arp(const struct hw *h, int force, const char *pfx, FILE *o)
 	return -1;
 }
 
+/* pin_status's br0 port lines, and what omci_app last wrote to RG's
+ * hybrid PPTP port mask with the delif (mib_EthUni: 1 << the PON port,
+ * plus 1 << each UNI port set to bridged) */
+static void status_port(const struct hw_ro *h, FILE *out)
+{
+	unsigned long fl;
+	char b[32];
+	long n;
+
+	fprintf(out, "pin br0 port " PIN_PORT ": %s",
+		pin_port_present(h->read_file, h->ctx) ? "ok" : "missing");
+	if (!port_flags(h->read_file, h->ctx, &fl))
+		fprintf(out, " (flags 0x%lx", fl);
+	else
+		fprintf(out, " (flags ?");
+	fprintf(out, ", re-added %d times)\n", pin_port_readds());
+	n = h->read_file(h->ctx, "/proc/rg/hybrid_pptp_portmask", b, sizeof(b) - 1);
+	if (n < 0) {
+		fprintf(out, "pin hybrid_pptp_portmask: unreadable (%s)\n", strerror((int)-n));
+		return;
+	}
+	b[n] = 0;
+	b[strcspn(b, "\r\n")] = 0;
+	fprintf(out, "pin hybrid_pptp_portmask: %s\n", b);
+}
+
 void pin_status(const struct hw_ro *h, FILE *out)
 {
 	uint32_t pvid = 0, vids[2], fid;
@@ -256,6 +398,7 @@ void pin_status(const struct hw_ro *h, FILE *out)
 	if (off)
 		fprintf(out, "pin arp: off (%s)\n", off);
 #endif
+	status_port(h, out);
 	if (pin_br0_mac(h->read_file, h->ctx, mac)) {
 		fprintf(out, "pin l2: br0's MAC unknown\n");
 	} else {
@@ -348,7 +491,14 @@ static void summary_arp(const struct hw_ro *h, FILE *out)
 
 void pin_summary(const struct hw_ro *h, FILE *out)
 {
+	int n = pin_port_readds();
+
 	fprintf(out, "%-12s", "mgmt pins");
+	fprintf(out, "br0 port " PIN_PORT " %s",
+		pin_port_present(h->read_file, h->ctx) ? "ok" : "missing");
+	if (n > 0)
+		fprintf(out, " (re-added %d time%s)", n, n == 1 ? "" : "s");
+	fprintf(out, ", ");
 	summary_l2(h, out);
 	summary_arp(h, out);
 	fprintf(out, " (unverified)\n");
