@@ -26,53 +26,37 @@ static const char *const step_name[LADDER_STEPS] = { "rg-trap",   "acl-trap",  "
 						     "vlan-4009", "pvid-4009", "meters" };
 static const char *const storm_name[4] = { "uc", "umc", "mc", "bc" };
 
-/* ---- switch calls. The ACL encoders are rtdrv.c's and pin.c's (the
- * management pins use the same calls); only the delete and the VLAN
- * sets below are the ladder's alone (rtdrv.c's table has their options
- * and the layouts) ---- */
+/* ---- switch calls: the VLAN sets below are the ladder's alone
+ * (rtdrv.c's table has their options and the layouts) ---- */
 
-static int acl_get(const struct hw *h, uint32_t idx, struct rt_acl_entry *e)
+/* Step 2's RG ACL: LAN port and DMAC br0's MAC, trapped to the CPU, at
+ * a weight above every other rule odi adds (the trap's and the ARP
+ * copy's 500) */
+static void acl_rule(const struct ladder *l, struct rt_rg_acl *a)
 {
-	uint8_t b[RT_BUF_MAX];
-	int rc;
-
-	memset(e, 0, sizeof(*e));
-	rt_enc_acl_get(b, idx);
-	if ((rc = rt_do_get(&h->rt.ro, RT_ACL_ENTRY_GET, b)))
-		return rc;
-	rt_dec_acl(b, e);
-	return 0;
+	memset(a, 0, sizeof(*a));
+	a->fields_lo = RT_ACL_F_INGRESS_PORT | RT_ACL_F_DMAC;
+	a->weight = LADDER_ACL_WEIGHT;
+	a->port_mask = LD_PORT_BIT(RT_PORT_LAN);
+	memcpy(a->dmac, l->mac, 6);
+	memset(a->dmac_mask, 0xff, 6);
+	a->action = RT_ACL_TRAP;
 }
 
-/* port 0's ACL state (rtk_acl_igrState_get): 0 or the error */
-static int acl_state(const struct hw *h, uint32_t *st)
+/* 1 RG's rule at idx is the ladder's, 0 not (or none there): its
+ * filter, port mask, DMAC and action (the weight RG may not echo back) */
+static int acl_ours(const struct hw *h, const struct ladder *l, int32_t idx)
 {
 	uint8_t b[RT_BUF_MAX];
-	int rc;
+	struct rt_rg_acl a, want;
 
-	*st = 0;
-	rt_enc_acl_state_get(b, RT_PORT_LAN);
-	if ((rc = rt_do_get(&h->rt.ro, RT_ACL_STATE_GET, b)))
-		return rc;
-	*st = rt_dec_acl_state(b);
-	return 0;
-}
-
-/* rtk_acl_igrRuleEntry_del: the index @0x158 */
-static int acl_del(const struct hw *h, uint32_t idx)
-{
-	uint8_t b[RT_BUF_MAX];
-
-	rt_enc(b, RT_ACL_ENTRY_DEL);
-	rt_put32(b + 0x158, idx);
-	return rt_do_set(&h->rt, RT_ACL_ENTRY_DEL, b);
-}
-
-/* The ladder's own rule: port 0, trapped to the CPU (not the pins' ARP
- * copy, which copies) */
-static int acl_ours(const struct rt_acl_entry *e)
-{
-	return e->valid && e->fwd_act == RT_ACL_FWD_TRAP && e->ports == LD_PORT_BIT(RT_PORT_LAN);
+	rt_enc_rg_acl_find(b, idx);
+	if (rt_do_get(&h->rt.ro, RT_RG_ACL_FIND, b) || rt_dec_rg_acl_idx(b) != idx)
+		return 0;
+	rt_dec_rg_acl(b, &a);
+	acl_rule(l, &want);
+	return a.fields_lo == want.fields_lo && a.port_mask == want.port_mask &&
+	       a.action == want.action && !memcmp(a.dmac, want.dmac, 6);
 }
 
 static int pvid_get(const struct hw *h, int port, uint32_t *v)
@@ -357,59 +341,43 @@ static void un_trap(const struct ctx *c, char *before, char *after, size_t cap)
 
 static void st_acl(const struct ctx *c, int32_t idx, char *s, size_t cap)
 {
-	struct rt_acl_entry e;
-	uint32_t st = 0;
-	char a[16];
-	int rc = acl_state(c->h, &st);
-
 	if (idx < 0)
-		snprintf(s, cap, "acl none; lan acl-state %s", u32s(rc, st, a, sizeof(a)));
-	else if (acl_get(c->h, (uint32_t)idx, &e))
-		snprintf(s, cap, "acl %d ?; lan acl-state %s", (int)idx, u32s(rc, st, a, sizeof(a)));
+		snprintf(s, cap, "rg acl none");
 	else
-		snprintf(s, cap, "acl %d valid=%u ports=0x%x fwd=%u act=%u to=0x%x; lan acl-state %s",
-			 (int)idx, e.valid, e.ports, e.fwd_en, e.fwd_act, e.fwd_ports,
-			 u32s(rc, st, a, sizeof(a)));
+		snprintf(s, cap, "rg acl %d %s", (int)idx,
+			 acl_ours(c->h, c->l, idx) ? "present" : "gone");
 }
 
-/* At the lowest free index (the highest priority one free): the pins'
- * ARP copy sits at the highest, and neither is ever the other's. */
+/* An RG ACL (the 2IY3 refuses raw switch ACL adds while RG runs:
+ * rtdrv.h); the add answers its index. */
 static int ap_acl(const struct ctx *c, char *before, char *after, size_t cap)
 {
-	struct rt_acl_entry e;
-	int i, rc;
+	uint8_t b[RT_BUF_MAX];
+	struct rt_rg_acl a;
+	int rc;
 
 	c->l->sv.acl_idx = -1;
-	if ((i = pin_acl_free(&c->h->rt.ro, 1)) < 0) {
-		snprintf(before, cap, "no free acl entry (or unreadable)");
-		snprintf(after, cap, "nothing added");
+	if (c->skip_rg) {
+		snprintf(before, cap, "skip-rg: no RG");
+		return 0;
+	}
+	st_acl(c, -1, before, cap);
+	acl_rule(c->l, &a);
+	rt_enc_rg_acl(b, &a);
+	if ((rc = rt_do_rg(&c->h->rt, RT_RG_ACL_ADD, b))) {
+		snprintf(after, cap, "rtk_rg_aclFilterAndQos_add: %s", rterr(rc));
 		return -1;
 	}
-	st_acl(c, i, before, cap);
-	memset(&e, 0, sizeof(e));
-	e.index = (uint32_t)i;
-	e.ports = LD_PORT_BIT(RT_PORT_LAN);
-	e.fwd_en = 1;
-	e.fwd_act = RT_ACL_FWD_TRAP;
-	e.fwd_ports = LD_PORT_BIT(RT_PORT_CPU);
-	e.valid = 1;
-	e.ftype = RT_ACLF_DMAC;
-	memcpy(e.fmac, c->l->mac, 6);
-	memset(e.fmac_mask, 0xff, 6);
-	if ((rc = pin_acl_add(&c->h->rt, &e))) {
-		snprintf(after, cap, "%s", rterr(rc));
-		return -1;
-	}
-	c->l->sv.acl_idx = i;
-	st_acl(c, i, after, cap);
+	c->l->sv.acl_idx = rt_dec_rg_acl_idx(b);
+	st_acl(c, c->l->sv.acl_idx, after, cap);
 	return 1;
 }
 
 /* Deletes only the ladder's own rule: an index that holds anything else
- * by now (the pins' ARP copy, re-added there) is left alone. */
+ * by now (RG renumbered, OMCI) is left alone. */
 static void un_acl(const struct ctx *c, char *before, char *after, size_t cap)
 {
-	struct rt_acl_entry e;
+	uint8_t b[RT_BUF_MAX];
 	int32_t idx = c->l->sv.acl_idx;
 	int rc;
 
@@ -417,12 +385,15 @@ static void un_acl(const struct ctx *c, char *before, char *after, size_t cap)
 	c->l->sv.acl_idx = -1;
 	if (idx < 0)
 		return;
-	if (!acl_get(c->h, (uint32_t)idx, &e) && e.valid && !acl_ours(&e)) {
-		snprintf(after, cap, "acl %d no longer the ladder's; left alone", (int)idx);
+	if (!acl_ours(c->h, c->l, idx)) {
+		snprintf(after, cap, "rg acl %d no longer the ladder's; left alone", (int)idx);
 		return;
 	}
-	if ((rc = acl_del(c->h, (uint32_t)idx)))
-		snprintf(after, cap, "delete failed: %s", rterr(rc));
+	/* rtk_rg_aclFilterAndQos_del: the index, 4 bytes (rtdrv.c) */
+	rt_enc(b, RT_RG_ACL_DEL);
+	rt_put32(b, (uint32_t)idx);
+	if ((rc = rt_do_set(&c->h->rt, RT_RG_ACL_DEL, b)))
+		snprintf(after, cap, "rtk_rg_aclFilterAndQos_del: %s", rterr(rc));
 	else
 		st_acl(c, idx, after, cap);
 }

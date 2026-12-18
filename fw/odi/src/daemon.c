@@ -27,6 +27,9 @@
  *               at once (pin.h)
  *   every 10 s  the management pins (pin.h) added again if they are
  *               gone: br0's MAC static on the CPU port, the ARP copy
+ *               (an RG ACL: after 3 re-adds in a row that do not stay,
+ *               no longer checked; a failed add is retried every 10 s,
+ *               said at the 1st, 2nd, 4th, 8th... failure)
  *   every 10 s  storm control re-asserted if OMCI changed a port
  *               enable, meter index or meter rate
  *               (switch.enforce_storm_control); the MAC table
@@ -105,6 +108,7 @@ struct dstate {
 	long long tick_ms; /* 0 under --passes: no real waits */
 	uint32_t pin_pvid; /* the LAN PVID last pinned */
 	int pin_have;      /* pin_pvid is set */
+	int arp_readds;    /* ARP copy re-adds in a row that did not stay */
 	struct prec rec; /* PON stall recovery */
 	char rec_file[128];
 #ifdef ODI_DEBUG
@@ -611,6 +615,45 @@ static void pass_l2(const struct hw *h, FILE *o)
 	}
 }
 
+/* The ARP copy (pin.h), every 10 s: added again when RG's table lacks
+ * it. A failed add is retried at the next check, whatever came before;
+ * one that worked but did not stay, 3 times in a row, stops the checks
+ * (as the trap's), so RG never gets a new copy every 10 s. */
+static void pass_arp(const struct hw *h, struct dstate *d, FILE *o)
+{
+	int r, n;
+
+	if (pin_arp_off())
+		return;
+	if (d->arp_readds >= TRAP_READDS) {
+		DNOTE(DN_ARP, DN_QUIET, "check: the ARP copy is no longer checked");
+		return;
+	}
+	/* a failure is said when the count is a power of two */
+	n = pin_arp_fails() + 1;
+	r = pin_arp(h, 0, "odi daemon: ", (n & (n - 1)) ? NULL : o);
+	if (r > 0) {
+		fprintf(o, "odi daemon: the ARP copy RG ACL was gone; added again\n");
+		DNOTE(DN_ARP, DN_ACTION, "the ARP copy RG ACL was gone; added again");
+		if (++d->arp_readds == TRAP_READDS) {
+			fprintf(o,
+				"odi daemon: the ARP copy did not stay after %d tries; no longer "
+				"checked\n",
+				TRAP_READDS);
+			DNOTE(DN_ARP, DN_ACTION, "the ARP copy did not stay after %d tries",
+			      TRAP_READDS);
+		}
+	} else if (r == 0) {
+		d->arp_readds = 0;
+		DNOTE(DN_ARP, DN_QUIET, "check: the ARP copy RG ACL is there");
+	} else {
+		DNOTE(DN_ARP, DN_ACTION,
+		      "the ARP copy RG ACL is gone and could not be added (%d "
+		      "failed adds)",
+		      n);
+	}
+}
+
 /* The management pins (pin.h). Every 2 s the LAN port's PVID: a new
  * one is pinned at once. full (every 10 s): every pin is checked and
  * what is gone added again. */
@@ -620,6 +663,8 @@ static void pass_pins(const struct hw *h, struct dstate *d, int full, FILE *o)
 	char what[96];
 	int r, moved;
 
+	if (full)
+		pass_arp(h, d, o);
 	if (!pin_enabled() || pin_lan_pvid(&h->rt.ro, &pvid))
 		return;
 	moved = d->pin_have && pvid != d->pin_pvid;
@@ -647,17 +692,6 @@ static void pass_pins(const struct hw *h, struct dstate *d, int full, FILE *o)
 		DNOTE(DN_PIN, DN_QUIET, "check: management pins there (VLAN %s)", what);
 	} else {
 		DNOTE(DN_PIN, DN_ACTION, "management pin: an L2 add failed (VLAN %s)", what);
-	}
-	if (!full)
-		return;
-	r = pin_arp(h, "odi daemon: ", o);
-	if (r > 0) {
-		fprintf(o, "odi daemon: the ARP copy ACL was gone; added again\n");
-		DNOTE(DN_ARP, DN_ACTION, "the ARP copy ACL was gone; added again");
-	} else if (r == 0) {
-		DNOTE(DN_ARP, DN_QUIET, "check: the ARP copy ACL is there");
-	} else {
-		DNOTE(DN_ARP, DN_ACTION, "the ARP copy ACL is gone and could not be added");
 	}
 }
 

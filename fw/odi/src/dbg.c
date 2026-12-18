@@ -850,21 +850,8 @@ static void probe_pon(const struct hw_ro *h)
 		run_add(&r, k, line);
 	}
 	run_flush(&r);
-	/* the switch ACL entries in use (RG's and odi's ARP copy) */
-	for (k = 0, n = 0; k < RT_ACL_MAX; k++) {
-		struct rt_acl_entry a;
-
-		rt_enc_acl_get(b, k);
-		if (rt_do_get(rt, RT_ACL_ENTRY_GET, b))
-			break;
-		rt_dec_acl(b, &a);
-		if (!a.valid)
-			continue;
-		n++;
-		printf("acl %u template=%u ports=0x%x fwd=%u act=%u to=0x%x\n", a.index, a.tmpl,
-		       a.ports, a.fwd_en, a.fwd_act, a.fwd_ports);
-	}
-	printf("acl entries in use: %u of %u read\n", n, k);
+	fflush(stdout);
+	switch_acls(rt, stdout);
 }
 
 /* sysfs counter, or "?" */

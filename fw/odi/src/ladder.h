@@ -18,10 +18,11 @@
  * LAN side, never the PON:
  *
  *   1 rg-trap    the RG management trap (boot.c), added again if gone
- *   2 acl-trap   a switch ACL (rtk_acl, not RG) at the lowest free
- *                index: ingress port 0 and DMAC br0's MAC, trap to the
- *                CPU (the pins' ARP copy is at the highest; an undo
- *                deletes only an entry that is still the ladder's)
+ *   2 acl-trap   an RG ACL at weight LADDER_ACL_WEIGHT, above every
+ *                other: ingress port 0 and DMAC br0's MAC, trap to the
+ *                CPU (action 2; the 2IY3 refuses raw switch ACL adds
+ *                while RG runs). An undo deletes it only while the
+ *                index still holds the ladder's rule
  *   3 vlan-off   VLAN function off, PVID 0 on ports 0 and 3 (the 2C3's
  *                pf_rtk.ko way)
  *   4 vlan-4009  port 0 an untagged member of VLAN 4009, the CPU port a
@@ -52,7 +53,7 @@
 #define LADDER_WAIT 15     /* s each step is given */
 #define LADDER_STEPS 6
 #define LADDER_RG_METERS 32 /* RG share meters looked at by step 6 */
-#define LADDER_ACL_MAX 64   /* switch ACL entries looked through by step 2 */
+#define LADDER_ACL_WEIGHT 1000 /* step 2's RG ACL, above odi's 500 and 400 */
 
 enum { LD_WAIT_O5, LD_WATCH, LD_STEP, LD_DONE, LD_OFF };
 

@@ -738,6 +738,7 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	pcall(h, RT_RG_ACL_FIND, b, "index 0 @0x1a0", NULL, 1, out);
 	fprintf(out, "bridge capture (odi debug-probe switch prints the same):\n");
 	probe_bridge(h, out);
+	switch_acls(&h->rt, out);
 	/* RG: what odi init's rtk_rg_initParam_set and
 	 * rtk_rg_lanInterface_add left (boot.c). The same lines on a stock
 	 * boot show what stock's Init_rg_api and Init_RG_ELan set. */
@@ -888,6 +889,26 @@ static void rg_acls(const struct hw_ro *h, FILE *out)
 	}
 	if (!n)
 		fprintf(out, "rg-acl none (%s)\n", rc ? rterr(rc) : "-");
+}
+
+void switch_acls(const struct rtio *rt, FILE *out)
+{
+	uint8_t b[RT_BUF_MAX];
+	struct rt_acl_entry a;
+	unsigned k, n = 0;
+
+	for (k = 0; k < RT_ACL_MAX; k++) {
+		rt_enc_acl_get(b, k);
+		if (rt_do_get(rt, RT_ACL_ENTRY_GET, b))
+			break;
+		rt_dec_acl(b, &a);
+		if (!a.valid)
+			continue;
+		n++;
+		fprintf(out, "acl %u template=%u ports=0x%x fwd=%u act=%u to=0x%x\n", a.index,
+			a.tmpl, a.ports, a.fwd_en, a.fwd_act, a.fwd_ports);
+	}
+	fprintf(out, "acl entries in use: %u of %u read\n", n, k);
 }
 
 /* Each port's VLAN ingress (accepted frame types, ingress filtering)
