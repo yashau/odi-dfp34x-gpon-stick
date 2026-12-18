@@ -171,24 +171,38 @@ static void dnote(int kind, long long every, const char *fmt, ...)
 #ifdef ODI_DEBUG
 static int o5_seen;
 
+/* Every line after a kind's first says how many checks of that kind ran
+ * since its last line, and over how long: the rate limit holds the
+ * lines back, not the checks, and this shows they ran (one per 10 s:
+ * 30 in 300 s). ODI_DNOTE_QUIET_S (tests) shortens DN_QUIET. */
 static void dnote(int kind, long long every, const char *fmt, ...)
 {
 	static char last[DN_N][160];
 	static long long at[DN_N];
+	static unsigned runs[DN_N];
+	static const char *q;
 	long long now = mono_now();
 	char b[160];
 	va_list ap;
 
 	if (!o5_seen)
 		return;
+	if (every == DN_QUIET && (q || (q = getenv("ODI_DNOTE_QUIET_S"))))
+		every = str_num(q, 0, DN_QUIET);
+	runs[kind]++;
 	va_start(ap, fmt);
 	vsnprintf(b, sizeof(b), fmt, ap);
 	va_end(ap);
 	if (!strcmp(b, last[kind]) && now - at[kind] < every)
 		return;
+	if (last[kind][0])
+		dbg_note("daemon: %s (%u check%s in %lld s since the last line)", b, runs[kind],
+			 runs[kind] == 1 ? "" : "s", now - at[kind]);
+	else
+		dbg_note("daemon: %s", b);
 	memcpy(last[kind], b, sizeof(b));
 	at[kind] = now;
-	dbg_note("daemon: %s", b);
+	runs[kind] = 0;
 }
 #else
 static void dnote(int kind, long long every, const char *fmt, ...)

@@ -620,10 +620,10 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   change).
 - A change to O5 also starts the **O5 capture**, into
   `/var/config/odi-debug/pon-<n>.log` (`boot-<n>.log` says `debug.sh: O5:
-  the whole state into pon-<n>.log now, 10 s and 30 s later, counters every
-  1 s for 20 s`):
-  - At once, 10 s later and 30 s later, the whole state (`== [<uptime>] pon
-    dump +<s> s`, `odi debug-probe pon`): the PON state line; storm control,
+  the whole state into pon-<n>.log now and what changed 10 s and 30 s later,
+  the kernel log now and 10 s later, counters every 1 s for 20 s`):
+  - At once, the whole state (`== [<uptime>] pon dump +<s> s`, `odi
+    debug-probe pon`): the PON state line; storm control,
     its meters and the MIB counters; the bridge-mode reads below; the switch's
     whole VLAN table and RG's, as runs of VLANs that read the same (`vlan
     2-4095: member=0x9 untag=0x0 fid=0`, `rg-vlan 1: ivl=1 member=0x9
@@ -633,14 +633,31 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
     to=0x0`); `brctl showmacs br0`; `eth0`, `eth0.2` and `br0`'s MAC, flags
     and counters and the IP, ICMP and UDP counters (`path ...`, `snmp ...`,
     as in `link-<n>.log`); the ARP table (`arp ...`).
+  - 10 s and 30 s later, what changed since: the dump's header and PON
+    state line, then `-- changed since the first dump:`, the lines of the
+    first dump that are gone (`- path eth0.2 ... flags=0x1103 ...`) and the
+    new ones (`+ path eth0.2 ... flags=0x1003 ...`). The VLAN tables and
+    meters, which rarely change, are in the first dump only, so all three
+    fit the file.
+  - At once and 10 s later, the kernel log (`-- kmsg (bridge, eth0, ports,
+    rg; last 12):`), read before OMCI's floods push O5's lines out of the
+    kernel's ring: without the `wanif[...]` lines and pf_rg's rule dumps
+    (`UNI ports:`, `TagVID:`, `====`...), only the lines with `br0:`,
+    `eth0`, `port`, `entering` or `rg` (such as `br0: port 1(eth0.2)
+    entering disabled state`); the last 12, each cut at 120 bytes.
   - Every second from O5 to 20 s after, one line of counters (`[<uptime>]
     +<s> eth0.2 rx=... tx=... br0 rx=... tx=... lan in=... out=... drop=...
-    tpD=... cpu in=... out=... icmp echo=... reply=...`, `odi debug-probe
-    counters`): packets in and out of `eth0.2` and `br0`, the LAN port's
-    unicast, multicast and broadcast packets in and out with its drops, the
-    CPU port's in and out, and the ICMP echo requests the kernel received and
-    the replies it sent. A ping from the PC that stops getting answers shows
-    there as `lan in` still counting while `cpu out` or `br0 rx` stop.
+    tpD=... cpu in=... out=... icmp echo=... reply=... br0 ports=1 eth0.2
+    brport=yes promisc=yes`, `odi debug-probe counters` and sysfs): packets
+    in and out of `eth0.2` and `br0`, the LAN port's unicast, multicast and
+    broadcast packets in and out with its drops, the CPU port's in and out,
+    the ICMP echo requests the kernel received and the replies it sent, how
+    many ports `br0` has, and whether `eth0.2` is a bridge port and
+    PROMISC (a bridge port's flag). A ping from the PC that stops getting
+    answers shows there as `lan in` still counting while `cpu out` or `br0
+    rx` stop; replies that stop getting out, as `icmp reply` counting while
+    `cpu in` and `lan out` stop; `eth0.2` taken out of `br0`, as `br0
+    ports=0 eth0.2 brport=no promisc=no`.
   - Nothing writes `pon-<n>.log` before the first O5. A later drop out of O5
     and back starts another capture, as far as the file's 20 KiB go.
 - After the PON first reaches O5, `odi daemon` notes in `boot-<n>.log` what
@@ -656,7 +673,10 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   pinning br0's MAC there`, `daemon: eth0.2 had left br0; added it back (<n>
   since boot)`). A result is noted when it changes; the same
   result again at most every 5 minutes, the same action at most every
-  minute.
+  minute. The limit holds back lines, not checks: every line after a
+  kind's first says how many checks of that kind ran since its last line
+  (`daemon: check: the ARP copy RG ACL is there (30 checks in 300 s since
+  the last line)`; one every 10 s).
 - Outside fast windows it appends a snapshot to
   `/var/config/odi-debug/snap-<n>.log` every 10 s for the first 180 s of
   uptime, then every 60 s until 30 minutes: the PON state line, the counters
@@ -671,7 +691,9 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   enables, each port's enable and meter per type: `storm lan uc=1/m1023
   ...`) with the meters it uses (`meter 1023 rate=1000 ifg=0 mode=pps`), the
   bridge-mode reads below and odi's `/proc/rg` settings; `ifconfig -a` at the start and at 180 s, and
-  the new kernel log lines.
+  the new kernel log lines: those after the last line the previous snapshot
+  saw, or, when that line has left the kernel's ring, its last 20 (`kmsg
+  (ring wrapped) ...`).
 - Once the host link is up (`odi debug-probe state`'s second line, `host up
   (port up, SerDes status 0x00000111)`, the trial guard's check), `boot-<n>.log`
   says `debug.sh: host up (...): snapshots into link-<n>.log from now`, a
@@ -716,8 +738,8 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   eth0.2: ok (flags 0x1103, re-added 0 times)`, `pin hybrid_pptp_portmask:
   5`, `pin l2 vlan 4009 ivl 4009: ok (port=3 flags=0x44 index=...)`, `pin
   arp rg-acl 12: ok (...)`).
-- With the fibre in, `odi daemon` runs the [management
-  ladder](#the-management-ladder) when management is lost after O5.
+- The [management ladder](#the-management-ladder) is off unless
+  `/var/config/odi-debug/ladder` exists.
 - `<n>` counts boots of the debug image (`/var/config/odi-debug/seq`). The
   files of up to the last 4 boots are kept; at each boot the previous
   boots' files are gzipped (`boot-<n>.log.gz`, `snap-<n>.log.1.gz`).
@@ -744,8 +766,11 @@ so when the total runs short it is the snapshots before the link and the
 fast windows that are refused, not the state after the link; and what
 `pon-<n>.log` may still grow by is kept free of everything else, the boot
 log included, so the O5 capture lands however full the rest is. One O5
-capture is about 14 KiB (three dumps of about 4 KiB, 21 counter lines); the
-ladder's lines follow it there. A full ring only turns over, so it needs no
+capture is about 16 KiB of its 20 (a whole dump of about 6 KiB, two dumps of what
+changed and two of the kernel log of up to 1.5 KiB each, 21 counter lines
+of about 180 bytes); the ladder's lines follow it there. Two ring files of
+the same size are snapshots of about the same size: a ring that turns over
+moves its newer file over the older one, it copies nothing. A full ring only turns over, so it needs no
 more room; one that the total leaves short turns over early. A fast
 snapshot is about 0.5 KiB, the first of a window about 2.5 KiB, so a 7 KiB
 window covers 10 to 15 s with its `/proc/omci` and kernel lines. At boot,
@@ -875,6 +900,23 @@ How to read the results:
 
 ### The management ladder
 
+**Off unless `/var/config/odi-debug/ladder` exists.** The loss it was
+made for is stock's `mib_EthUni.so` running `brctl delif br0 eth0.2` when
+the OLT configures the PPTP Ethernet UNI, which none of its steps touches;
+it is kept for a loss of another kind. Turn it on from the old firmware
+before the trial, and off again after:
+
+```sh
+old 'mkdir -p /var/config/odi-debug; echo x > /var/config/odi-debug/ladder'   # on
+old 'rm -f /var/config/odi-debug/ladder'                                      # off
+```
+
+Without the file it says `ladder: off (no odi-debug/ladder)` once and does
+nothing more. On the trial firmware, `new 'rm /var/config/odi-debug/ladder'`
+stops a running ladder within a second, undoing a step that is in place;
+creating the file once the daemon runs does not start it. Normal builds
+have no ladder.
+
 When management is lost after the PON reaches O5, `odi daemon` tries
 changes to the LAN side of the switch one at a time and logs which one
 brings it back. It touches only the LAN port, the CPU port and RG's LAN
@@ -964,18 +1006,7 @@ held back) and in `odi log` (`odi daemon: ladder: ...`).
   should match the step's own `before`. Step 2's says `acl <i> no longer
   the ladder's; left alone` if something else holds that entry by then.
 - `ladder: no step restored management; each was undone`.
-- `ladder: off (odi-debug/no-ladder)`.
-
-**Off for a trial:** from the old firmware, before the trial:
-
-```sh
-old 'mkdir -p /var/config/odi-debug; echo x > /var/config/odi-debug/no-ladder'   # off
-old 'rm -f /var/config/odi-debug/no-ladder'                                      # on
-```
-
-On the trial firmware, `new 'echo x > /var/config/odi-debug/no-ladder'`
-stops it within a second, undoing a step that is in place. Normal builds
-have no ladder.
+- `ladder: off (no odi-debug/ladder)`.
 
 ### The fibre trial
 
@@ -996,10 +1027,10 @@ time with the owner: it drops their internet.
    `ping -D $STICK | tee ping.txt` (Linux) and plug the fibre in. Note the
    time you plugged it.
 5. Watch the ping for 3 minutes (the [management
-   ladder](#the-management-ladder) takes about 2). Note when it stopped and
-   when, if ever, it came back. A gap of a second or two a few seconds
-   after O5 is expected: OMCI takes `eth0.2` out of `br0` and `odi daemon`
-   puts it back within a second ([management
+   ladder](#the-management-ladder), if turned on, takes about 2). Note
+   when it stopped and when, if ever, it came back. A gap of a second or
+   two a few seconds after O5 is expected: OMCI takes `eth0.2` out of
+   `br0` and `odi daemon` puts it back within a second ([management
    pins](custom-firmware.md#management-pins)). If management stays or
    comes back, record `new 'odi show pon; odi show status; odi log | grep
    "ladder\|br0"'`: the `mgmt pins` line says `br0 port eth0.2 ok
@@ -1014,8 +1045,9 @@ time with the owner: it drops their internet.
 `boot-<n>.log` has the `pon:` lines with the uptime of each O-state
 change, the daemon's checks after O5 and the `ladder:` lines;
 `fast-<n>.log.1` and `fast-<n>.log` the second-by-second state around each
-change; `pon-<n>.log` the whole state at O5, 10 s and 30 s later, the
-counters every second for the first 20 s, then the `ladder:` lines;
+change; `pon-<n>.log` the whole state at O5 and what changed 10 s and 30 s
+later, the filtered kernel log at O5 and 10 s later, the counters every
+second for the first 20 s, then any `ladder:` lines;
 `link-<n>.log.1` and `link-<n>.log` the last minutes before the power
 cycle.
 

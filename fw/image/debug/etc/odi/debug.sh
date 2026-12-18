@@ -22,11 +22,14 @@
 #                      ACLs, meters and storm control, br0's MAC in the
 #                      L2 table and odi's management pins; brctl
 #                      showmacs br0; eth0, eth0.2 and br0's MAC, flags
-#                      and counters; ARP) at once, 10 s and 30 s later,
+#                      and counters; ARP) at once, and 10 s and 30 s
+#                      later what changed since; the kernel log at once
+#                      and 10 s later, without OMCI's floods (kmsg_o5);
 #                      and one line of counters every 1 s for 20 s (odi
 #                      debug-probe counters: eth0.2 and br0 rx/tx, the
 #                      LAN and CPU ports' in/out/drops, ICMP echoes in
-#                      and replies out);
+#                      and replies out; br0's port count, and whether
+#                      eth0.2 is a bridge port and PROMISC);
 #                    - outside fast windows, a snapshot into snap-<n>.log
 #                      every 10 s for 180 s, then every 60 s: interface
 #                      counters, the watchdog, memory totals, pids, the
@@ -75,6 +78,9 @@ WINDOW=${DEBUG_WINDOW:-30}    # s of 1 s snapshots after an O-state change
 WCAP=${DEBUG_WCAP:-7168}
 PON_COUNT=${DEBUG_PON_COUNT:-20} # s of 1 s counters after a change to O5
 PON_DUMPS="0 10 30"           # s after a change to O5: the whole state
+KMSG_DUMPS="0 10"             # the dumps that add the filtered kernel log
+KMSG_LINES=12                 # its lines at most (kmsg_o5)
+KMSG_COLS=120                 # and each line's bytes
 OMCI="devMode wanInfo veip l2 uniQos macFilter"
 SNMP="Ip:InReceives Ip:InHdrErrors Ip:InAddrErrors Ip:InDiscards Ip:InDelivers \
 Ip:OutRequests Icmp:InMsgs Icmp:InEchos Icmp:OutMsgs Icmp:OutEchoReps Udp:InDatagrams \
@@ -215,21 +221,58 @@ changed() { # <first: 1 or 0>
 
 # New kernel log lines since the last snapshot (at most 40; the first
 # snapshot keeps only the lines that look like trouble, the kernel's boot
-# is not what is in question).
+# is not what is in question). New is what follows the last line the
+# previous call saw: once OMCI's floods fill the kernel's ring, its line
+# count stays put while the lines move on, so a count cannot tell. That
+# line gone from the ring: the last 20, said to be after a wrap.
 kmsg_new() { # <first: 1 or 0>
 	dmesg > "$TMPF.dmesg" 2>/dev/null || return 0
-	total=$(wc -l < "$TMPF.dmesg")
-	last=$(cat "$TMPF.lines" 2>/dev/null || echo 0)
-	echo "$total" > "$TMPF.lines"
 	if [ "$1" = 1 ]; then
 		grep -iE 'error|fail|warn|oops|panic|watchdog|wdt|unable|eth|link|rg|odi|omci' "$TMPF.dmesg" |
 			tail -n 40 | sed 's/^/kmsg /'
-	elif [ "$total" -lt "$last" ]; then
-		tail -n 20 "$TMPF.dmesg" | sed 's/^/kmsg (ring wrapped) /'
-	elif [ "$total" -gt "$last" ]; then
-		tail -n "$((total - last))" "$TMPF.dmesg" | tail -n 40 | sed 's/^/kmsg /'
+	elif [ -s "$TMPF.klast" ]; then
+		awk 'FILENAME == ARGV[1] { last = $0; next }
+			{ l[++n] = $0; if ($0 == last) at = n }
+			END {
+				if (at) { from = at + 1; tag = "kmsg " }
+				else { from = n - 19; tag = "kmsg (ring wrapped) " }
+				if (from < n - 39) from = n - 39
+				if (from < 1) from = 1
+				for (i = from; i <= n; i++) print tag l[i]
+			}' "$TMPF.klast" "$TMPF.dmesg"
+	else
+		tail -n 40 "$TMPF.dmesg" | sed 's/^/kmsg /'
 	fi
+	tail -n 1 "$TMPF.dmesg" > "$TMPF.klast"
 	rm -f "$TMPF.dmesg"
+}
+
+# The kernel log in the O5 capture (at +0 and +10 s, before OMCI's
+# floods push it out of the kernel's ring): without the floods (wanif[]
+# lines and pf_rg's rule dumps), only the lines about the bridge, eth0,
+# ports and RG; the last KMSG_LINES, each cut at KMSG_COLS.
+kmsg_o5() {
+	echo "-- kmsg (bridge, eth0, ports, rg; last $KMSG_LINES):"
+	dmesg 2>/dev/null |
+		grep -vE 'wanif\[|UNI (ports|action)|(TagVID|TagPri|IntrPri|S Bit|C Bit|TOS/TC/GEMIDX|EtherType): |stream action|====|####|Application ID|usCf\[|cfArrIdx|gem flow' |
+		grep -E 'br0:|eth0|port|entering|[Rr][Gg]' | tail -n "$KMSG_LINES" |
+		cut -c 1-"$KMSG_COLS" | sed 's/^/kmsg /'
+}
+
+# br0's ports and eth0.2's part in them, for the 1 s counter lines: how
+# many ports br0 has, whether eth0.2 is one (its brport) and its PROMISC
+# flag (0x100, which a bridge port has). Names of their own: the
+# caller's n is the boot number.
+brstate() {
+	bs_n=0
+	for bs_f in "$SYS"/class/net/br0/brif/*; do [ -e "$bs_f" ] && bs_n=$((bs_n + 1)); done
+	if [ -d "$SYS/class/net/eth0.2/brport" ]; then bs_b=yes; else bs_b=no; fi
+	bs_fl=$(cat "$SYS/class/net/eth0.2/flags" 2>/dev/null)
+	case $bs_fl in
+	0x[0-9a-fA-F]*) if [ $((bs_fl & 0x100)) != 0 ]; then bs_p=yes; else bs_p=no; fi ;;
+	*) bs_p='?' ;;
+	esac
+	echo "br0 ports=$bs_n eth0.2 brport=$bs_b promisc=$bs_p"
 }
 
 # odi daemon's management-trap lines (boot.c's trap gone from RG and
@@ -354,18 +397,37 @@ pondump() { # <uptime> <s since O5> <pon state line>
 	sed 1d "$P/net/arp" 2>/dev/null | sed 's/^/arp /'
 }
 
+# A later dump against the first: its header and PON state lines, then
+# the lines of the first one that are gone ("- ") and the new ones
+# ("+ "), each in its dump's order.
+pondiff() { # <first dump> <this dump>
+	sed -n 1,2p "$2"
+	echo "-- changed since the first dump:"
+	awk 'FILENAME == ARGV[1] { if (FNR > 2) o[$0] = 1; next } FNR > 2 && !($0 in o) { print "- " $0 }' "$2" "$1"
+	awk 'FILENAME == ARGV[1] { if (FNR > 2) o[$0] = 1; next } FNR > 2 && !($0 in o) { print "+ " $0 }' "$1" "$2"
+}
+
 # The O5 capture, each 1 s tick: the counters for PON_COUNT s, the dumps
 # when due. pon_at is when O5 came (empty: no capture running), pon_due
 # the dumps still to come.
 ponwork() { # <uptime> <s> <pon state line>
 	k=$(($2 - pon_at))
 	if [ "$k" -le "$PON_COUNT" ]; then
-		echo "[$1] +$k $("$ODI" debug-probe counters 2>&1)" |
+		echo "[$1] +$k $("$ODI" debug-probe counters 2>&1) $(brstate)" |
 			"$ODI" debug-log pon > /dev/null 2>&1
 	fi
-	d=${pon_due%% *}
-	if [ -n "$d" ] && [ "$k" -ge "$d" ]; then
+	pon_d=${pon_due%% *}
+	if [ -n "$pon_d" ] && [ "$k" -ge "$pon_d" ]; then
 		pondump "$1" "$k" "$3" > "$TMPF.pon" 2>&1
+		# the first dump whole; the later ones as what changed since,
+		# so all three fit pon-<n>.log's cap
+		if [ "$pon_d" = "${PON_DUMPS%% *}" ]; then
+			cp "$TMPF.pon" "$TMPF.pon0"
+		else
+			pondiff "$TMPF.pon0" "$TMPF.pon" > "$TMPF.pond"
+			mv "$TMPF.pond" "$TMPF.pon"
+		fi
+		case " $KMSG_DUMPS " in *" $pon_d "*) kmsg_o5 >> "$TMPF.pon" 2>&1 ;; esac
 		"$ODI" debug-log pon < "$TMPF.pon" > /dev/null 2>&1
 		case $pon_due in *' '*) pon_due=${pon_due#* } ;; *) pon_due='' ;; esac
 	fi
@@ -410,7 +472,7 @@ snap() {
 			until=$((s + WINDOW))
 		fi
 		if [ "$o" = O5 ] && [ "$o" != "$prev" ]; then
-			note "debug.sh: O5: the whole state into pon-$n.log now, 10 s and 30 s later, counters every 1 s for $PON_COUNT s"
+			note "debug.sh: O5: the whole state into pon-$n.log now and what changed 10 s and 30 s later, the kernel log now and 10 s later, counters every 1 s for $PON_COUNT s"
 			pon_at=$s pon_due=$PON_DUMPS
 		fi
 		prev=$o

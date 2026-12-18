@@ -152,6 +152,17 @@ for kind in snap fast link; do
 	has '^chunk 9$' "$D/$kind-1.log.1"
 	c=$(cat "$D/$kind-1.log.1" "$D/$kind-1.log" | grep -c '^chunk ')
 	if [ "$c" = 4 ]; then ok; else bad "$kind ring holds $c chunks, want 4"; fi
+	# and none in both files: a turn moves the newer file over the
+	# older, it copies nothing (two files of one size are snapshots of
+	# one size, not a duplicate)
+	c=$(cat "$D/$kind-1.log.1" "$D/$kind-1.log" | grep '^chunk ' | sort | uniq -d | wc -l)
+	if [ "$c" = 0 ]; then ok; else bad "$kind ring: $c chunks in both files"; fi
+	chunk 13 | "$ODI" debug-log $kind >/dev/null 2>&1
+	chunk 14 | "$ODI" debug-log $kind >/dev/null 2>&1
+	if [ "$(size "$D/$kind-1.log")" = "$(size "$D/$kind-1.log.1")" ] &&
+		! cmp -s "$D/$kind-1.log" "$D/$kind-1.log.1"; then ok; else
+		bad "$kind ring: chunks 11..14 of 3000 bytes are not two files of one size and other bytes"
+	fi
 	le "$(size "$D/$kind-1.log")" 8192 "$kind-1.log size"
 	le "$(size "$D/$kind-1.log.1")" 8192 "$kind-1.log.1 size"
 	lacks 'debug: ' "$D/$kind-1.log"
@@ -160,7 +171,7 @@ done
 # a fast window starts a file of its own; not for the boot log
 printf 'window a\n' | "$ODI" debug-log --fresh fast >/dev/null 2>&1
 has '^window a$' "$D/fast-1.log"
-has '^chunk 12$' "$D/fast-1.log.1"
+has '^chunk 14$' "$D/fast-1.log.1"
 printf 'window a, +1\n' | "$ODI" debug-log fast >/dev/null 2>&1
 has '^window a, +1$' "$D/fast-1.log"
 run 2 debug-log --fresh boot x
@@ -488,6 +499,13 @@ has '\] daemon: check: management pins there (VLAN 4009/fid 0, 1/fid 0)$' "$B"
 has '\] daemon: check: the ARP copy RG ACL is there$' "$B"
 c=$(grep -c 'daemon: check: the ARP copy RG ACL is there' "$B")
 if [ "$c" = 1 ]; then ok; else bad "ARP check noted $c times in 30 passes, want 1"; fi
+# the rate limit holds back lines, not checks: a repeated line says how
+# many checks ran since the last one (every 10 s, every 1 s here)
+: >"$B"
+ODI_DNOTE_QUIET_S=2 ODI_DAEMON_TICK_MS=100 "$ODI" daemon --passes 55 >"$T/out" 2>&1 </dev/null
+has '\] daemon: check: the ARP copy RG ACL is there$' "$B"
+has '\] daemon: check: the ARP copy RG ACL is there ([2-9] checks in [2-9] s since the last line)$' "$B"
+has '\] daemon: check: the management trap is there (or off) ([2-9] checks in [2-9] s since the last line)$' "$B"
 # what the daemon did
 FAKE_ARP_GONE=1 "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
 has '\] daemon: the ARP copy RG ACL was gone; added again$' "$B"
@@ -552,11 +570,13 @@ echo "console=ttyS0 root=31:5" >"$R/proc/cmdline"
 boot
 run 0 init
 LB=$D/boot-$(cat "$T/run/debug-boot").log
-# ladder <passes> [VAR=value...]: odi daemon with the fake's settings
+# ladder <passes> [VAR=value...]: odi daemon with the fake's settings,
+# the ladder turned on (odi-debug/ladder)
 ladder() {
 	p=$1
 	shift
 	: >"$T/log"
+	: >"$D/ladder"
 	# a fresh fake switch: a run that ended with a step in place must
 	# not leave it to the next (the pins come back within a pass)
 	rm -f "$T/run/fake-switch"
@@ -675,14 +695,16 @@ has '^\[ *[0-9.]*\] ladder: no step restored management; each was undone$' "$LP"
 c=$(grep -c 'odi daemon: ladder: ' "$T/out")
 p=$(grep -c '\] ladder: ' "$LP")
 if [ "$c" -gt 8 ] && [ "$c" = "$p" ]; then ok; else bad "$p ladder lines in pon-<n>.log, $c in odi's log"; fi
-# odi-debug/no-ladder: off
-: >"$D/no-ladder"
-ladder 40 FAKE_MGMT=none FAKE_PON_AFTER=0
-has 'ladder: off (odi-debug/no-ladder)$' "$T/out"
+# off by default: without odi-debug/ladder it says so once and touches
+# nothing, not even with management lost
+rm -f "$D/ladder" "$T/run/fake-switch"
+: >"$T/log"
+FAKE_MGMT=none FAKE_PON_AFTER=0 timeout 120 "$ODI" daemon --passes 40 >"$T/out" 2>&1 </dev/null
+has 'ladder: off (no odi-debug/ladder)$' "$T/out"
 c=$(grep -c 'ladder: ' "$T/out")
-if [ "$c" = 1 ]; then ok; else bad "$c ladder lines with no-ladder, want 1"; fi
+if [ "$c" = 1 ]; then ok; else bad "$c ladder lines without odi-debug/ladder, want 1"; fi
 lacks '^switch ' "$T/log"
-rm -f "$D/no-ladder"
+lacks '^rg rtk_rg_aclFilterAndQos_add .*@c=000003e8 ' "$T/log"
 
 echo "debug.sh: $n checks, $fails failed"
 [ $fails -eq 0 ]
