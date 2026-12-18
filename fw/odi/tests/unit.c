@@ -896,6 +896,90 @@ static void test_rtdrv_rg(void)
 	CHECK(rgio.gets == 3 && rgio.sets == 0);
 }
 
+/* The management pins' calls (pin.h), against the librtk wrappers and
+ * diag's l2-table and acl commands (2IY3): rtdrv.c gives the addresses.
+ * Not yet seen on a stick: each table entry says unverified. */
+static void test_rtdrv_pin(void)
+{
+	static const enum rt_call calls[] = {
+		RT_L2_ADDR_ADD,   RT_ACL_FIELD_ADD,   RT_ACL_ENTRY_ADD,  RT_ACL_ENTRY_DEL,
+		RT_VLAN_PORT_SET, RT_PVID_SET,        RT_VLAN_EN_SET,    RT_ACL_ENTRY_GET,
+		RT_ACL_STATE_GET, RT_VLAN_ACCEPT_GET, RT_VLAN_IGRFLT_GET
+	};
+	struct rt_l2_ucast u = { 0 }, ud;
+	struct rt_acl_entry a = { 0 }, ad;
+	uint8_t b[RT_BUF_MAX];
+	unsigned k;
+
+	CHECK(rt_calls[RT_L2_ADDR_ADD].opt == 10837 && rt_calls[RT_L2_ADDR_ADD].len == 516 &&
+	      rt_calls[RT_L2_ADDR_ADD].dir == 's');
+	CHECK(rt_calls[RT_ACL_FIELD_ADD].opt == 10222 && rt_calls[RT_ACL_ENTRY_ADD].opt == 10223 &&
+	      rt_calls[RT_ACL_ENTRY_DEL].opt == 10224 && rt_calls[RT_ACL_ENTRY_GET].opt == 10221 &&
+	      rt_calls[RT_ACL_ENTRY_ADD].len == 500 && rt_calls[RT_ACL_ENTRY_GET].dir == 'g');
+	for (k = 0; k < sizeof(calls) / sizeof(calls[0]); k++)
+		CHECK(!rt_calls[calls[k]].verified);
+
+	/* br0's MAC static on the CPU port in VLAN 66, by VLAN */
+	u.vid = 66;
+	memcpy(u.mac, "\x02\xaa\xbb\xcc\xdd\x01", 6);
+	u.fid = 2;
+	u.port = RT_PORT_CPU;
+	u.flags = RT_L2_STATIC | RT_L2_IVL;
+	memset(b, 0xee, sizeof(b));
+	rt_enc_l2_addr(b, RT_L2_ADDR_ADD, &u);
+	BUF_IS(b, RT_L2_ADDR_ADD, { 0x140, 66 }, { 0x144, 0x02aabbcc }, { 0x148, 0xdd010000 },
+	       { 0x14c, 2 }, { 0x154, 3 }, { 0x15c, 0x44 });
+	rt_put32(b + 0x16c, 37);
+	rt_dec_l2_addr(b, &ud);
+	CHECK(ud.vid == 66 && !memcmp(ud.mac, u.mac, 6) && ud.fid == 2 && ud.port == 3 &&
+	      ud.flags == 0x44 && ud.index == 37);
+
+	/* the ARP copy: ethertype 0x0806 from the LAN port, copied to the
+	 * CPU port, at index 63; the index and template are halfwords */
+	a.index = 63;
+	a.ports = 0x1;
+	a.fwd_en = 1;
+	a.fwd_act = RT_ACL_FWD_COPY;
+	a.fwd_ports = 0x8;
+	a.valid = 1;
+	a.ftype = RT_ACLF_ETHERTYPE;
+	a.fword = 0x0806;
+	a.fword_mask = 0xffff;
+	memset(b, 0xee, sizeof(b));
+	rt_enc_acl(b, RT_ACL_ENTRY_ADD, &a);
+	BUF_IS(b, RT_ACL_ENTRY_ADD, { 0x30, 63u << 16 }, { 0xb4, 1 }, { 0xc8, 1 }, { 0x104, 8 },
+	       { 0x12c, 1 }, { 0x130, 9 }, { 0x134, 0x0806 }, { 0x138, 0xffff });
+	rt_dec_acl(b, &ad);
+	CHECK(ad.index == 63 && ad.ports == 1 && ad.fwd_en == 1 && ad.fwd_act == 0 &&
+	      ad.fwd_ports == 8 && ad.valid == 1 && ad.tmpl == 0);
+	/* a DMAC field: the MAC @4, its mask @10 */
+	a.ftype = RT_ACLF_DMAC;
+	memcpy(a.fmac, u.mac, 6);
+	memset(a.fmac_mask, 0xff, 6);
+	a.tmpl = 2;
+	memset(b, 0xee, sizeof(b));
+	rt_enc_acl(b, RT_ACL_FIELD_ADD, &a);
+	BUF_IS(b, RT_ACL_FIELD_ADD, { 0x30, 63u << 16 }, { 0x78, 2u << 16 }, { 0xb4, 1 },
+	       { 0xc8, 1 }, { 0x104, 8 }, { 0x12c, 1 }, { 0x130, 1 }, { 0x134, 0x02aabbcc },
+	       { 0x138, 0xdd01ffff }, { 0x13c, 0xffffffff });
+	memset(b, 0xee, sizeof(b));
+	rt_enc_acl_get(b, 5);
+	BUF_IS(b, RT_ACL_ENTRY_GET, { 0x30, 5u << 16 });
+	memset(b, 0xee, sizeof(b));
+	rt_enc_acl_state_get(b, 3);
+	BUF_IS(b, RT_ACL_STATE_GET, { 0x15c, 3 });
+	rt_put32(b + 0x164, 1);
+	CHECK(rt_dec_acl_state(b) == 1);
+
+	/* each port's VLAN ingress */
+	memset(b, 0xee, sizeof(b));
+	rt_enc_vlan_port_word(b, RT_VLAN_ACCEPT_GET, 3);
+	BUF_IS(b, RT_VLAN_ACCEPT_GET, { 0x34, 3 });
+	rt_put32(b + 0x38, 2);
+	rt_put32(b + 0x2c, 1);
+	CHECK(rt_dec_vlan_accept(b) == 2 && rt_dec_vlan_igrflt(b) == 1);
+}
+
 static void test_rtdrv(void)
 {
 	uint8_t b[RT_BUF_MAX], en[RT_STORM_NTYPES];
@@ -1003,6 +1087,7 @@ static void test_rtdrv(void)
 	rt_enc_pon_led_set(b, 5);
 	BUF_IS(b, RT_PON_LED_SET, { 0, 5 });
 	test_rtdrv_rg();
+	test_rtdrv_pin();
 	memset(b, 0, sizeof(b));
 	rt_put32(b + 0x38, 3000);
 	rt_put32(b + 0x2c, 64);

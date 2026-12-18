@@ -55,6 +55,7 @@ const char *odi_path(int which)
 		[P_BOOTS] = "odi.boots",
 		[P_SAFE] = "safe-mode",
 		[P_RGLAN] = "rg-lan",
+		[P_ARPACL] = "arp-acl",
 	};
 	const char *dir;
 	int n;

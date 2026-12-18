@@ -13,6 +13,18 @@
 #                      30 s into fast-<n>.log (counters, LAN and CPU MIB
 #                      counters, the daemon's management-trap lines, what
 #                      changed, /proc/omci, new kernel lines);
+#                    - on each change to O5, the O5 capture into
+#                      pon-<n>.log: the whole state (odi debug-probe pon:
+#                      switch VLANs, PVIDs, ingress filtering, ACLs,
+#                      meters and storm control, RG's VLANs, interfaces,
+#                      ACLs, meters and storm control, br0's MAC in the
+#                      L2 table and odi's management pins; brctl
+#                      showmacs br0; eth0, eth0.2 and br0's MAC, flags
+#                      and counters; ARP) at once, 10 s and 30 s later,
+#                      and one line of counters every 1 s for 20 s (odi
+#                      debug-probe counters: eth0.2 and br0 rx/tx, the
+#                      LAN and CPU ports' in/out/drops, ICMP echoes in
+#                      and replies out);
 #                    - outside fast windows, a snapshot into snap-<n>.log
 #                      every 10 s for 180 s, then every 60 s: interface
 #                      counters, the watchdog, memory totals, pids, the
@@ -35,10 +47,11 @@
 #                    saying it starts, then exec
 #
 # Every append goes through `odi debug-log`, which fsyncs it and keeps
-# the caps (64 KiB in all; per boot 16 KiB each of boot log, regular
-# snapshots, fast ones and snapshots after the host link: fw/odi/src/dbg.h;
-# the boot log's and link-<n>.log's room is kept from the others) and the
-# 64 KiB free-space margin. The DEBUG_* variables below exist for the host test
+# the caps (88 KiB in all; per boot 16 KiB each of boot log, regular
+# snapshots and snapshots after the host link, 8 KiB of fast ones and
+# 20 KiB of O5 capture: fw/odi/src/dbg.h; the boot log's, link-<n>.log's
+# and pon-<n>.log's room is kept from the others) and the 64 KiB
+# free-space margin. The DEBUG_* variables below exist for the host test
 # (fw/scripts/test-debug.sh).
 export PATH="${DEBUG_PATH:-/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts}"
 ODI=${ODI:-/bin/odi}
@@ -54,6 +67,8 @@ SLOW=${DEBUG_SLOW:-60}
 END=${DEBUG_END:-1800}
 TICK=${DEBUG_TICK:-1}         # s between GPON state reads
 WINDOW=${DEBUG_WINDOW:-30}    # s of 1 s snapshots after an O-state change
+PON_COUNT=${DEBUG_PON_COUNT:-20} # s of 1 s counters after a change to O5
+PON_DUMPS="0 10 30"           # s after a change to O5: the whole state
 OMCI="devMode wanInfo veip l2 uniQos macFilter"
 SNMP="Ip:InReceives Ip:InHdrErrors Ip:InAddrErrors Ip:InDiscards Ip:InDelivers \
 Ip:OutRequests Icmp:InMsgs Icmp:InEchos Icmp:OutMsgs Icmp:OutEchoReps Udp:InDatagrams \
@@ -74,9 +89,11 @@ free_kb() {
 # whole file's size to spare: gzip writes the .gz before it deletes the
 # original.
 compress_old() { # <this boot>
-	for f in "$D"/boot-*.log "$D"/snap-*.log "$D"/fast-*.log "$D"/link-*.log; do
+	for f in "$D"/boot-*.log "$D"/snap-*.log "$D"/fast-*.log "$D"/link-*.log "$D"/pon-*.log; do
 		[ -f "$f" ] || continue
-		case ${f##*/} in "boot-$1.log" | "snap-$1.log" | "fast-$1.log" | "link-$1.log") continue ;; esac
+		case ${f##*/} in
+		"boot-$1.log" | "snap-$1.log" | "fast-$1.log" | "link-$1.log" | "pon-$1.log") continue ;;
+		esac
 		kb=$(( ($(wc -c < "$f") + 1023) / 1024 ))
 		if [ "$(free_kb)" -lt $((MARGIN_KB + kb)) ]; then
 			note "debug.sh: ${f##*/} not gzipped: not enough free space"
@@ -321,6 +338,35 @@ fast() { # <uptime> <s since the change> <pon state line>
 	kmsg_new 0
 }
 
+# The O5 capture's state dump, into pon-<n>.log.
+pondump() { # <uptime> <s since O5> <pon state line>
+	echo "== [$1] pon dump +$2 s"
+	echo "$3"
+	"$ODI" debug-probe pon 2>&1
+	echo "-- brctl showmacs br0:"
+	brctl showmacs br0 2>&1
+	netpath
+	sed 1d "$P/net/arp" 2>/dev/null | sed 's/^/arp /'
+}
+
+# The O5 capture, each 1 s tick: the counters for PON_COUNT s, the dumps
+# when due. pon_at is when O5 came (empty: no capture running), pon_due
+# the dumps still to come.
+ponwork() { # <uptime> <s> <pon state line>
+	k=$(($2 - pon_at))
+	if [ "$k" -le "$PON_COUNT" ]; then
+		echo "[$1] +$k $("$ODI" debug-probe counters 2>&1)" |
+			"$ODI" debug-log pon > /dev/null 2>&1
+	fi
+	d=${pon_due%% *}
+	if [ -n "$d" ] && [ "$k" -ge "$d" ]; then
+		pondump "$1" "$k" "$3" > "$TMPF.pon" 2>&1
+		"$ODI" debug-log pon < "$TMPF.pon" > /dev/null 2>&1
+		case $pon_due in *' '*) pon_due=${pon_due#* } ;; *) pon_due='' ;; esac
+	fi
+	if [ -z "$pon_due" ] && [ "$k" -ge "$PON_COUNT" ]; then pon_at=''; fi
+}
+
 snap() {
 	i=0
 	while [ ! -s "$RUN/debug-boot" ]; do
@@ -333,7 +379,7 @@ snap() {
 	note "debug.sh: snapshots start (boot $n)"
 	compress_old "$n"
 	rm -f "$TMPF".*
-	first=1 prev='' next=0 from=0 until=-1 link=0
+	first=1 prev='' next=0 from=0 until=-1 link=0 pon_at='' pon_due=''
 	while :; do
 		t=$(up)
 		s=${t%.*}
@@ -351,7 +397,12 @@ snap() {
 			note "pon: $prev -> $o: $st; 1 s snapshots for $WINDOW s"
 			from=$s until=$((s + WINDOW))
 		fi
+		if [ "$o" = O5 ] && [ "$o" != "$prev" ]; then
+			note "debug.sh: O5: the whole state into pon-$n.log now, 10 s and 30 s later, counters every 1 s for $PON_COUNT s"
+			pon_at=$s pon_due=$PON_DUMPS
+		fi
 		prev=$o
+		[ -z "$pon_at" ] || ponwork "$t" "$s" "$st"
 		if [ "$s" -le "$until" ]; then
 			fast "$t" $((s - from)) "$st" > "$TMPF.out" 2>&1
 			"$ODI" debug-log fast < "$TMPF.out" > /dev/null 2>&1

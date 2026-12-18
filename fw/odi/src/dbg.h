@@ -6,12 +6,14 @@
  *
  * Everything goes to <config dir>/odi-debug/ (/var/config/odi-debug on
  * the stick: the config partition both banks mount, so stock can read it
- * after a rollback). Each boot gets a number n (odi-debug/seq) and four
+ * after a rollback). Each boot gets a number n (odi-debug/seq) and five
  * files, boot-<n>.log (odi init's output, rcS and inittab stages, PON
- * state changes, reboot reasons), snap-<n>.log (the snapshots
- * /etc/odi/debug.sh takes at its regular pace), fast-<n>.log (its 1 s
- * snapshots after a PON state change) and link-<n>.log (its regular
- * snapshots once the host link is up, with the kernel's network path).
+ * state changes, the daemon's checks after O5, reboot reasons),
+ * snap-<n>.log (the snapshots /etc/odi/debug.sh takes at its regular
+ * pace), fast-<n>.log (its 1 s snapshots after a PON state change),
+ * link-<n>.log (its regular snapshots once the host link is up, with the
+ * kernel's network path) and pon-<n>.log (from the first O5 on: the
+ * whole state at O5, 10 s and 30 s later, and 1 s counters for 20 s).
  * Every append is fsynced and stays inside the caps below; nothing is
  * written once the partition would have less than DBG_FREE_MIN free.
  *
@@ -27,25 +29,33 @@
 #include <stddef.h>
 
 #define DBG_DIR "odi-debug"
-#define DBG_TOTAL_MAX 65536u /* everything under odi-debug */
+#define DBG_TOTAL_MAX 90112u /* everything under odi-debug: 88 KiB */
 #define DBG_FREE_MIN 65536u  /* free space the partition always keeps */
 /* boot-<n>.log holds odi init, the PON state changes, the daemon's host
  * SerDes search and the reboot reason: what it may still grow by under
  * its cap is kept free of snapshots (dbg_append), so they cannot starve
- * it. A fast window (1 s snapshots, 30 s) is about 16 KiB. */
+ * it. */
 #define DBG_BOOT_MAX 16384u /* one boot's boot-<n>.log */
 #define DBG_SNAP_MAX 16384u /* one boot's snap-<n>.log (every 10 s, then 60 s) */
-#define DBG_FAST_MAX 16384u /* one boot's fast-<n>.log (1 s after an O-state change) */
+/* one boot's fast-<n>.log (1 s after an O-state change): the windows
+ * of the boot's first O-state changes; O5's is pon-<n>.log's */
+#define DBG_FAST_MAX 8192u
 /* link-<n>.log holds the snapshots after the host link came up: like the
  * boot log's, what it may still grow by under its cap is kept free of
  * snap and fast appends, so the snapshots before the link (and the fast
  * windows) are the ones refused when the total runs short. */
 #define DBG_LINK_MAX 16384u /* one boot's link-<n>.log */
+/* pon-<n>.log holds the O5 capture (debug.sh: three state dumps and
+ * 20 s of 1 s counters from the first O5). Nothing writes it before
+ * then, and what it may still grow by is kept free of every other
+ * file's appends, the boot log's too, and it keeps none of theirs:
+ * however full the total is when O5 comes, the capture still lands. */
+#define DBG_PON_MAX 20480u
 #define DBG_RING 4           /* boots kept, this one included */
 #define DBG_RESERVE 160u     /* room kept in each cap for the "cap reached" line */
 #define DBG_PENDING_MAX 2048u /* boot lines held in RAM before dbg_open() */
 
-enum { DBG_BOOT, DBG_SNAP, DBG_FAST, DBG_LINK };
+enum { DBG_BOOT, DBG_SNAP, DBG_FAST, DBG_LINK, DBG_PON };
 
 /* After the config partition mounted: number this boot, drop the boots
  * that fall out of the ring, and write the lines odi init printed before
@@ -78,16 +88,24 @@ int dbg_append(int kind, const char *data, size_t len);
 /* odi-debug/skip-rg exists: odi init leaves pf_rg.ko and /proc/rg alone. */
 int dbg_skip_rg(void);
 
-/* `odi debug-probe state|switch`: read-only RTDRV gets for debug.sh.
+/* `odi debug-probe state|switch|pon|counters`: read-only RTDRV gets
+ * for debug.sh.
  * state: two lines, "pon O<n> sd=.. sync=.. alarms=.. rx=..dBm" and
  * "host up|down (<what the reads saw>)" (rt_host_link, the trial
  * guard's check).
  * switch: storm control (global enables, per port type enable/meter),
  * the meters those use, and the port MIB counters of the LAN, PON and
- * CPU ports. */
+ * CPU ports.
+ * pon: the O5 capture's state dump: switch plus each port's VLAN ingress
+ * (accepted frames, filtering) and ACL state, the whole VLAN table of
+ * the switch and of RG as ranges of equal VLANs, every switch and RG
+ * share meter, and the switch ACL entries in use.
+ * counters: one line, the O5 capture's 1 s counters (eth0.2 and br0
+ * rx/tx, the LAN and CPU ports' in/out/drops, ICMP echoes in and
+ * replies out). */
 int cmd_debug_probe(int argc, char **argv);
 
-/* `odi debug-log boot|snap|fast|link [text...]`: the text, or stdin (at most 8 KiB),
+/* `odi debug-log boot|snap|fast|link|pon [text...]`: the text, or stdin (at most 16 KiB),
  * appended; boot lines get the uptime in front. Before odi init has
  * decided, boot lines go to debug-pending. 0, 1 when there is no log
  * this boot (or a snapshot before odi init decided), 2 on bad usage. */

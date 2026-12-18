@@ -415,6 +415,64 @@ has "^$a @4=00000081 @c=000001f4 @10=00000001 @68=000000e0 @6c=4c867001 @118=000
 FAKE_RG_ACL_GONE=1 run 0 daemon --passes 60
 if [ "$(grep -c '^rg rtk_rg_aclFilterAndQos_add' "$T/log")" = 3 ]; then ok; else bad "want 3 trap re-adds"; fi
 has 'management trap did not stay after 3 tries; no longer checked' "$T/out"
+
+# -- the management pins (pin.h): odi init puts br0's MAC static on the
+# CPU port (3) in VLAN 4009 and the LAN port's PVID, by VLAN (IVL, flags
+# 0x44) and by its FID (0x4, one for both here: FID 0), and an ARP copy
+# ACL (ethertype 0x0806 from the LAN port, copied to the CPU) at the
+# highest free index
+reboot
+run 0 init
+has "odi init:   management pin: br0's MAC static on the CPU port in VLAN 4009/fid 0, 1/fid 0$" "$T/out"
+has 'odi init:   ARP copy: ARP from the LAN port copied to the CPU (switch ACL)' "$T/out"
+has '^l2 add vid 4009 fid 0 port 3 flags 0x44$' "$T/log"
+has '^l2 add vid 4009 fid 0 port 3 flags 0x4$' "$T/log"
+has '^l2 add vid 1 fid 0 port 3 flags 0x44$' "$T/log"
+if [ "$(grep -c '^l2 add ' "$T/log")" = 3 ]; then ok; else bad "want 3 L2 adds (the FID entry once)"; fi
+has '^acl field type 9 word 0x806$' "$T/log"
+has '^acl add 63 template 0 ports 0x1 act 0 to 0x8 valid 1$' "$T/log"
+has '^63$' "$T/run/arp-acl"
+has 'done, 0 failures' "$T/out"
+# odi show and odi probe show them
+run 0 show status
+has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy ACL 63 ok (unverified)$' "$T/out"
+run 0 probe
+has '^pin l2 vlan 4009 ivl 4009: ok (port=3 flags=0x44 index=' "$T/out"
+has '^pin l2 vlan 1 fid 0: ok (port=3 flags=0x4 index=' "$T/out"
+has '^pin arp acl 63: ok (valid=1 ports=0x1 act=0 to=0x8)$' "$T/out"
+# the daemon: all there, nothing added
+: >"$T/log"
+run 0 daemon --passes 10
+lacks '^l2 add\|^acl ' "$T/log"
+lacks 'management pin' "$T/out"
+# OMCI moves the LAN port's PVID while the daemon runs: pinned there
+# within 2 s
+: >"$T/log"
+ODI_DAEMON_TICK_MS=20 "$ODI" daemon --passes 150 >"$T/out" 2>&1 </dev/null &
+dpid=$!
+i=0
+while ! grep -q 'odi daemon: started' "$T/out" 2>/dev/null && [ $i -lt 100 ]; do
+	sleep 0.05
+	i=$((i + 1))
+done
+sleep 0.3
+mkdir -p "$R/fake" && echo 66 >"$R/fake/lan_pvid"
+wait $dpid
+has "odi daemon: the LAN port's PVID changed 1 -> 66 (OMCI?): pinning br0's MAC there" "$T/out"
+has '^l2 add vid 66 fid 0 port 3 flags 0x44$' "$T/log"
+has 'management pin: 1 L2 entry for br0.s MAC added (VLAN 4009/fid 0, 66/fid 0)' "$T/out"
+run 0 show status
+has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy ACL 63 ok' "$T/out"
+# the entries and the ACL gone: added again within 10 s
+: >"$T/log"
+FAKE_PIN_GONE=1 FAKE_ACL_GONE=1 run 0 daemon --passes 10
+has '^l2 add vid 4009 fid 0 port 3 flags 0x44$' "$T/log"
+has '^l2 add vid 66 fid 0 port 3 flags 0x44$' "$T/log"
+has '^acl add 63 template 0 ports 0x1 ' "$T/log"
+has 'the ARP copy ACL was gone; added again' "$T/out"
+FAKE_PIN_GONE=1 FAKE_ACL_GONE=1 run 0 show status
+has '^mgmt pins   L2 0 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy ACL 63 gone' "$T/out"
+rm -f "$R/fake/lan_pvid"
 # signal without sync: CDR reset every 2 s, logged once per episode
 FAKE_NOSYNC=1 run 0 daemon --passes 4
 has 'resetting the SerDes CDR' "$T/out"

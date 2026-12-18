@@ -10,6 +10,7 @@
 #include "confirm.h"
 #include "dns.h"
 #include "omci.h"
+#include "pin.h"
 #include "util.h"
 
 #define UNV(c) (rt_calls[c].verified ? "" : "  [unverified]")
@@ -303,6 +304,7 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 	else
 		fprintf(out, " on br0\n");
 	mac_table_line(h, out);
+	pin_summary(h, out);
 	pid = h->find_pid(h->ctx, "omci_app");
 	if (pid)
 		fprintf(out, "%-12srunning (pid %d)\n", "omci_app", pid);
@@ -888,6 +890,33 @@ static void rg_acls(const struct hw_ro *h, FILE *out)
 		fprintf(out, "rg-acl none (%s)\n", rc ? rterr(rc) : "-");
 }
 
+/* Each port's VLAN ingress (accepted frame types, ingress filtering)
+ * and whether its switch ACLs apply. */
+static void ports_ingress(const struct hw_ro *h, FILE *out)
+{
+	static const struct {
+		int port;
+		const char *name;
+	} pt[] = { { RT_PORT_LAN, "lan" }, { 1, "p1" }, { RT_PORT_PON, "pon" }, { RT_PORT_CPU, "cpu" } };
+	uint8_t b[RT_BUF_MAX];
+	char s[16];
+	unsigned p;
+	int rc;
+
+	for (p = 0; p < sizeof(pt) / sizeof(pt[0]); p++) {
+		rt_enc_vlan_port_word(b, RT_VLAN_ACCEPT_GET, pt[p].port);
+		rc = rt_do_get(&h->rt, RT_VLAN_ACCEPT_GET, b);
+		fprintf(out, "port %s accept=%s", pt[p].name,
+			u32s(rc, rt_dec_vlan_accept(b), s, sizeof(s)));
+		rt_enc_vlan_port_word(b, RT_VLAN_IGRFLT_GET, pt[p].port);
+		rc = rt_do_get(&h->rt, RT_VLAN_IGRFLT_GET, b);
+		fprintf(out, " igr-filter=%s", u32s(rc, rt_dec_vlan_igrflt(b), s, sizeof(s)));
+		rt_enc_acl_state_get(b, pt[p].port);
+		rc = rt_do_get(&h->rt, RT_ACL_STATE_GET, b);
+		fprintf(out, " acl=%s\n", u32s(rc, rt_dec_acl_state(b), s, sizeof(s)));
+	}
+}
+
 void probe_bridge(const struct hw_ro *h, FILE *out)
 {
 	static const int ports[] = { RT_PORT_LAN, RT_PORT_CPU };
@@ -947,8 +976,11 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 				fprintf(out, "l2 br0 vid %u: miss (%s)\n", vid, rterr(rc));
 			else
 				/* no checksum: the entry's age would change it */
-				fprintf(out, "l2 br0 vid %u: fid=%u flags=0x%x index=%u\n", vid,
-					rt_be32(b + 0x150), rt_be32(b + 0x15c), rt_be32(b + 0x16c));
+				fprintf(out, "l2 br0 vid %u: fid=%u port=%u flags=0x%x index=%u\n",
+					vid, rt_be32(b + RT_L2_UCAST + 0xc),
+					rt_be32(b + RT_L2_UCAST + 0x14),
+					rt_be32(b + RT_L2_UCAST + 0x1c),
+					rt_be32(b + RT_L2_UCAST + 0x2c));
 		}
 	}
 	/* RG storm control, then the share meters it names */
@@ -980,6 +1012,7 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 			u32s(r2, rt_be32(b + 8), s[1], sizeof(s[1])));
 	}
 	rg_acls(h, out);
+	ports_ingress(h, out);
 	/* the RG interfaces as LAN interfaces (#50's decoders) */
 	{
 		int32_t idx = 0, got;
@@ -1006,4 +1039,5 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 		if (!n)
 			fprintf(out, "rg-intf none (%s)\n", rc ? rterr(rc) : "-");
 	}
+	pin_status(h, out);
 }

@@ -76,6 +76,11 @@ enum rt_call {
 	RT_L2_ADDR_GET,
 	RT_RG_STORM_FIND,
 	RT_RG_METER_GET,
+	/* the O5 capture and the management pins (pin.h) */
+	RT_VLAN_ACCEPT_GET,
+	RT_VLAN_IGRFLT_GET,
+	RT_ACL_ENTRY_GET,
+	RT_ACL_STATE_GET,
 	/* sets */
 	RT_CDR_RESET,
 	RT_STAT_RESET,
@@ -98,6 +103,14 @@ enum rt_call {
 	RT_L2_LMISS_SET,
 	RT_PON_LED_SET,
 	RT_REG_SET,
+	/* the management pins (pin.h) and the debug image's ladder */
+	RT_L2_ADDR_ADD,
+	RT_ACL_FIELD_ADD,
+	RT_ACL_ENTRY_ADD,
+	RT_ACL_ENTRY_DEL,
+	RT_VLAN_PORT_SET,
+	RT_PVID_SET,
+	RT_VLAN_EN_SET,
 	/* RG calls that change state. librtk issues every rtk_rg_* call as
 	 * a getsockopt, so these are 'r': rt_do_rg() makes them through the
 	 * read-write transport, and rt_do_get() refuses them, so `odi
@@ -346,6 +359,64 @@ void rt_enc_rg_acl_find(uint8_t *buf, int32_t idx);
 void rt_dec_rg_acl(const uint8_t *buf, struct rt_rg_acl *a);
 int32_t rt_dec_rg_acl_idx(const uint8_t *buf);
 void rt_enc_rg_meter(uint8_t *buf, uint32_t idx, uint32_t rate, uint32_t ifg);
+
+/* VLANs (switch). rtk_vlan_port_get answers member @0x10 and untag
+ * @0x14, but rtk_vlan_port_set takes them @0x18 and @0x1c: each as
+ * its librtk wrapper has it. */
+/* portAcceptFrameType_get and portIgrFilterEnable_get: port @0x34 */
+void rt_enc_vlan_port_word(uint8_t *buf, enum rt_call c, int port);
+uint32_t rt_dec_vlan_accept(const uint8_t *buf); /* @0x38 */
+uint32_t rt_dec_vlan_igrflt(const uint8_t *buf); /* @0x2c */
+
+/* rtk_l2_ucastAddr_t, 52 bytes at @0x140 of the rtk_l2_addr_get/_add
+ * buffer (diag's `l2-table add mac-ucast` handlers). */
+#define RT_L2_UCAST 0x140
+#define RT_L2_STATIC 0x4u /* `... static state enable` */
+#define RT_L2_IVL 0x40u   /* look up by VLAN, not by FID */
+struct rt_l2_ucast {
+	uint32_t vid;      /* @0x0 */
+	uint8_t mac[6];    /* @0x4 */
+	uint32_t fid;      /* @0xc */
+	uint32_t efid;     /* @0x10 */
+	uint32_t port;     /* @0x14 */
+	uint32_t flags;    /* @0x1c */
+	uint32_t index;    /* @0x2c, out */
+};
+void rt_enc_l2_addr(uint8_t *buf, enum rt_call c, const struct rt_l2_ucast *u);
+void rt_dec_l2_addr(const uint8_t *buf, struct rt_l2_ucast *u);
+
+/* The switch's own ingress ACL (rtk_acl_igrRuleEntry_*): a 500-byte
+ * buffer with rtk_acl_ingress_entry_t (256 bytes) @0x30 and one
+ * rtk_acl_field_t (40 bytes) @0x130. librtk sends each field of the
+ * entry's list with RT_ACL_FIELD_ADD, then the entry with
+ * RT_ACL_ENTRY_ADD, the same buffer each time, the entry's field
+ * pointer zeroed. Offsets in the entry from diag's `acl set ...`
+ * handlers and the 2C3 pf_rtk.ko's omci_copyArpToCpu. */
+#define RT_ACL_ENTRY 0x30
+#define RT_ACL_FIELD 0x130
+#define RT_ACL_MAX 128 /* indices a walk tries */
+enum { RT_ACLF_DMAC = 1, RT_ACLF_ETHERTYPE = 9 };
+/* forward action: 0 copy to the port mask (diag's copy-to-cpu), 3 trap */
+enum { RT_ACL_FWD_COPY = 0, RT_ACL_FWD_TRAP = 3 };
+struct rt_acl_entry {
+	uint32_t index;     /* u16 @0x0 */
+	uint32_t tmpl;      /* u16 @0x48 */
+	uint32_t ports;     /* activePorts @0x84 */
+	uint32_t fwd_en;    /* enableAct[forward] @0x98 */
+	uint32_t fwd_act;   /* @0xd0 */
+	uint32_t fwd_ports; /* @0xd4 */
+	uint32_t valid;     /* @0xfc */
+	/* the one field: its type, and a MAC (value, mask) or a word
+	 * (ethertype: value @4, mask @8) */
+	uint32_t ftype;
+	uint8_t fmac[6], fmac_mask[6];
+	uint32_t fword, fword_mask;
+};
+void rt_enc_acl(uint8_t *buf, enum rt_call c, const struct rt_acl_entry *a);
+void rt_dec_acl(const uint8_t *buf, struct rt_acl_entry *a);
+void rt_enc_acl_get(uint8_t *buf, uint32_t index);
+void rt_enc_acl_state_get(uint8_t *buf, int port); /* port @0x15c */
+uint32_t rt_dec_acl_state(const uint8_t *buf);     /* @0x164 */
 
 /* Decoders. */
 uint32_t rt_dec_pon_status(const uint8_t *buf);
