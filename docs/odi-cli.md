@@ -81,7 +81,7 @@ All `show` commands are read-only, except `counters --clear`.
 | `omci_app` | `running (pid N)` or `not running` |
 | `banks` | U-Boot bank variables |
 | `confirm` | only while an `apply --confirm` waits: `armed` or `trial boot`, seconds left |
-| `reboot` | only when keys wait for a reboot: `needed for: <keys>` |
+| `reboot` | only when a reboot changes something: `needed for: <keys>`, the reboot keys whose `odi.toml` value differs from what this boot runs (none in safe mode) |
 
 Abridged example:
 
@@ -118,8 +118,8 @@ running     bank 0 (mtd4 kernel, mtd5 rootfs)
 
 ### odi show identity
 
-The `[identity]` keys as applied (secrets masked), then the serial the PON MAC
-actually sends:
+The `[identity]` keys as this boot runs them (secrets masked; an applied change
+waits for the reboot), then the serial the PON MAC actually sends:
 
 ```
 gpon_sn                       "ABCDxxxxxxxx"
@@ -145,8 +145,8 @@ bytes in brackets).
 
 ### odi show omci
 
-`omci_app`'s state and the command line odi builds for it from the applied
-config, secrets as `***`; the `omci_custom_opt.conf` features; the number of
+`omci_app`'s state and the command line odi builds for it from the config this
+boot runs (as a restart by `odi daemon` would start it), secrets as `***`; the `omci_custom_opt.conf` features; the number of
 `omci.mib_cfg` lines; the `flash` answers for queues, port remapping and fake
 ok.
 
@@ -227,8 +227,9 @@ while being read are reported on stderr. Remote syslog and its format:
 ## Config
 
 The config has three copies ([odi-toml.md, Files](odi-toml.md#files)):
-**pending** (your edits), **applied** (what runs) and **startup**
-(`/var/config/odi.toml`, read at boot).
+**pending** (your edits), **applied** (what was applied) and **startup**
+(`/var/config/odi.toml`, read at boot). What runs is the applied config, except
+that reboot keys keep the values this boot started with until the next boot.
 
 ### Workflow
 
@@ -249,12 +250,14 @@ it per key):
 | Class | `config apply` does | Keys |
 |---|---|---|
 | `live` | applies it to the running stick at once; daemon keys on the daemon's next pass (1 s) | `[management]`, `[switch]`, `[pon]`, `[snmp]`, `[log]`, `[ntp]`, `[metrics]`, `host.speed`, `host.duplex`, `host.flow_control`, `ssh.authorized_keys` |
-| `reboot` | writes it to the startup config at once (and `omci_app`'s files for OMCI keys), adds it to `/var/run/odi/reboot-required`; used from the next boot | `[identity]`, `[omci]` (including `omci.debug`), `[vlan]`, `host.sds_mode`, `ssh.port`, `[system]` |
+| `reboot` | writes that key into the startup config at once (no other key); used from the next boot. Until then everything runs on the boot's value: `omci_app` (also when `odi daemon` restarts it), the `flash` shim, `odi sshd`, `show` | `[identity]`, `[omci]` (including `omci.debug`), `[vlan]`, `host.sds_mode`, `ssh.port`, `[system]` |
 | `+ confirm` | refused without `--confirm <time>`: the change can cut off management | `identity.mac`, `identity.mac_key`, `host.*`, `management.address`, `management.vlan`, `management.extra_addresses`, `ssh.*`, `switch.learning_limit`, `switch.learning_limit_action` |
 
 `odi config apply` never restarts `omci_app`: as on the stock base,
 `omci_app` reads its settings at boot. Keys waiting for a reboot show in
-`odi show status` (`reboot` line) and at the end of `odi config diff`.
+`odi show status` (`reboot` line) and at the end of `odi config diff`: the
+reboot keys whose `odi.toml` value differs from what this boot runs, so a key
+set back to its running value drops off the list.
 
 Values are shown as TOML values, as in `odi.toml`.
 
@@ -320,7 +323,8 @@ odi config apply [--confirm <time>]
 ```
 
 Takes the pending config to applied: validates it, runs each changed key's
-backend, writes `applied.toml`, and for reboot keys `odi.toml` too. Then
+backend, writes `applied.toml`, and writes the changed reboot keys into
+`odi.toml` (only those: live changes stay unsaved until `config save`). Then
 deletes `pending.toml`.
 
 ```
@@ -348,9 +352,12 @@ must be 0 otherwise; `identity.mac` and `identity.mac_key` are both `auto` or
 both set; `snmp.enable` needs `snmp.community`; `management.gateway` must be on
 `management.address`'s subnet; `log.ring_kb` is 4, 8, 16, 32 or 64.
 
-If a backend fails: without `--confirm` the steps that worked stay, the
-pending config is kept, exit 1 (fix and apply again); with `--confirm` it
-rolls back at once.
+If a backend fails, the apply is undone: the steps that worked go back
+through the same backends (`rolling back N keys`), `applied.toml` and
+`odi.toml` stay as they were, and exit 1. Without `--confirm` the pending
+config is kept (fix it and apply again); with `--confirm` this is the
+confirm's rollback. A step that fails again on the way back is reported
+(`rolling back: N steps failed too`).
 
 `odi config apply` with no pending file prints `nothing to apply (no pending
 changes)`; with a pending file equal to applied, `no changes`.
@@ -372,9 +379,9 @@ confirmed
 
 | Step | Live keys | Reboot keys |
 |---|---|---|
-| `apply --confirm` | saves applied as the rollback point, applies, starts the timer | also saves `odi.toml` and the reboot list, writes the new `odi.toml`, and `/var/config/odi.confirm` |
+| `apply --confirm` | saves applied as the rollback point, applies, starts the timer | also saves `odi.toml` (as `odi.toml.prev`; none if there was no `odi.toml`), writes the new `odi.toml`, and `/var/config/odi.confirm` |
 | `confirm` in time | rollback point dropped | the same |
-| `rollback`, or the time runs out | the old applied config goes back through the same backends | also the old `odi.toml` and reboot list |
+| `rollback`, or the time runs out | the old applied config goes back through the same backends | also the old `odi.toml` (or none, as before) |
 | reboot before confirming | nothing to undo (the reboot did) | the next boot is the **trial**: the timer restarts from boot; `odi config confirm` keeps it, otherwise the old `odi.toml` comes back and the stick reboots. A second boot without a confirm also restores it |
 
 During a trial after an `identity.mac` change, `omci_app` missing at three
@@ -399,9 +406,8 @@ unchanged: `startup config already up to date`). Pending edits are not saved
 is not mounted. In safe mode it writes the pending edits to `odi.toml` instead
 ([safe mode](#system-safe-mode)).
 
-An apply that changes reboot keys already wrote the whole applied config to
-`odi.toml`, live keys included; after one that changes only live keys, `save`
-makes them stick across a reboot.
+An apply writes only its reboot keys to `odi.toml`; live changes stick across
+a reboot only once saved.
 
 ### config show
 
@@ -440,8 +446,9 @@ management.address                       live          confirm default "192.168.
 ### config boot, config tick
 
 Internal. `odi init` runs the boot step (a pending confirm across the reboot:
-start the trial, or restore the old `odi.toml`); `tick` checks a pending
-confirm's deadline once (the timer, `odi daemon`). Exit 1 on failure.
+start the trial, or restore the old `odi.toml` and boot on with it); `tick`
+checks a pending confirm's deadline once (the timer, `odi daemon`). Exit 0 when
+done, 1 when a step failed (a restore, or the reboot a rollback asks for).
 
 ## import
 
@@ -630,7 +637,7 @@ Run by the image's `rcS` and `inittab`, not by hand.
 | Command | Does |
 |---|---|
 | `odi init` | the boot sequence: config partition, first-boot import, a pending confirm, management, OMCI files, `omci_app`, SSH keys. One `odi init: <step>` line per step, ending `odi init: done, N failures`; kept in `/var/log/odi-init.log`. Exit 0 when nothing failed, else 1 |
-| `odi daemon [--foreground] [--passes N]` | the resident daemon: log ring and remote syslog, NTP, DNS, SNMP, `/metrics`, the host SerDes search, `omci_app` supervision, confirm deadlines, re-asserting enforced switch settings. Refuses to start while another runs. `--foreground` also prints its lines on stderr; `--passes N` runs N passes and exits (tests) |
+| `odi daemon [--foreground] [--passes N]` | the resident daemon: log ring and remote syslog, NTP, DNS, SNMP, `/metrics`, the host SerDes search, `omci_app` supervision (a restart runs it with this boot's reboot keys), confirm deadlines, re-asserting enforced switch settings. Refuses to start while another runs. `--foreground` also prints its lines on stderr; `--passes N` runs N passes and exits (tests) |
 | `odi sshd` | execs dropbear: key-only, port `ssh.port`, the host key in `/var/config` |
 | `odi clock save` | saves the time to `/var/config/odi.clock` (the stick has no RTC); `inittab`'s shutdown action |
 
@@ -642,10 +649,11 @@ Run by the image's `rcS` and `inittab`, not by hand.
 |---|---|
 | `nv setenv sw_active\|sw_commit\|sw_tryactive\|sw_commit_later ...` | refused (`nv: <var> is managed by odi; not changed`, exit 1), logged to the kernel log |
 | any other `nv ...` | passed to the stock `/bin/nv.real` |
-| `flash get <KEY>` | `KEY=value` from the applied config, for the keys `omci_app` reads; the vendor's failure line for any other key, exit 0 |
+| `flash get <KEY>` | `KEY=value` from the config this boot runs (an applied reboot key waits for the reboot), for the keys `omci_app` reads; the vendor's failure line for any other key, exit 0 |
 | `flash set <KEY> <value>` | kept in RAM until reboot and logged; never written to flash |
 | `flash all` | every key the shim answers |
 | `flash default ...` | refused, exit 1 |
+| anything else, or `set` without a valid key and value | usage on stderr, exit 2 |
 
 `odi flash ...` is the same as `flash ...`.
 

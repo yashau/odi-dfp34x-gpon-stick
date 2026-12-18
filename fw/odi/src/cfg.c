@@ -513,7 +513,7 @@ static size_t table_len(const char *path)
 size_t cfg_write(const struct cfg *c, char *buf, size_t cap)
 {
 	static const char hdr[] =
-	    "# odi configuration: change it with `odi set`, see docs/custom-firmware.md\n";
+	    "# odi configuration: change it with `odi set`, see docs/odi-toml.md\n";
 	int n = reg_nkeys + c->nunk, j, t;
 	size_t pos = toml_put_raw(buf, cap, 0, hdr, sizeof(hdr) - 1);
 
