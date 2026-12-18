@@ -892,7 +892,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	 * No userland binary reads it, so what the kernel does with it is
 	 * not in the dumps: written as stock leaves it. sfpapp, which stock
 	 * starts next, only handles in-band LOID and factory-reset commands
-	 * and stays out. */
+	 * and stays out; odi daemon takes its user app 5 (pass_sfp_app). */
 	fails += wproc(h, o, "/proc/lan_sds/sfp_app", "1");
 
 	/* RG and the OMCI driver, in stock's order: rc3's initRGapi

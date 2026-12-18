@@ -248,6 +248,29 @@ static void host_a0_lines(const struct hw_ro *h, int w, FILE *out)
 	}
 }
 
+/* odi daemon's hold on the kernel's user app 5 (daemon.c pass_sfp_app);
+ * nothing while the daemon has not run. */
+static void sfp_app_line(FILE *out)
+{
+	FILE *f = fopen(odi_path(P_SFPAPP), "r");
+	long long count = 0;
+	int last = -1, err = 0, ok;
+
+	if (!f)
+		return;
+	ok = fscanf(f, "%lld %d %d", &count, &last, &err) == 3;
+	fclose(f);
+	if (!ok)
+		fprintf(out, "%-12s(%s unreadable)\n", "sfp app", odi_path(P_SFPAPP));
+	else if (err)
+		fprintf(out, "%-12snot registered: %s\n", "sfp app", strerror(err));
+	else if (!count)
+		fprintf(out, "%-12sregistered, nothing from the kernel yet\n", "sfp app");
+	else
+		fprintf(out, "%-12s%lld message%s for stock sfpapp dropped (last command %d)\n",
+			"sfp app", count, count == 1 ? "" : "s", last);
+}
+
 static void banks_line(const struct hw_ro *h, FILE *out)
 {
 	static struct envpair ep;
@@ -402,6 +425,7 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 	l2_hint(buf, out);
 	fprintf(out, "%-12sattach: ", "ext-vlan");
 	ev_state(h, applied, out);
+	sfp_app_line(out);
 	pid = h->find_pid(h->ctx, "omci_app");
 	if (pid)
 		fprintf(out, "%-12srunning (pid %d)\n", "omci_app", pid);

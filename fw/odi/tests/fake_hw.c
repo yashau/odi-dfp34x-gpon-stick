@@ -421,8 +421,9 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_STAT_GET: {
 		/* the counters stock librtk's dal_rtl9602c_stat_port_get
 		 * answers RT_ERR_FAILED (1) for: the chip has none */
-		static const unsigned char none[] = { 4,  10, 12, 15, 16, 17, 23, 27, 28, 29, 30, 31,
-						      36, 37, 38, 39, 40, 41, 42, 54, 55, 56, 58 };
+		static const unsigned char none[] = { 4,  10, 12, 15, 16, 17, 23, 27,
+						      28, 29, 30, 31, 36, 37, 38, 39,
+						      40, 41, 42, 54, 55, 56, 58 };
 		uint64_t v = ((uint64_t)rt_be32(b) << 32) + 1000 * (uint64_t)rt_be32(b) +
 			     rt_be32(b + 0x20);
 		unsigned i;
@@ -1322,6 +1323,37 @@ static int fake_mgmt(void)
 	return 0;
 }
 
+/* The kernel's messages for user app 5: ODI_FAKE_ROOT/fake/sfp-app holds
+ * their first bytes as decimal words, each served once per process;
+ * "err" fails the registration. */
+static long fk_sfp_app_recv(void *ctx, unsigned char *buf, unsigned long cap)
+{
+	static unsigned served;
+	char b[256], *e;
+	const char *p;
+	long n = root_file("/fake/sfp-app", b, sizeof(b) - 1);
+	unsigned k = 0;
+
+	(void)ctx;
+	if (n <= 0)
+		return 0;
+	b[n] = 0;
+	if (!strncmp(b, "err", 3))
+		return -EPROTONOSUPPORT;
+	for (p = b;; p = e) {
+		unsigned long v = strtoul(p, &e, 10);
+
+		if (e == p)
+			return 0;
+		if (k++ == served) {
+			served++;
+			if (cap)
+				buf[0] = (unsigned char)v;
+			return 1;
+		}
+	}
+}
+
 static long fk_frame_recv(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap,
 			  int *host)
 {
@@ -1401,6 +1433,7 @@ struct hw *fake_hw(void)
 	h.clock_step = fk_clock_step;
 	h.clock_slew = fk_clock_slew;
 	h.frame_recv = fk_frame_recv;
+	h.sfp_app_recv = fk_sfp_app_recv;
 	return &h;
 }
 

@@ -671,8 +671,8 @@ static void probe_switch(const struct rtio *rt)
 	 * ifOutUcastPkts, ifOutMulticastPkts, ifOutBroadcastPkts,
 	 * ifOutDiscards, etherStatsDropEvents, dot1dTpPortInDiscards */
 	static const int mib[] = { 1, 2, 3, 7, 8, 9, 6, 26, 11 };
-	static const char *const mname[] = { "inU",  "inM",  "inB",  "outU",
-					     "outM", "outB", "outD", "drop", "tpD" };
+	static const char *const mname[] = { "inU",  "inM",  "inB",  "outU", "outM",
+					     "outB", "outD", "drop", "tpD" };
 	uint8_t b[RT_BUF_MAX], en[RT_STORM_NTYPES];
 	uint32_t used[3 * 4], rate, ifg;
 	unsigned nused = 0, p, t, k;

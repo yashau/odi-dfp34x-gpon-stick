@@ -484,10 +484,13 @@ In order:
    for `auto` that is 0, what stock `runlansds.sh` writes on the 2IY3 (its
    `LAN_SDS_MODE`), before `boa`'s search takes over (`odi daemon`). Then
    write 1 to `/proc/lan_sds/sfp_app`, as stock `runlansds.sh` does next;
-   don't start `sfpapp` (in-band LOID and factory-reset commands only). The
-   kernel's `send to user app (5) fail (-1)` lines come from this: user app 5
-   is `sfpapp` (`ptk_redirect_userApp_reg(sock, 5)`), so whatever the kernel
-   redirects to it is dropped; nothing else listens for it.
+   don't start `sfpapp` (in-band LOID and factory-reset commands only).
+   The kernel then redirects host commands to user app 5, which is `sfpapp`
+   (libpr `ptk_redirect_userApp_reg(sock, 5, 1600)` on a NETLINK protocol 2
+   socket; commands 1 set LOID, 2 `flash default cs`, 3 LOID auth status),
+   and with no one registered says `send to user app (5) fail (-1)` every
+   1.2 s. `odi daemon` registers as app 5 the same way and drops what
+   comes; `odi show status`'s `sfp app` line counts it.
 7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers stock 2IY3's version, `V1.1.4-250620`, a constant in `odi`,
@@ -2011,6 +2014,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | The management pins keep the stick reachable in bridge mode on a Calix line, and their RTDRV layouts ([Management pins](#management-pins)) | `odi probe`'s `pin` lines next to `diag l2-table get mac-ucast vid 4009 mac-address <br0's MAC>` and `diag rg get acl-filter entry <n>`; then a debug image's fibre trial with and without `odi-debug/no-l2pin` and `odi-debug/no-arp-copy`, the router's static ARP entry removed, the router's own ARP to the PON side watched |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
+| `odi daemon` holding user app 5 stops the kernel's `send to user app (5) fail (-1)` lines | `odi show status`'s `sfp app` line counting up; no such line in `odi log` |
 | `/proc/lan_sds/eeprom`'s format (`odi show optics` takes raw bytes or a hex dump) | `cat /proc/lan_sds/eeprom`; `odi show optics`' `vendor` and `part` match what the host reads (`DFP-34X-2IY3`) |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
 | `sfpapp` isn't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
