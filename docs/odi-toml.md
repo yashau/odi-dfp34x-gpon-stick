@@ -11,7 +11,7 @@ checked by CI; this page explains the tables.
 | Copy | Path | Storage | What |
 |---|---|---|---|
 | startup | `/var/config/odi.toml` | flash (JFFS2 config partition, shared by both banks) | read by `odi init` at boot |
-| applied | `/var/run/odi/applied.toml` | RAM | what runs now; written from startup at every boot |
+| applied | `/var/run/odi/applied.toml` | RAM | what was applied; written from startup at every boot. Its live keys run now; its reboot keys wait for the next boot |
 | pending | `/var/run/odi/pending.toml` | RAM | `odi set` / `unset` edits; deleted by `apply` and at boot |
 
 Working files, for reference:
@@ -21,12 +21,12 @@ Working files, for reference:
 | `/var/run/odi/rollback.toml` | applied config to go back to while an `apply --confirm` waits |
 | `/var/config/odi.toml.prev` | `odi.toml` to go back to when that apply changed reboot keys |
 | `/var/run/odi/confirm`, `/var/config/odi.confirm` | the confirm state; the flash copy only when it must survive a reboot |
-| `/var/run/odi/reboot-required` | keys applied but waiting for a reboot |
+| `/var/run/odi/booted.toml` | the reboot keys this boot started with, written by `odi init`: what runs until the next boot (`omci_app` and its restarts, the `flash` shim, `odi sshd`, `show`). A reboot key whose `odi.toml` value differs is listed as waiting for a reboot |
 | `/var/config/odi.toml.rst2dfl` | `odi.toml` moved aside by a boot with `rst2dfl=1` (factory reset) |
 | `/var/config/odi.boots` | boots in a row that were not healthy ([safe mode](odi-cli.md#system-safe-mode)) |
 | `/var/config/odi.clock` | the saved clock (no RTC) |
 | `/var/config/dropbear_ed25519_host_key` | SSH host key, made on the first boot |
-| `/var/config/omci_mib.cfg`, `omci_custom_opt.conf` | `omci_app`'s files, rendered from `[omci]` |
+| `/var/config/omci_mib.cfg`, `omci_custom_opt.conf` | `omci_app`'s files, rendered from `[omci]` by `odi init` (and on a restart by `odi daemon`, from this boot's values); `apply` only checks that they build |
 | `/var/config/lastgood_hs.xml`, `lastgood.xml` | the stock base's settings: read by `odi import`, never written |
 
 ## How the commands map onto it
@@ -34,15 +34,17 @@ Working files, for reference:
 | Command | From | To |
 |---|---|---|
 | `odi set`, `odi unset` | pending (else applied) | pending |
-| `odi config apply` | pending | applied; for reboot-class keys also startup (the whole applied config) |
+| `odi config apply` | pending | applied; the changed reboot-class keys also into startup (those keys only) |
 | `odi config save` | applied | startup |
 | `odi config rollback` | rollback point | applied (and startup, if the apply wrote it) |
-| boot (`odi init`) | startup | applied |
+| boot (`odi init`) | startup | applied, and its reboot keys to `booted.toml` |
 | `odi import` | stock XML | pending (first boot: startup) |
 | `odi system restore` | backup | pending, then apply and save |
 
 So a live change is lost at the next reboot unless saved, and a reboot-class
-change is in `odi.toml` as soon as it is applied. Details and the confirm
+change is in `odi.toml` as soon as it is applied (without the unsaved live
+changes) and runs from the next boot. A failed apply is undone
+([odi-cli.md, config apply](odi-cli.md#config-apply)). Details and the confirm
 cycle: [odi-cli.md, Config](odi-cli.md#config).
 
 `odi` writes the file atomically (temporary file, `fsync`, `rename`) and only
