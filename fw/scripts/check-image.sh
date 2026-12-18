@@ -11,6 +11,8 @@
 #    (PATCHES, default fw/image/patches), or a patched copy's md5 is not
 #    its patch's;
 #  - a vendor ELF's interpreter or NEEDED library is missing;
+#  - dropbearmulti would allocate UNIX98 PTYs, which the kernel lacks
+#    (dropbear_pty_check in env.sh);
 #  - /etc/odi/manifest is missing, malformed, for another device, or its
 #    payload_sha256 isn't the image's (fw/scripts/payload-sha256.py); or the
 #    sidecar <rootfs.bin>.manifest, if there is one, doesn't match the image.
@@ -101,6 +103,7 @@ for f in $(cd "$X" && find . -type f | sed 's|^\./||' | LC_ALL=C sort); do
 	case " $OURS " in
 	*" $f "*)
 		sh "$FW/build/audit.sh" "$X/$f" > /dev/null || problem "$f fails the audit"
+		[ "$f" != bin/dropbearmulti ] || dropbear_pty_check "$X/$f" || problem "$f: not BSD PTYs"
 		ours=$((ours + 1))
 		continue ;;
 	esac

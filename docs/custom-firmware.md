@@ -958,7 +958,10 @@ ttyS0::respawn:-/bin/sh
   (`/var/run/odi/daemon.pid`). Everything runs under the same lock as the
   CLI, so a pass is skipped while a command holds it.
 - **`odi sshd`** execs `dropbear -F -E -s -p <ssh.port> -r
-  /var/config/dropbear_ed25519_host_key` (`-s`: no passwords).
+  /var/config/dropbear_ed25519_host_key` (`-s`: no passwords). At most 2
+  interactive SSH sessions (with a PTY: a shell, `ssh -t`) at once: the
+  kernel has only 2 BSD PTYs and no UNIX98 ones. Sessions without a PTY
+  (`ssh host cmd`) are not limited.
 
 Why C and not shell: the steps that depend on the config (paths, MAC, SerDes
 mode, `omci_app`'s arguments, storm meters) sit in one process that already
