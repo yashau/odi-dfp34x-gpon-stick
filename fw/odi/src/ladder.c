@@ -10,6 +10,7 @@
 
 #include "boot.h"
 #include "dbg.h"
+#include "pin.h"
 #include "rtdrv.h"
 #include "util.h"
 
@@ -19,60 +20,27 @@
 #define LD_REFILL 3
 #define LD_STATE 192           /* a step's state text */
 #define LD_RG_RATE_MAX 1048575u /* the largest share meter rate (reg.c's storm limit) */
-#define LD_PVID_LAN_4009 4009u
 #define LD_PORT_BIT(p) (1u << (p))
 
 static const char *const step_name[LADDER_STEPS] = { "rg-trap",   "acl-trap",  "vlan-off",
 						     "vlan-4009", "pvid-4009", "meters" };
 static const char *const storm_name[4] = { "uc", "umc", "mc", "bc" };
 
-/* ---- the encoders of the calls only the ladder makes (rtdrv.c's
- * table has their options and the layouts) ---- */
+/* ---- switch calls. The ACL encoders are rtdrv.c's and pin.c's (the
+ * management pins use the same calls); only the delete and the VLAN
+ * sets below are the ladder's alone (rtdrv.c's table has their options
+ * and the layouts) ---- */
 
-#define ACL_E 0x30u  /* rtk_acl_ingress_entry_t */
-#define ACL_F 0x130u /* rtk_acl_field_t */
-enum { ACL_FIELD_DMAC = 1 };
-enum { ACL_ACT_TRAP = 3 };
-
-struct acl_entry {
-	uint32_t index, active_ports, fwd_enable, fwd_act, fwd_ports, valid;
-};
-
-static void acl_enc(uint8_t *b, enum rt_call c, const struct acl_entry *e)
-{
-	rt_enc(b, c);
-	b[ACL_E] = (uint8_t)(e->index >> 8);
-	b[ACL_E + 1] = (uint8_t)e->index;
-	rt_put32(b + ACL_E + 0x84, e->active_ports);
-	rt_put32(b + ACL_E + 0x98, e->fwd_enable);
-	rt_put32(b + ACL_E + 0xd0, e->fwd_act);
-	rt_put32(b + ACL_E + 0xd4, e->fwd_ports);
-	rt_put32(b + ACL_E + 0xfc, e->valid);
-}
-
-static void acl_dec(const uint8_t *b, struct acl_entry *e)
-{
-	e->index = (uint32_t)b[ACL_E] << 8 | b[ACL_E + 1];
-	e->active_ports = rt_be32(b + ACL_E + 0x84);
-	e->fwd_enable = rt_be32(b + ACL_E + 0x98);
-	e->fwd_act = rt_be32(b + ACL_E + 0xd0);
-	e->fwd_ports = rt_be32(b + ACL_E + 0xd4);
-	e->valid = rt_be32(b + ACL_E + 0xfc);
-}
-
-static int acl_get(const struct hw *h, uint32_t idx, struct acl_entry *e)
+static int acl_get(const struct hw *h, uint32_t idx, struct rt_acl_entry *e)
 {
 	uint8_t b[RT_BUF_MAX];
-	struct acl_entry q;
 	int rc;
 
 	memset(e, 0, sizeof(*e));
-	memset(&q, 0, sizeof(q));
-	q.index = idx;
-	acl_enc(b, RT_ACL_ENTRY_GET, &q);
+	rt_enc_acl_get(b, idx);
 	if ((rc = rt_do_get(&h->rt.ro, RT_ACL_ENTRY_GET, b)))
 		return rc;
-	acl_dec(b, e);
+	rt_dec_acl(b, e);
 	return 0;
 }
 
@@ -83,12 +51,28 @@ static int acl_state(const struct hw *h, uint32_t *st)
 	int rc;
 
 	*st = 0;
-	rt_enc(b, RT_ACL_STATE_GET);
-	rt_put32(b + 0x15c, RT_PORT_LAN);
+	rt_enc_acl_state_get(b, RT_PORT_LAN);
 	if ((rc = rt_do_get(&h->rt.ro, RT_ACL_STATE_GET, b)))
 		return rc;
-	*st = rt_be32(b + 0x164);
+	*st = rt_dec_acl_state(b);
 	return 0;
+}
+
+/* rtk_acl_igrRuleEntry_del: the index @0x158 */
+static int acl_del(const struct hw *h, uint32_t idx)
+{
+	uint8_t b[RT_BUF_MAX];
+
+	rt_enc(b, RT_ACL_ENTRY_DEL);
+	rt_put32(b + 0x158, idx);
+	return rt_do_set(&h->rt, RT_ACL_ENTRY_DEL, b);
+}
+
+/* The ladder's own rule: port 0, trapped to the CPU (not the pins' ARP
+ * copy, which copies) */
+static int acl_ours(const struct rt_acl_entry *e)
+{
+	return e->valid && e->fwd_act == RT_ACL_FWD_TRAP && e->ports == LD_PORT_BIT(RT_PORT_LAN);
 }
 
 static int pvid_get(const struct hw *h, int port, uint32_t *v)
@@ -215,19 +199,23 @@ static const char *rterr(int rc)
 	return rt_strerr(rc, b, sizeof(b));
 }
 
-/* A ladder line: odi's log, and boot-<n>.log within the rate limit. */
+/* A ladder line: odi's log, pon-<n>.log (every line, once the O5
+ * capture started it; its own cap), and boot-<n>.log within the rate
+ * limit. */
 static void say(struct ladder *l, FILE *o, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 
 static void say(struct ladder *l, FILE *o, const char *fmt, ...)
 {
-	char line[480];
+	char line[480], pl[500];
 	va_list ap;
 
 	va_start(ap, fmt);
 	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
 	fprintf(o, "odi daemon: ladder: %s\n", line);
+	snprintf(pl, sizeof(pl), "ladder: %s", line);
+	(void)dbg_pon_line(pl);
 	while (l->tokens < LD_BURST && l->now - l->t_token >= LD_REFILL) {
 		l->tokens++;
 		l->t_token += LD_REFILL;
@@ -369,7 +357,7 @@ static void un_trap(const struct ctx *c, char *before, char *after, size_t cap)
 
 static void st_acl(const struct ctx *c, int32_t idx, char *s, size_t cap)
 {
-	struct acl_entry e;
+	struct rt_acl_entry e;
 	uint32_t st = 0;
 	char a[16];
 	int rc = acl_state(c->h, &st);
@@ -380,76 +368,63 @@ static void st_acl(const struct ctx *c, int32_t idx, char *s, size_t cap)
 		snprintf(s, cap, "acl %d ?; lan acl-state %s", (int)idx, u32s(rc, st, a, sizeof(a)));
 	else
 		snprintf(s, cap, "acl %d valid=%u ports=0x%x fwd=%u act=%u to=0x%x; lan acl-state %s",
-			 (int)idx, e.valid, e.active_ports, e.fwd_enable, e.fwd_act, e.fwd_ports,
+			 (int)idx, e.valid, e.ports, e.fwd_en, e.fwd_act, e.fwd_ports,
 			 u32s(rc, st, a, sizeof(a)));
 }
 
+/* At the lowest free index (the highest priority one free): the pins'
+ * ARP copy sits at the highest, and neither is ever the other's. */
 static int ap_acl(const struct ctx *c, char *before, char *after, size_t cap)
 {
-	uint8_t b[RT_BUF_MAX];
-	struct acl_entry e;
-	uint32_t i;
-	int rc = 0, used = 0;
+	struct rt_acl_entry e;
+	int i, rc;
 
 	c->l->sv.acl_idx = -1;
-	for (i = 0; i < LADDER_ACL_MAX; i++) {
-		if ((rc = acl_get(c->h, i, &e)))
-			break;
-		if (!e.valid)
-			break;
-		used++;
-	}
-	if (rc || i == LADDER_ACL_MAX) {
-		snprintf(before, cap, "%s", rc ? "acl unreadable" : "no free acl entry");
-		snprintf(after, cap, "%s", rc ? rterr(rc) : "nothing added");
+	if ((i = pin_acl_free(&c->h->rt.ro, 1)) < 0) {
+		snprintf(before, cap, "no free acl entry (or unreadable)");
+		snprintf(after, cap, "nothing added");
 		return -1;
 	}
-	st_acl(c, (int32_t)i, before, cap);
+	st_acl(c, i, before, cap);
 	memset(&e, 0, sizeof(e));
-	e.index = i;
-	e.active_ports = LD_PORT_BIT(RT_PORT_LAN);
-	e.fwd_enable = 1;
-	e.fwd_act = ACL_ACT_TRAP;
+	e.index = (uint32_t)i;
+	e.ports = LD_PORT_BIT(RT_PORT_LAN);
+	e.fwd_en = 1;
+	e.fwd_act = RT_ACL_FWD_TRAP;
 	e.fwd_ports = LD_PORT_BIT(RT_PORT_CPU);
 	e.valid = 1;
-	/* the field, then the entry, in one buffer: the entry the field
-	 * belongs to @0x30, the field @0x130 */
-	acl_enc(b, RT_ACL_FIELD_ADD, &e);
-	rt_put32(b + ACL_F, ACL_FIELD_DMAC);
-	memcpy(b + ACL_F + 4, c->l->mac, 6);
-	memset(b + ACL_F + 10, 0xff, 6);
-	if (!(rc = rt_do_set(&c->h->rt, RT_ACL_FIELD_ADD, b))) {
-		acl_enc(b, RT_ACL_ENTRY_ADD, &e);
-		rt_put32(b + ACL_F, ACL_FIELD_DMAC);
-		memcpy(b + ACL_F + 4, c->l->mac, 6);
-		memset(b + ACL_F + 10, 0xff, 6);
-		rc = rt_do_set(&c->h->rt, RT_ACL_ENTRY_ADD, b);
-	}
-	if (rc) {
-		snprintf(after, cap, "%s, %d entries before it in use", rterr(rc), used);
+	e.ftype = RT_ACLF_DMAC;
+	memcpy(e.fmac, c->l->mac, 6);
+	memset(e.fmac_mask, 0xff, 6);
+	if ((rc = pin_acl_add(&c->h->rt, &e))) {
+		snprintf(after, cap, "%s", rterr(rc));
 		return -1;
 	}
-	c->l->sv.acl_idx = (int32_t)i;
-	st_acl(c, (int32_t)i, after, cap);
+	c->l->sv.acl_idx = i;
+	st_acl(c, i, after, cap);
 	return 1;
 }
 
+/* Deletes only the ladder's own rule: an index that holds anything else
+ * by now (the pins' ARP copy, re-added there) is left alone. */
 static void un_acl(const struct ctx *c, char *before, char *after, size_t cap)
 {
-	uint8_t b[RT_BUF_MAX];
+	struct rt_acl_entry e;
 	int32_t idx = c->l->sv.acl_idx;
 	int rc;
 
 	st_acl(c, idx, before, cap);
+	c->l->sv.acl_idx = -1;
 	if (idx < 0)
 		return;
-	rt_enc(b, RT_ACL_ENTRY_DEL);
-	rt_put32(b + 0x158, (uint32_t)idx);
-	if ((rc = rt_do_set(&c->h->rt, RT_ACL_ENTRY_DEL, b)))
+	if (!acl_get(c->h, (uint32_t)idx, &e) && e.valid && !acl_ours(&e)) {
+		snprintf(after, cap, "acl %d no longer the ladder's; left alone", (int)idx);
+		return;
+	}
+	if ((rc = acl_del(c->h, (uint32_t)idx)))
 		snprintf(after, cap, "delete failed: %s", rterr(rc));
 	else
 		st_acl(c, idx, after, cap);
-	c->l->sv.acl_idx = -1;
 }
 
 static int st_vlanoff(const struct ctx *c, char *s, size_t cap, uint32_t *en, uint32_t *lan,
@@ -499,7 +474,7 @@ static void un_vlanoff(const struct ctx *c, char *before, char *after, size_t ca
 
 static int st_4009(const struct ctx *c, char *s, size_t cap, uint32_t *member, uint32_t *untag)
 {
-	int rc = vlan_get(c->h, 4009, member, untag);
+	int rc = vlan_get(c->h, PIN_LAN_VLAN, member, untag);
 
 	if (rc)
 		snprintf(s, cap, "vlan 4009 ?(%s)", rterr(rc));
@@ -520,7 +495,7 @@ static int ap_4009(const struct ctx *c, char *before, char *after, size_t cap)
 	want_u = v->untag | LD_PORT_BIT(RT_PORT_LAN);
 	if (want_m == v->member && want_u == v->untag)
 		return 0;
-	rc = vlan_set(c->h, 4009, want_m, want_u);
+	rc = vlan_set(c->h, PIN_LAN_VLAN, want_m, want_u);
 	(void)st_4009(c, after, cap, &m, &u);
 	return rc ? -1 : 1;
 }
@@ -530,7 +505,7 @@ static void un_4009(const struct ctx *c, char *before, char *after, size_t cap)
 	uint32_t m, u;
 
 	(void)st_4009(c, before, cap, &m, &u);
-	(void)vlan_set(c->h, 4009, c->l->sv.member, c->l->sv.untag);
+	(void)vlan_set(c->h, PIN_LAN_VLAN, c->l->sv.member, c->l->sv.untag);
 	(void)st_4009(c, after, cap, &m, &u);
 }
 
@@ -550,9 +525,9 @@ static int ap_pvid(const struct ctx *c, char *before, char *after, size_t cap)
 
 	if (st_pvid(c, before, cap, &c->l->sv.pvid_lan))
 		return -1;
-	if (c->l->sv.pvid_lan == LD_PVID_LAN_4009)
+	if (c->l->sv.pvid_lan == PIN_LAN_VLAN)
 		return 0;
-	rc = pvid_set(c->h, RT_PORT_LAN, LD_PVID_LAN_4009);
+	rc = pvid_set(c->h, RT_PORT_LAN, PIN_LAN_VLAN);
 	(void)st_pvid(c, after, cap, &lan);
 	return rc ? -1 : 1;
 }
@@ -834,8 +809,24 @@ void ladder_pass(const struct hw *h, struct ladder *l, int locked, FILE *o)
 		    l->seen ? "seen" : "none");
 		break;
 	case LD_WATCH:
-		if (l->now - l->t5 < LADDER_AFTER_O5 || !l->seen ||
-		    l->now - l->last_uni < LADDER_QUIET)
+		if (l->now - l->t5 < LADDER_AFTER_O5)
+			break;
+		/* lost needs had: with no unicast ever, nobody has reached
+		 * the stick yet, and the ladder waits for the first */
+		if (!l->seen) {
+			if (!l->unarmed)
+				say(l, o,
+				    "not armed at O5+%d s: no unicast to br0 seen since odi daemon "
+				    "started (%lu other frame%s); it arms at the first",
+				    l->now - l->t5, l->other, l->other == 1 ? "" : "s");
+			l->unarmed = 1;
+			break;
+		}
+		if (l->unarmed == 1) {
+			say(l, o, "armed at O5+%d s: unicast to br0 seen", l->now - l->t5);
+			l->unarmed = 2;
+		}
+		if (l->now - l->last_uni < LADDER_QUIET)
 			break;
 		say(l, o,
 		    "management lost at O5+%d s: no unicast to br0 for %d s (%lu other frame%s); "

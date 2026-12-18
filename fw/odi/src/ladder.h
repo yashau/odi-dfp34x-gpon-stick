@@ -4,7 +4,7 @@
  * which one brings it back. Only in a debug build (make DEBUG=1), like
  * dbg.h; the daemon calls it every pass.
  *
- * Armed when the PON first reaches O5 and br0 has received unicast to
+ * Armed once the PON reached O5 and br0 has received unicast to
  * its own MAC since the daemon started (management worked once). It
  * starts at O5 + LADDER_AFTER_O5 s once br0 has had no unicast to its
  * own MAC (PACKET_HOST frames, as the trial guard counts them, or a new
@@ -18,9 +18,10 @@
  * LAN side, never the PON:
  *
  *   1 rg-trap    the RG management trap (boot.c), added again if gone
- *   2 acl-trap   a switch ACL (rtk_acl, not RG) at the first free
+ *   2 acl-trap   a switch ACL (rtk_acl, not RG) at the lowest free
  *                index: ingress port 0 and DMAC br0's MAC, trap to the
- *                CPU
+ *                CPU (the pins' ARP copy is at the highest; an undo
+ *                deletes only an entry that is still the ladder's)
  *   3 vlan-off   VLAN function off, PVID 0 on ports 0 and 3 (the 2C3's
  *                pf_rtk.ko way)
  *   4 vlan-4009  port 0 an untagged member of VLAN 4009, the CPU port a
@@ -29,8 +30,12 @@
  *   6 meters     port 0's storm control off, every RG share meter at
  *                rate 0 at the maximum (diagnostic)
  *
- * Every line goes to odi's log and, rate-limited, to boot-<n>.log.
- * <config dir>/odi-debug/no-ladder turns it off (a step in place is
+ * With no unicast seen by O5 + LADDER_AFTER_O5 s it says once that it
+ * is not armed, and arms at the first. The management pins (pin.h) stay
+ * throughout: no step and no undo removes them.
+ *
+ * Every line goes to odi's log, to pon-<n>.log once the O5 capture
+ * started it, and, rate-limited, to boot-<n>.log. <config dir>/odi-debug/no-ladder turns it off (a step in place is
  * undone first). */
 #ifndef ODI_LADDER_H
 #define ODI_LADDER_H
@@ -68,6 +73,7 @@ struct ladder {
 	int t5;      /* when O5 was first seen */
 	int last_uni; /* the last unicast to br0 (or new echo request) */
 	int seen;    /* unicast to br0 seen since the daemon started */
+	int unarmed; /* 1: "not armed" said (none seen by O5+15 s); 2: armed since */
 	int step;    /* the step in place (0-based) */
 	int t_step;  /* when it was put in place */
 	unsigned uni; /* unicast to br0 since then */
