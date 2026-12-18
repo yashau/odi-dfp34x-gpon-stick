@@ -220,11 +220,14 @@ int run_actions(const struct cstate *s, unsigned act, FILE *o)
 		} else {
 			fprintf(o, "startup config restored\n");
 		}
-		unlink(odi_path(P_REBOOTREQ));
+		/* what waited for a reboot before the apply waits again */
+		if (rename(odi_path(P_REBOOTREQ_PREV), odi_path(P_REBOOTREQ)) < 0)
+			unlink(odi_path(P_REBOOTREQ));
 	}
 	if (act & CA_DROP_POINT) {
 		unlink(odi_path(P_ROLLBACK));
 		unlink(odi_path(P_STARTUP_PREV));
+		unlink(odi_path(P_REBOOTREQ_PREV));
 	}
 	bad += state_save(s) != 0;
 	if (act & CA_REBOOT) {

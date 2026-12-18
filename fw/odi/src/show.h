@@ -18,6 +18,8 @@ struct envpair {
 /* Read the env/env2 MTD partitions (found by name in /proc/mtd). */
 int env_load(const struct hw_ro *h, struct envpair *ep);
 
+/* "reboot      needed for: <keys>" if keys wait for a reboot. */
+void show_reboot_line(FILE *out);
 int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out);
 int show_identity(const struct hw_ro *h, const struct cfg *c, FILE *out);
 int show_pon(const struct hw_ro *h, FILE *out);

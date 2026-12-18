@@ -13,7 +13,6 @@ struct plan {
 	int keys[REG_MAX];   /* changed keys, registry order */
 	int unknown;         /* unknown keys differ */
 	unsigned backends;   /* 1u << BK_* */
-	int omci;            /* omci_app restarts */
 	int reboot;          /* a reboot-class key changed */
 	int confirm;         /* needs --confirm */
 	int mac;             /* identity.mac or mac_key changed */
@@ -21,7 +20,8 @@ struct plan {
 
 void plan_build(const struct cfg *from, const struct cfg *to, struct plan *p);
 
-/* Run the backends for the plan: live calls now, omci_app restart.
+/* Run the backends for the plan: live calls now, omci_app's files for
+ * the next boot (never a restart).
  * Reboot-class keys only take effect from the startup config, which the
  * caller writes. Returns 0, or the number of backends that failed. */
 int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to,
@@ -42,6 +42,9 @@ int port_forced(const struct cfg *c);
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
+/* The files only, and a check that the arguments build: the next boot
+ * starts omci_app with them. */
+int apply_omci_next_boot(const struct cfg *c, const struct hw *hw, FILE *out);
 /* omci_custom_opt.conf and omci_mib.cfg in /var/config (omci.h); a copy
  * marked DEBUG_MODE non-zero is kept. apply_omci does it first. */
 int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out);

@@ -34,6 +34,7 @@ const char *odi_path(int which)
 		[P_LOCK] = "lock",
 		[P_AUTHKEYS] = "authorized_keys",
 		[P_REBOOTREQ] = "reboot-required",
+		[P_REBOOTREQ_PREV] = "reboot-required.prev",
 		[P_XML_HS] = "lastgood_hs.xml",
 		[P_XML_CS] = "lastgood.xml",
 		[P_STARTUP_RST] = "odi.toml.rst2dfl",

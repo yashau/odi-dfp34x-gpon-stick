@@ -203,7 +203,7 @@ static void confirm_line(FILE *out)
 		armed == 1 ? "armed" : "trial boot", deadline - mono_now());
 }
 
-static void reboot_line(FILE *out)
+void show_reboot_line(FILE *out)
 {
 	char buf[512], *p;
 	FILE *f = fopen(odi_path(P_REBOOTREQ), "r");
@@ -318,7 +318,7 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 		fprintf(out, "%-12snot running\n", "omci_app");
 	banks_line(h, out);
 	confirm_line(out);
-	reboot_line(out);
+	show_reboot_line(out);
 	return 0;
 }
 
