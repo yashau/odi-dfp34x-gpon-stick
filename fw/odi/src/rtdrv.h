@@ -76,6 +76,9 @@ enum rt_call {
 	RT_L2_ADDR_GET,
 	RT_RG_STORM_FIND,
 	RT_RG_METER_GET,
+	/* the debug build's management ladder (src/ladder.c) */
+	RT_ACL_ENTRY_GET,
+	RT_ACL_STATE_GET,
 	/* sets */
 	RT_CDR_RESET,
 	RT_STAT_RESET,
@@ -98,6 +101,13 @@ enum rt_call {
 	RT_L2_LMISS_SET,
 	RT_PON_LED_SET,
 	RT_REG_SET,
+	/* the debug build's management ladder (src/ladder.c) */
+	RT_ACL_FIELD_ADD,
+	RT_ACL_ENTRY_ADD,
+	RT_ACL_ENTRY_DEL,
+	RT_VLAN_PORT_SET,
+	RT_PVID_SET,
+	RT_VLAN_EN_SET,
 	/* RG calls that change state. librtk issues every rtk_rg_* call as
 	 * a getsockopt, so these are 'r': rt_do_rg() makes them through the
 	 * read-write transport, and rt_do_get() refuses them, so `odi

@@ -81,6 +81,18 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_L2_ADDR_GET] = { "rtk_l2_addr_get", 'g', 10841, 516, 0 },
 	[RT_RG_STORM_FIND] = { "rtk_rg_stormControl_find", 'g', 13288, 20, 0 },
 	[RT_RG_METER_GET] = { "rtk_rg_shareMeter_get", 'g', 13289, 12, 0 },
+	/* The debug build's management ladder (ladder.c): switch ACL, VLAN
+	 * and PVID calls, from the 2IY3's stock librtk.so and diag; none
+	 * verified, none run on a stick. The ACL calls pass 500 bytes with
+	 * the rtk_acl_ingress_entry_t @0x30 (index u16 @0, template @0x48,
+	 * activePorts @0x84, fwd enable @0x98, fwd action @0xd0, fwd port
+	 * mask @0xd4, valid @0xfc) and a field @0x130 (type @0; DMAC: mac
+	 * @4, mask @10); _del takes the index @0x158; igrState: port
+	 * @0x15c, state @0x164. vlan_port_set: vid @0, member @0x18, untag
+	 * @0x1c (the get reads @0x10, @0x14). portPvid_set: port @0x34,
+	 * pvid @0x44. vlanFunctionEnable_set: @0x2c. */
+	[RT_ACL_ENTRY_GET] = { "rtk_acl_igrRuleEntry_get", 'g', 10221, 500, 0 },
+	[RT_ACL_STATE_GET] = { "rtk_acl_igrState_get", 'g', 10223, 500, 0 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
 	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
 	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
@@ -115,6 +127,13 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * the value @4. Stock boa's host SerDes search makes one write with
 	 * LAN_SDS_MODE 1. Not run on a stick yet. */
 	[RT_REG_SET] = { "rtusr_reg_address_set", 's', 12819, 8, 0 },
+	/* the debug build's management ladder (see the gets above) */
+	[RT_ACL_FIELD_ADD] = { "rtk_acl_igrRuleField_add", 's', 10222, 500, 0 },
+	[RT_ACL_ENTRY_ADD] = { "rtk_acl_igrRuleEntry_add", 's', 10223, 500, 0 },
+	[RT_ACL_ENTRY_DEL] = { "rtk_acl_igrRuleEntry_del", 's', 10224, 500, 0 },
+	[RT_VLAN_PORT_SET] = { "rtk_vlan_port_set", 's', 12425, 132, 0 },
+	[RT_PVID_SET] = { "rtk_vlan_portPvid_set", 's', 12438, 132, 0 },
+	[RT_VLAN_EN_SET] = { "rtk_vlan_vlanFunctionEnable_set", 's', 12433, 132, 0 },
 	/* stock Init_rg_api and Init_RG_ELan, and startup's gateway service
 	 * ports (boot.c). The librtk wrappers (2IY3 d38a8, d3448, cd348)
 	 * copy the caller's struct in whole, getsockopt, and copy it back;

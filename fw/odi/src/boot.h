@@ -48,9 +48,13 @@ void rec_pon_reset(const struct hw *h, FILE *o);
  * (no path, no file, anything else) RT_ACL_TRAP_TO_PS; only the debug
  * build passes a path. mgmt_trap_check() re-adds the rule when RG's
  * table lacks it: 0 it is there (or off), 1 added again, -1 br0's MAC
- * unknown or the add failed. */
+ * unknown or the add failed. mgmt_trap_present() (the debug build's
+ * ladder) only looks: 1 there, 0 not, -1 off or br0's MAC unknown. */
 int mgmt_trap_action(const char *path);
 int mgmt_trap_check(const struct hw *h, FILE *o);
+#ifdef ODI_DEBUG
+int mgmt_trap_present(const struct hw *h);
+#endif
 
 /* The RG LAN interfaces (boot.c): delete the ones recorded in the run
  * directory, add one for c's management.address (on management.vlan)
