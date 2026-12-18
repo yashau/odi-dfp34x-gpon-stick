@@ -67,9 +67,9 @@ static int fk_rg(int k, uint8_t *b)
 {
 	char line[640];
 	unsigned o;
-	int n = 0;
+	int n = 0, rec = fake.nsets < FAKE_MAXSETS;
 
-	if (fake.nsets < FAKE_MAXSETS) {
+	if (rec) {
 		fake.sets[fake.nsets].call = k;
 		memcpy(fake.sets[fake.nsets].buf, b, rt_calls[k].len);
 		fake.nsets++;
@@ -80,8 +80,21 @@ static int fk_rg(int k, uint8_t *b)
 			n += snprintf(line + n, sizeof(line) - (size_t)n, " @%x=%08x", o,
 				      rt_be32(b + o));
 	logf_("rg %s%s", rt_calls[k].name, line);
-	if (rg_fail(k))
+	/* $FAKE_ACL_ADD_FAILS=<n>: the first n ACL adds fail too. A failed
+	 * ACL add is not in the table (fk_acl_find). */
+	if (k == RT_RG_ACL_ADD &&
+	    ++fake.acl_adds <=
+		(getenv("FAKE_ACL_ADD_FAILS") ? str_num(getenv("FAKE_ACL_ADD_FAILS"), 0, 1000) : 0)) {
+		fake.nsets -= rec;
 		return 0x1003;
+	}
+	if (rg_fail(k)) {
+		if (k == RT_RG_ACL_ADD)
+			fake.nsets -= rec;
+		return 0x1003;
+	}
+	if (k == RT_RG_ACL_ADD && rt_be32(b + 4) == 0x81)
+		fake.trap_readded = 1;
 	if (k == RT_RG_LAN_ADD)
 		rt_put32(b + RT_RG_LAN_CONF, (uint32_t)fake.rg_idx++);
 	if (k == RT_RG_ACL_ADD)
@@ -109,7 +122,8 @@ static int fk_acl_find(uint8_t *b)
 		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)INT32_MAX);
 		return 0;
 	}
-	if (want == 0 && !fake.acl_gone) {
+	/* $FAKE_TRAP_GONE: index 0, odi init's trap, is gone (OMCI) */
+	if (want == 0 && !fake.acl_gone && !getenv("FAKE_TRAP_GONE")) {
 		memset(b, 0, RT_RG_ACL_IDX);
 		rt_put32(b + 0x04, 0x81);
 		rt_put32(b + 0x0c, 500);
@@ -170,6 +184,12 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 			    : n > 0              ? (uint32_t)str_num(st, 0, 255)
 			    : getenv("FAKE_PON") ? (uint32_t)str_num(getenv("FAKE_PON"), 0, 255)
 						 : 5);
+		/* $FAKE_PON_AFTER=<n>: O1 for the first n reads, then O5 */
+		if (getenv("FAKE_PON_AFTER"))
+			rt_put32(b, ++fake.pon_reads <= str_num(getenv("FAKE_PON_AFTER"), 0, 1000000)
+					? 1
+					: 5);
+		fake.pon_now = (int)rt_be32(b);
 		break;
 	}
 	case RT_ALARM: rt_put32(b + 4, rt_be32(b) == 5 ? 1 : 0); break; /* SD raised */
@@ -213,7 +233,12 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0x14, (uint32_t)v);
 		break;
 	}
-	case RT_PVID_GET: rt_put32(b + 0x44, 1); break;
+	case RT_PVID_GET: {
+		uint32_t p = rt_be32(b + 0x34);
+
+		rt_put32(b + 0x44, p < 4 && fake.pvid_set[p] ? fake.pvid[p] : 1);
+		break;
+	}
 	case RT_METER_GET:
 		rt_put32(b + 4, getenv("FAKE_METER_RATE")
 				    ? (uint32_t)str_num(getenv("FAKE_METER_RATE"), 0, 1048575)
@@ -221,9 +246,14 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 						  : 1000);
 		break;
 	case RT_METER_MODE_GET: rt_put32(b + 0x34, 1); break;
-	case RT_STORM_PORT_GET: /* every port/type enabled, unless the test says */
-		rt_put32(b + 0xc, getenv("FAKE_STORM_OFF") || fake.storm_off ? 0 : 1);
+	case RT_STORM_PORT_GET: { /* every port/type enabled, unless the test says */
+		uint32_t p = rt_be32(b), t = rt_be32(b + 0x18);
+
+		rt_put32(b + 0xc, p < 4 && t < 4 && fake.storm_set[p][t]       ? fake.storm[p][t]
+				  : getenv("FAKE_STORM_OFF") || fake.storm_off ? 0
+									       : 1);
 		break;
+	}
 	case RT_STORM_IDX_GET:
 		rt_put32(b + 0x1c, getenv("FAKE_STORM_IDX")
 				       ? (uint32_t)str_num(getenv("FAKE_STORM_IDX"), 0, 1023)
@@ -281,11 +311,35 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	 * the finds fail past the last one (the RG ACLs: fk_acl_find) */
 	case RT_RG_PVID_GET: rt_put32(b + 4, 1); break;
 	case RT_VLAN_PORT_GET:
+		if (rt_be32(b) == 4009 && fake.v4009_set) {
+			rt_put32(b + 0x10, fake.v4009_member);
+			rt_put32(b + 0x14, fake.v4009_untag);
+			break;
+		}
 		rt_put32(b + 0x10, 0x9);
 		rt_put32(b + 0x14, rt_be32(b) == 1 ? 0x9 : 0);
 		break;
 	case RT_VLAN_FID_GET: rt_put32(b + 8, 0); break;
-	case RT_VLAN_EN_GET: rt_put32(b + 0x2c, 1); break;
+	case RT_VLAN_EN_GET: rt_put32(b + 0x2c, fake.vlan_off ? 0 : 1); break;
+	/* the switch ACL: entries below $FAKE_ACL_USED in use (stock's),
+	 * then what the ladder added; past 63 an RT_ERR code */
+	case RT_ACL_ENTRY_GET: {
+		uint32_t i = (uint32_t)b[0x30] << 8 | b[0x31];
+
+		if (i >= 64)
+			return 0x1003;
+		if (i < (getenv("FAKE_ACL_USED") ? str_num(getenv("FAKE_ACL_USED"), 0, 64) : 0)) {
+			rt_put32(b + 0x30 + 0xfc, 1);
+			break;
+		}
+		rt_put32(b + 0x30 + 0x84, fake.acl[i].ports);
+		rt_put32(b + 0x30 + 0x98, fake.acl[i].valid);
+		rt_put32(b + 0x30 + 0xd0, fake.acl[i].act);
+		rt_put32(b + 0x30 + 0xd4, fake.acl[i].valid ? 1u << RT_PORT_CPU : 0);
+		rt_put32(b + 0x30 + 0xfc, fake.acl[i].valid);
+		break;
+	}
+	case RT_ACL_STATE_GET: rt_put32(b + 0x164, 1); break;
 	case RT_RG_CVLAN_GET:
 		rt_put32(b + 4, 1);
 		rt_put32(b + 8, 0x9);
@@ -309,10 +363,16 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 8, 3);
 		rt_put32(b + 0xc, 30);
 		break;
-	case RT_RG_METER_GET:
-		rt_put32(b + 4, 2000);
+	case RT_RG_METER_GET: { /* 2000, or 0 for meter $FAKE_RG_METER_ZERO, until set */
+		uint32_t i = rt_be32(b);
+		const char *z = getenv("FAKE_RG_METER_ZERO");
+
+		rt_put32(b + 4, i < 32 && fake.rgm_set[i]                  ? fake.rgm[i]
+				: z && str_num(z, 0, 1000) == (long long)i ? 0
+									   : 2000);
 		rt_put32(b + 8, 1);
 		break;
+	}
 	case RT_MACFORCE_GET: /* 1000 full, tx/rx pause on, link down, nway on */
 		rt_put32(b + 0xcc, 2);
 		rt_put32(b + 0xd0, 1);
@@ -428,6 +488,73 @@ static int rt_target(int k, const uint8_t *b, char *key, size_t cap)
 	return 1;
 }
 
+/* The switch state the ladder's sets change (struct fake), logged as
+ * "switch <what>" lines. Storm enables and RG meters only with
+ * $FAKE_MGMT (the ladder's tests): elsewhere the fake serves them fixed,
+ * which the storm-control tests rely on. */
+static void fake_switch(int k, const uint8_t *b)
+{
+	uint32_t p, t, i;
+
+	if ((k == RT_STORM_PORT_SET || k == RT_RG_METER_SET) && !getenv("FAKE_MGMT"))
+		return;
+	switch (k) {
+	case RT_PVID_SET:
+		if ((p = rt_be32(b + 0x34)) < 4) {
+			fake.pvid_set[p] = 1;
+			fake.pvid[p] = rt_be32(b + 0x44);
+			logf_("switch pvid port %u %u", p, fake.pvid[p]);
+		}
+		break;
+	case RT_VLAN_EN_SET:
+		fake.vlan_off = !rt_be32(b + 0x2c);
+		logf_("switch vlan-function %u", rt_be32(b + 0x2c));
+		break;
+	case RT_VLAN_PORT_SET:
+		logf_("switch vlan %u member 0x%x untag 0x%x", rt_be32(b), rt_be32(b + 0x18),
+		      rt_be32(b + 0x1c));
+		if (rt_be32(b) == 4009) {
+			fake.v4009_set = 1;
+			fake.v4009_member = rt_be32(b + 0x18);
+			fake.v4009_untag = rt_be32(b + 0x1c);
+		}
+		break;
+	case RT_STORM_PORT_SET:
+		if ((p = rt_be32(b)) < 4 && (t = rt_be32(b + 0x18)) < 4) {
+			fake.storm_set[p][t] = 1;
+			fake.storm[p][t] = rt_be32(b + 0xc);
+		}
+		break;
+	case RT_RG_METER_SET:
+		if ((i = rt_be32(b)) < 32) {
+			fake.rgm_set[i] = 1;
+			fake.rgm[i] = rt_be32(b + 4);
+		}
+		break;
+	case RT_ACL_FIELD_ADD:
+		if (rt_be32(b + 0x130) == 1)
+			memcpy(fake.acl_mac, b + 0x134, 6);
+		break;
+	case RT_ACL_ENTRY_ADD:
+		if ((i = (uint32_t)b[0x30] << 8 | b[0x31]) < 64) {
+			fake.acl[i].valid = rt_be32(b + 0x30 + 0xfc);
+			fake.acl[i].ports = rt_be32(b + 0x30 + 0x84);
+			fake.acl[i].act = rt_be32(b + 0x30 + 0xd0);
+			memcpy(fake.acl[i].mac, fake.acl_mac, 6);
+			logf_("switch acl add %u ports 0x%x act %u", i, fake.acl[i].ports,
+			      fake.acl[i].act);
+		}
+		break;
+	case RT_ACL_ENTRY_DEL:
+		if ((i = rt_be32(b + 0x158)) < 64) {
+			fake.acl[i].valid = 0;
+			logf_("switch acl del %u", i);
+		}
+		break;
+	default: break;
+	}
+}
+
 static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 {
 	char key[48];
@@ -482,6 +609,11 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 	if (k == RT_L2_LMISS_SET)
 		logf_("lookup-miss port %u type %u action %u", rt_be32((const uint8_t *)buf + 0x34),
 		      rt_be32((const uint8_t *)buf + 0x3c), rt_be32((const uint8_t *)buf + 0x40));
+	/* $FAKE_SET_FAIL=<option>: that set fails with an RT_ERR code */
+	if (getenv("FAKE_SET_FAIL") && str_num(getenv("FAKE_SET_FAIL"), 0, 65535) == opt)
+		return 3;
+	if (!fake.set_rc)
+		fake_switch(k, buf);
 	if (!fake.set_rc && rt_target(k, buf, key, sizeof(key)))
 		fake_state_set(key, buf, len);
 	return fake.set_rc;
@@ -841,6 +973,47 @@ static int fk_clock_slew(void *ctx, long long delta_us)
  * over. $FAKE_FRAME_FAIL: the socket can't be opened (no such device). */
 static long frame_off;
 
+/* $FAKE_MGMT=<what fixes it>: management (unicast to br0) works before
+ * O5, and from O5 on only once the ladder's step that fixes it is in
+ * place: trap, acl, vlan-off, vlan-4009, pvid-4009, meters; none never,
+ * always never breaks. $FAKE_MGMT_GRACE=<n>: it still works for n reads
+ * of br0 (daemon passes) after O5. */
+static int fake_mgmt(void)
+{
+	static const uint8_t mac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
+	const char *m = getenv("FAKE_MGMT");
+	const char *z = getenv("FAKE_RG_METER_ZERO");
+	const char *g = getenv("FAKE_MGMT_GRACE");
+	int i, t;
+
+	if (!m || fake.pon_now != 5 || !strcmp(m, "always") ||
+	    (g && fake.drains5 < str_num(g, 0, 1000000)))
+		return 1;
+	if (!strcmp(m, "trap"))
+		return fake.trap_readded;
+	if (!strcmp(m, "acl")) {
+		for (i = 0; i < 64; i++)
+			if (fake.acl[i].valid && fake.acl[i].act == 3 && (fake.acl[i].ports & 1) &&
+			    !memcmp(fake.acl[i].mac, mac, 6))
+				return 1;
+		return 0;
+	}
+	if (!strcmp(m, "vlan-off"))
+		return fake.vlan_off && fake.pvid_set[0] && !fake.pvid[0];
+	if (!strcmp(m, "vlan-4009"))
+		return fake.v4009_set && (fake.v4009_untag & 1) && (fake.v4009_member & 9) == 9;
+	if (!strcmp(m, "pvid-4009"))
+		return fake.pvid_set[0] && fake.pvid[0] == 4009;
+	if (!strcmp(m, "meters")) {
+		for (t = 0; t < 4; t++)
+			if (!fake.storm_set[0][t] || fake.storm[0][t])
+				return 0;
+		i = z ? (int)str_num(z, 0, 31) : -1;
+		return i < 0 || (fake.rgm_set[i] && fake.rgm[i]);
+	}
+	return 0;
+}
+
 static long fk_frame_recv(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap,
 			  int *host)
 {
@@ -858,6 +1031,22 @@ static long fk_frame_recv(void *ctx, const char *ifname, unsigned char *buf, uns
 	}
 	if (getenv("FAKE_FRAME_FAIL"))
 		return -ENODEV;
+	if (getenv("FAKE_MGMT")) {
+		/* one frame to br0's MAC per read-until-empty while
+		 * management works (fake_mgmt) */
+		static int sent;
+		static const uint8_t mac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
+
+		if (sent || !fake_mgmt()) {
+			sent = 0;
+			fake.drains5 += fake.pon_now == 5;
+			return 0;
+		}
+		sent = 1;
+		*host = 1;
+		memcpy(buf, mac, cap < 6 ? cap : 6);
+		return cap < 6 ? (long)cap : 6;
+	}
 	if ((n = root_file("/fake/frames", b, sizeof(b) - 1)) <= 0 || n <= frame_off)
 		return 0;
 	b[n] = 0;

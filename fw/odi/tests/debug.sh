@@ -82,6 +82,11 @@ if [ "${ODI_DEBUG_BUILD:-}" != 1 ]; then
 	has 'write /proc/rg/proc_to_pipe 1' "$T/log"
 	run 2 debug-log boot hello
 	run 2 debug-probe state
+	# nor the management ladder
+	: >"$T/log"
+	FAKE_MGMT=none FAKE_PON_AFTER=0 timeout 60 "$ODI" daemon --passes 40 >"$T/out" 2>&1 </dev/null
+	lacks 'ladder' "$T/out"
+	lacks '^switch ' "$T/log"
 	echo "debug.sh (normal build): $n checks, $fails failed"
 	[ $fails -eq 0 ]
 	exit
@@ -264,7 +269,7 @@ absent "$D/boot-3.log"
 le "$(total)" 65536 "odi-debug total with a filler"
 head -c 20000 /dev/zero >"$D/filler2"
 i=0
-while [ $i -lt 6 ]; do "$ODI" debug-log snap <"$T/chunk" >/dev/null 2>&1; i=$((i + 1)); done
+while [ $i -lt 6 ]; do chunk $i | "$ODI" debug-log snap >/dev/null 2>&1; i=$((i + 1)); done
 le "$(total)" 65536 "odi-debug total after appends"
 rm -f "$D/filler" "$D/filler2"
 
@@ -396,6 +401,108 @@ has 'management trap: off (odi-debug/trap-action)' "$T/out"
 has 'rtk_rg_aclFilterAndQos_add' "$T/log"
 lacks '@4=00000081 @c=000001f4' "$T/log"
 rm -f "$D/trap-action"
+
+# -- the management ladder (src/ladder.h), in odi daemon. The fake's
+# $FAKE_MGMT says what brings unicast to br0 back after O5 (fake_hw.c's
+# fake_mgmt); before O5 it works. $FAKE_PON_AFTER: O1 for that many
+# reads of the PON state, then O5. One daemon pass is one second.
+echo "console=ttyS0 root=31:5" >"$R/proc/cmdline"
+boot
+run 0 init
+LB=$D/boot-$(cat "$T/run/debug-boot").log
+# ladder <passes> [VAR=value...]: odi daemon with the fake's settings
+ladder() {
+	p=$1
+	shift
+	: >"$T/log"
+	env "$@" timeout 120 "$ODI" daemon --passes "$p" >"$T/out" 2>&1 </dev/null
+}
+# the trigger: O5 + 15 s, and 5 s without unicast to br0
+ladder 15 FAKE_MGMT=none FAKE_PON_AFTER=0
+has 'ladder: O5; watching unicast to br0 from O5+15 s (seen so far)$' "$T/out"
+lacks 'management lost' "$T/out"
+lacks '^switch ' "$T/log"
+ladder 16 FAKE_MGMT=none FAKE_PON_AFTER=0
+has 'ladder: management lost at O5+15 s: no unicast to br0 for 15 s (0 other frames); trying the steps$' "$T/out"
+# unicast for 12 s after O5: lost 5 s after the last, not at O5+15
+ladder 40 FAKE_MGMT=none FAKE_MGMT_GRACE=12 FAKE_PON_AFTER=0
+has 'ladder: management lost at O5+1[6-9] s: no unicast to br0 for 5 s ' "$T/out"
+# management that never breaks, or never worked (no unicast to br0
+# ever seen): no ladder
+ladder 60 FAKE_MGMT=always FAKE_PON_AFTER=0
+has 'ladder: O5; ' "$T/out"
+lacks 'management lost' "$T/out"
+ladder 60 FAKE_PON_AFTER=0
+has 'ladder: O5; watching unicast to br0 from O5+15 s (none so far)$' "$T/out"
+lacks 'management lost' "$T/out"
+# nothing brings it back: every step put in place, given 15 s and undone
+ladder 150 FAKE_MGMT=none FAKE_PON_AFTER=0 FAKE_RG_METER_ZERO=30
+has 'ladder: step 1 rg-trap: rg trap present, nothing to change$' "$T/out"
+has 'ladder: step 2 acl-trap: before acl 0 valid=0 .*; after acl 0 valid=1 ports=0x1 fwd=1 act=3 to=0x8; lan acl-state 1$' "$T/out"
+has '^switch acl add 0 ports 0x1 act 3$' "$T/log"
+has '^switch acl del 0$' "$T/log"
+has 'ladder: step 2 acl-trap undone: before acl 0 valid=1 .*; after acl 0 valid=0 ' "$T/out"
+has 'ladder: step 3 vlan-off: before vlan-function=1 pvid lan=1 cpu=1; after vlan-function=0 pvid lan=0 cpu=0$' "$T/out"
+has 'ladder: step 3 vlan-off undone: before vlan-function=0 pvid lan=0 cpu=0; after vlan-function=1 pvid lan=1 cpu=1$' "$T/out"
+has 'ladder: step 4 vlan-4009: before vlan 4009 member=0x9 untag=0x0; after vlan 4009 member=0x9 untag=0x1$' "$T/out"
+has 'ladder: step 4 vlan-4009 undone: before vlan 4009 member=0x9 untag=0x1; after vlan 4009 member=0x9 untag=0x0$' "$T/out"
+has 'ladder: step 5 pvid-4009: before pvid lan=1; after pvid lan=4009$' "$T/out"
+has 'ladder: step 5 pvid-4009 undone: before pvid lan=4009; after pvid lan=1$' "$T/out"
+has 'ladder: step 6 meters: before storm lan uc=1 umc=1 mc=1 bc=1; rg meters at 0: 30; after storm lan uc=0 umc=0 mc=0 bc=0; rg meters at 0: none$' "$T/out"
+has 'ladder: step 6 meters undone: before storm lan uc=0 umc=0 mc=0 bc=0; rg meters at 0: none; after storm lan uc=1 umc=1 mc=1 bc=1; rg meters at 0: 30$' "$T/out"
+has 'ladder: step 6 meters: 0 unicast to br0 in 15 s (none); icmp InEchos ?->? OutEchoReps ?->?; eth0.2 rx ?->? tx ?->?$' "$T/out"
+has 'ladder: no step restored management; each was undone$' "$T/out"
+lacks 'restored management$' "$T/out"
+# step 3 turns the VLAN function off before the PVIDs go to 0, and its
+# undo restores the PVIDs before turning it on (PVID 0 with VLANs on is
+# a lockout)
+grep '^switch vlan-function\|^switch pvid port [03] ' "$T/log" >"$T/order"
+if [ "$(tr '\n' '|' <"$T/order")" = "switch vlan-function 0|switch pvid port 0 0|switch pvid port 3 0|switch pvid port 0 1|switch pvid port 3 1|switch vlan-function 1|switch pvid port 0 4009|switch pvid port 0 1|" ]; then ok; else
+	bad "step 3's and 5's order: $(tr '\n' '|' <"$T/order")"
+fi
+# the boot log has the lines too
+has '\] ladder: management lost at O5+15 s' "$LB"
+has '\] ladder: step 6 meters undone: ' "$LB"
+has '\] ladder: no step restored management; each was undone$' "$LB"
+# with the counters there: 1 s pings answered by the stack, eth0.2 moving
+mkdir -p "$R/proc/net" "$R/sys/class/net/eth0.2/statistics"
+printf 'Icmp: InMsgs InEchos OutMsgs OutEchoReps\nIcmp: 5 3 5 3\n' >"$R/proc/net/snmp"
+echo 100 >"$R/sys/class/net/eth0.2/statistics/rx_packets"
+echo 50 >"$R/sys/class/net/eth0.2/statistics/tx_packets"
+ladder 40 FAKE_MGMT=none FAKE_PON_AFTER=0
+has 'ladder: step 2 acl-trap: 0 unicast to br0 in 15 s (none); icmp InEchos 3->3 OutEchoReps 3->3; eth0.2 rx 100->100 tx 50->50$' "$T/out"
+rm -rf "${R:?}/proc/net/snmp" "${R:?}/sys"
+# each step that brings management back stays, and ends the ladder
+for fix in acl:2 vlan-off:3 vlan-4009:4 pvid-4009:5 meters:6; do
+	s=${fix#*:} fix=${fix%:*}
+	ladder 160 FAKE_MGMT="$fix" FAKE_PON_AFTER=0
+	has "ladder: step $s [a-z0-9-]*: [1-9][0-9]* unicast to br0 in 15 s (resumed); " "$T/out"
+	has "ladder: step $s restored management$" "$T/out"
+	lacks "ladder: step $s [a-z0-9-]* undone" "$T/out"
+	lacks "ladder: step $((s + 1)) " "$T/out"
+	lacks 'no step restored management' "$T/out"
+	has "\] ladder: step $s restored management$" "$LB"
+done
+# step 1: the RG trap gone (OMCI) and the daemon's own 3 re-adds failed:
+# the ladder adds it again, which brings management back
+ladder 400 FAKE_MGMT=trap FAKE_TRAP_GONE=1 FAKE_ACL_ADD_FAILS=3 FAKE_PON_AFTER=200
+has 'the management trap did not stay after 3 tries' "$T/out"
+has 'ladder: step 1 rg-trap: before rg trap gone; after rg trap present$' "$T/out"
+has 'ladder: step 1 restored management$' "$T/out"
+has 'ladder: step 1 rg-trap: [1-9][0-9]* unicast to br0 in 15 s (resumed); ' "$T/out"
+lacks 'ladder: step 2 ' "$T/out"
+# a step that cannot be put in place says so, and the next one follows
+ladder 160 FAKE_MGMT=vlan-4009 FAKE_PON_AFTER=0 FAKE_SET_FAIL=12433
+has 'ladder: step 3 vlan-off failed: before vlan-function=1 pvid lan=1 cpu=1; after vlan-function=1 pvid lan=1 cpu=1$' "$T/out"
+has 'ladder: step 4 restored management$' "$T/out"
+# odi-debug/no-ladder: off
+: >"$D/no-ladder"
+ladder 40 FAKE_MGMT=none FAKE_PON_AFTER=0
+has 'ladder: off (odi-debug/no-ladder)$' "$T/out"
+c=$(grep -c 'ladder: ' "$T/out")
+if [ "$c" = 1 ]; then ok; else bad "$c ladder lines with no-ladder, want 1"; fi
+lacks '^switch ' "$T/log"
+rm -f "$D/no-ladder"
 
 echo "debug.sh: $n checks, $fails failed"
 [ $fails -eq 0 ]
