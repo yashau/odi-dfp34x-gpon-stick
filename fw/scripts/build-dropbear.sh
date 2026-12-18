@@ -32,7 +32,7 @@ CFLAGS="-Os $RLX_CFLAGS -ffunction-sections -fdata-sections" \
 LDFLAGS="-static -Wl,--gc-sections" \
 ./configure --host="$T" --disable-zlib --disable-lastlog --disable-utmp \
 	--disable-utmpx --disable-wtmp --disable-wtmpx --disable-pututline --disable-pututxline \
-	--disable-harden --enable-static > "$LOG" 2>&1 || { tail -30 "$LOG" >&2; exit 1; }
+	--disable-harden --disable-openpty --enable-static > "$LOG" 2>&1 || { tail -30 "$LOG" >&2; exit 1; }
 make -j"$(nproc)" PROGRAMS="dropbear dropbearkey" MULTI=1 >> "$LOG" 2>&1 ||
 	{ grep -i error "$LOG" | head -20 >&2; tail -10 "$LOG" >&2; exit 1; }
 warn_summary "$LOG"

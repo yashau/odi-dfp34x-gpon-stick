@@ -9,6 +9,9 @@ mount -t sysfs sysfs /sys
 mount -t ramfs ramfs /var
 mount -t tmpfs mdev /dev
 echo /bin/mdev > /proc/sys/kernel/hotplug
+# mdev -s also makes the kernel's only PTYs, the two legacy BSD ones
+# (/dev/ptyp0-1, /dev/ttyp0-1) that dropbear uses. The kernel has no UNIX98
+# PTYs (no devpts, no /dev/ptmx), so the mount below is skipped.
 mdev -s
 if grep -q devpts /proc/filesystems; then
 	mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
