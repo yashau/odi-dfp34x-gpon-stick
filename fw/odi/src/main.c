@@ -139,57 +139,44 @@ static int ask_yes(const char *q)
 	return line[0] == 'y' || line[0] == 'Y';
 }
 
-static int write_reboot_list(const struct plan *p)
+/* odi.toml for a reboot-class apply: the file as it is (none: the
+ * defaults the boot ran on) with only the plan's reboot-class keys taken
+ * from to. Live changes stay unsaved until odi config save. 0 or 1. */
+static int startup_merge(const struct plan *p, const struct cfg *to, struct cfg *startup)
 {
-	char t[1024];
-	size_t o = 0;
-	int i;
+	char e[256];
+	int i, k;
 
-	for (i = 0; i < p->n; i++)
-		if (reg_keys[p->keys[i]].aclass == AC_REBOOT && o + 70 < sizeof(t))
-			o += (size_t)snprintf(t + o, sizeof(t) - o, "%s\n",
-					      reg_keys[p->keys[i]].path);
-	if (!o)
-		return 0;
-	/* Merge with keys from an earlier apply. */
-	{
-		char old[1024];
-		FILE *f = fopen(odi_path(P_REBOOTREQ), "r");
-		size_t n = 0;
-
-		if (f) {
-			n = fread(old, 1, sizeof(old) - 1, f);
-			fclose(f);
-		}
-		old[n] = 0;
-		if (n && n + o < sizeof(t)) {
-			memmove(t + n, t, o);
-			memcpy(t, old, n);
-			o += n;
-		}
+	if (load(startup, P_STARTUP) < 0)
+		return 1;
+	for (i = 0; i < p->n; i++) {
+		k = p->keys[i];
+		if (reg_keys[k].aclass == AC_REBOOT && cfg_copy_key(startup, to, k, e, sizeof(e)))
+			return err1("%s: %s", odi_path(P_STARTUP), e);
 	}
-	return atomic_write(odi_path(P_REBOOTREQ), t, o) < 0;
+	return 0;
 }
 
-/* The reboot list before a reboot-class apply --confirm: a rollback
- * puts it back (ctl.c), so keys waiting from earlier applies stay. */
-static int save_reboot_list(void)
+/* A plain apply that failed: the steps that worked go back, as an apply
+ * --confirm's rollback does, so the stick runs applied.toml again. */
+static void undo_apply(const struct cfg *from, const struct cfg *to)
 {
-	char t[1024];
-	FILE *f = fopen(odi_path(P_REBOOTREQ), "r");
-	size_t n;
+	struct plan back;
+	int bad;
 
-	if (!f) {
-		unlink(odi_path(P_REBOOTREQ_PREV));
-		return 0;
-	}
-	n = fread(t, 1, sizeof(t), f);
-	fclose(f);
-	return atomic_write(odi_path(P_REBOOTREQ_PREV), t, n) < 0;
+	plan_build(to, from, &back);
+	printf("rolling back %d key%s\n", back.n, back.n == 1 ? "" : "s");
+	bad = apply_run(&back, to, from, odi_hw(), stdout);
+	if (bad)
+		fprintf(stderr,
+			"odi: rolling back: %d step%s failed too; the stick may not run "
+			"what applied.toml says until odi config apply succeeds\n",
+			bad, bad == 1 ? "" : "s");
 }
 
 static int cmd_apply(int argc, char **argv)
 {
+	static struct cfg startup; /* odi.toml with this apply's reboot keys */
 	char e[256];
 	long timeout = 0;
 	int have, i, bad;
@@ -238,6 +225,8 @@ static int cmd_apply(int argc, char **argv)
 	if (p.reboot && access(odi_path(P_CFGFAIL), F_OK) == 0)
 		return err1("the config partition is not mounted: reboot keys could not reach the "
 			    "next boot; not applied");
+	if (p.reboot && startup_merge(&p, &cb, &startup))
+		return err1("odi.toml cannot take the reboot keys; not applied");
 	state_load(&s);
 	act = confirm_step(&s, CE_APPLY, mono_now(), (unsigned)timeout, p.reboot);
 	if (act & CA_REFUSE)
@@ -252,17 +241,15 @@ static int cmd_apply(int argc, char **argv)
 		if (p.reboot) {
 			struct stat st;
 
-			/* What the next boot would have run: the startup
-			 * file, or (if there is none) what runs now. */
+			/* What the next boot would have run: odi.toml, or no
+			 * file (a rollback then removes the one this writes). */
 			if (stat(odi_path(P_STARTUP), &st) == 0) {
 				if (load(&ca, P_STARTUP) < 0 || write_cfg(P_STARTUP_PREV, &ca) ||
 				    load_applied(&ca))
 					return 1;
-			} else if (write_cfg(P_STARTUP_PREV, &ca)) {
-				return 1;
+			} else if (unlink(odi_path(P_STARTUP_PREV)) < 0 && errno != ENOENT) {
+				return err1("%s: %s", odi_path(P_STARTUP_PREV), strerror(errno));
 			}
-			if (save_reboot_list())
-				return 1;
 		}
 		if (state_save(&s))
 			return 1;
@@ -277,17 +264,19 @@ static int cmd_apply(int argc, char **argv)
 			write_cfg(P_APPLIED, &cb);
 			do_rollback(stdout);
 		} else {
+			fprintf(stderr, "odi: %d step%s failed; rolling back\n", bad,
+				bad == 1 ? "" : "s");
+			undo_apply(&ca, &cb);
 			fprintf(stderr,
-				"odi: %d step%s failed; the pending config is kept, "
-				"fix it and run odi config apply again\n",
-				bad, bad == 1 ? "" : "s");
+				"odi: the pending config is kept: fix it and run odi config "
+				"apply again\n");
 		}
 		return 1;
 	}
 	if (write_cfg(P_APPLIED, &cb))
 		return 1;
 	if (p.reboot) {
-		if (write_cfg(P_STARTUP, &cb) || write_reboot_list(&p))
+		if (write_cfg(P_STARTUP, &startup))
 			return 1;
 		printf("startup config written; reboot to use it\n");
 	}
@@ -313,7 +302,6 @@ static int cmd_confirm(void)
 		return err1("nothing is waiting for confirmation");
 	unlink(odi_path(P_ROLLBACK));
 	unlink(odi_path(P_STARTUP_PREV));
-	unlink(odi_path(P_REBOOTREQ_PREV));
 	if (state_save(&s))
 		return 1;
 	printf("confirmed\n");
@@ -477,7 +465,7 @@ static int cmd_config(int argc, char **argv)
 	if (!strcmp(argv[0], "tick") && argc == 1)
 		return lock_run() ? 1 : do_tick(stdout);
 	if (!strcmp(argv[0], "boot") && argc == 1)
-		return do_boot(stdout) == 1;
+		return do_boot(stdout);
 	return usage();
 }
 
@@ -659,7 +647,8 @@ static int cmd_show(int argc, char **argv)
 		return show_pon(&ro, stdout);
 	if (!strcmp(area, "optics"))
 		return show_optics(&ro, stdout);
-	if (load_applied(&ca))
+	/* what runs: reboot-class keys as this boot started */
+	if (load_running(&ca))
 		return 1;
 	if (!strcmp(area, "system"))
 		return show_system(&ro);

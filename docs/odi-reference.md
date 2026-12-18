@@ -46,8 +46,9 @@ odi flash get|set|all ...     the flash shim omci_app calls (also run as flash)
 **Applies** says what a change takes:
 
 - `live`: applied to the running stick at once;
-- `reboot`: written to the startup config (and `omci_app`'s files), used from the
-  next boot; `odi show status` and `odi config diff` list it until then;
+- `reboot`: written to the startup config, used from the next boot (a restart of
+  `omci_app` before it keeps the boot's values); `odi show status` and
+  `odi config diff` list it until then;
 - `+ confirm`: the change could cut off management, so it needs
   `odi config apply --confirm <time>` and rolls back unless confirmed.
 

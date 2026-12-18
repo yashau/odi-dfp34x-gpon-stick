@@ -1,7 +1,8 @@
 /* /etc/scripts/flash (and /bin/flash): stock omci_app and its hsq
  * plugin run `flash get <KEY>` and `flash set <KEY> <value>` through
- * popen. The vendor script asks configd; this answers from odi's
- * config without anything resident:
+ * popen. The vendor script asks configd; this answers from the config
+ * this boot runs (load_running: a reboot-class apply waits for the next
+ * boot) without anything resident:
  *
  *   get     "KEY=value\n" in the vendor's form; omci_app takes what
  *           follows the first '=' up to the newline. A key odi has no
@@ -11,7 +12,9 @@
  *           return it until reboot. Never written to flash: odi.toml is
  *           the only persistent settings store.
  *   default refused (the hsq plugin's "flash default cs|hs").
- *   all     every key odi answers. */
+ *   all     every key odi answers.
+ *
+ * Exit status as odi's: 0 done, 1 failed or refused, 2 bad usage. */
 #ifndef ODI_FLASH_H
 #define ODI_FLASH_H
 
