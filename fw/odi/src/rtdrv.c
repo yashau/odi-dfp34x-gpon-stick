@@ -133,11 +133,11 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * copied to the CPU by a switch ACL (rtk_acl_igrRuleEntry_add,
 	 * 9cd2c: setsockopt 10222 per field, then 10223, 500 bytes; _del,
 	 * 9cc9c: 10224, the index @0x158). The debug image's ladder also
-	 * can use the _del and these VLAN sets (9961c, 98cf4, 9907c:
+	 * uses the _del and these VLAN sets (9961c, 98cf4, 9907c:
 	 * setsockopt 12425, 12438, 12433, 132 bytes; vlan_port_set the vid
 	 * @0, member @0x18, untag @0x1c; portPvid_set the port @0x34, pvid
-	 * @0x44; vlanFunctionEnable_set the enable @0x2c), which odi has no
-	 * encoder for until something uses them. Not verified: no
+	 * @0x44; vlanFunctionEnable_set the enable @0x2c), encoded in
+	 * ladder.c: a debug-only build has their only callers. Not verified: no
 	 * stick has run any of them; the 2IY3's diag issues each through
 	 * the same librtk wrapper. */
 	[RT_L2_ADDR_ADD] = { "rtk_l2_addr_add", 's', 10837, 516, 0 },

@@ -129,7 +129,15 @@ echo "0 eth0.2" > "$P/rtl8686gmac/dev_port_mapping"
 cat > "$T/stub/sleep" <<EOF
 #!/bin/sh
 awk -v d="\$1" '{ printf "%.2f %s\n", \$1 + d, \$2 }' "$P/uptime" > "$P/uptime.new" && mv "$P/uptime.new" "$P/uptime"
-[ "\$(cut -d. -f1 "$P/uptime")" -lt 250 ] || echo 5 > "$R/fake/pon_state"
+now=\$(cut -d. -f1 "$P/uptime")
+# the PON state: "<from uptime> <state>" lines in pon-seq (the last one
+# due wins), else O5 from 250 s
+if [ -f "$T/pon-seq" ]; then
+	awk -v now="\$now" '\$1 <= now { s = \$2 } END { if (s != "") print s }' "$T/pon-seq" > "$T/pon.new"
+	[ ! -s "$T/pon.new" ] || mv "$T/pon.new" "$R/fake/pon_state"
+elif [ "\$now" -ge 250 ]; then
+	echo 5 > "$R/fake/pon_state"
+fi
 EOF
 # dmesg: a line that looks like trouble, then one more line per call
 cat > "$T/stub/dmesg" <<EOF
@@ -212,7 +220,9 @@ init
 # 3 times, then stops checking
 FAKE_RG_ACL_GONE=1 timeout 30 "$ODI" daemon --passes 30 > /dev/null 2>&1 < /dev/null
 if ODI=$T/odi-host-link DEBUG_END=400 timeout 300 sh "$DBG" snap; then ok; else bad "snap failed"; fi
-S2=$D/snap-2.log F2=$D/fast-2.log L2=$D/link-2.log
+# each ring read as one file: the older half, then the newer
+for k in snap fast link; do cat "$D/$k-2.log.1" "$D/$k-2.log" > "$T/$k-2.all" 2> /dev/null; done
+S2=$T/snap-2.all F2=$T/fast-2.all L2=$T/link-2.all
 # boot 1's files gzipped (stock has no gunzip: docs say how to read them)
 absent "$D/boot-1.log"
 absent "$D/snap-1.log"
@@ -267,11 +277,22 @@ c=$(grep -c '\] pon: ' "$D/boot-2.log")
 if [ "$c" = 2 ]; then ok; else bad "$c pon lines, want 2"; fi
 has '^== \[250.00\] fast +0 s$' "$F2"
 has '^== \[251.00\] fast +1 s$' "$F2"
+# the window (the boot's only one) fits one file of the ring and ends
+# early at its cap, 7168 bytes
+if [ "$(head -n 1 "$D/fast-2.log")" = "== [250.00] fast +0 s" ]; then ok; else
+	bad "the O5 window does not start fast-2.log: $(head -n 1 "$D/fast-2.log")"
+fi
+absent "$D/fast-2.log.1"
 has '^== \[259.00\] fast +9 s$' "$F2"
 lacks '^== \[280.00\] fast +30 s$' "$F2"
-has 'debug: cap reached, [0-9]* bytes dropped' "$F2"
+has '\] debug.sh: fast window ends at +[0-9]* s: [0-9]* bytes, 7168 at most$' "$D/boot-2.log"
+wend=$(sed -n 's/.*debug.sh: fast window ends at +\([0-9]*\) s: \([0-9]*\) bytes.*/\1 \2/p' "$D/boot-2.log")
+wbytes=${wend#* } wend=${wend% *}
 nf=$(grep -c '^== \[' "$F2")
-if [ "$nf" -ge 10 ] && [ "$nf" -lt 31 ]; then ok; else bad "$nf fast snapshots, want 10 to 30"; fi
+if [ "$nf" = "$wend" ] && [ "$nf" -ge 10 ]; then ok; else bad "$nf fast snapshots, want $wend (10 or more)"; fi
+if [ "$(wc -c < "$F2")" = "$wbytes" ] && [ "$wbytes" -le 7168 ]; then ok; else
+	bad "the fast ring holds $(wc -c < "$F2") bytes, the window $wbytes (7168 at most)"
+fi
 has '^== \[240.00\] snapshot$' "$S2"
 c=$(awk '/^== \[/ { t = $2; gsub(/[][]/, "", t); if (t + 0 > 240 && t + 0 < 300) n++ } END { print n + 0 }' "$S2")
 if [ "$c" = 0 ]; then ok; else bad "$c regular snapshots between 240 and 300 s, want 0"; fi
@@ -308,10 +329,10 @@ has '^devMode: bridge$' "$F2"
 has '^veip: 1$' "$F2"
 lacks '^-- omci wanInfo:$' "$F2"
 # the caps hold; the run ends on time
-size=$(wc -c < "$S2")
-if [ "$size" -le 16384 ]; then ok; else bad "snap-2.log is $size bytes, cap 16384"; fi
-size=$(wc -c < "$F2")
-if [ "$size" -le 8192 ]; then ok; else bad "fast-2.log is $size bytes, cap 8192"; fi
+for f in snap-2.log snap-2.log.1 fast-2.log link-2.log; do
+	size=$(wc -c < "$D/$f")
+	if [ "$size" -le 8192 ]; then ok; else bad "$f is $size bytes, half the ring 8192"; fi
+done
 # the O5 capture: noted; the whole state at +0, +10 and +30 s, the
 # counters every 1 s for 20 s, into pon-2.log under its own cap
 O2=$D/pon-2.log
@@ -398,6 +419,37 @@ if timeout 10 sh "$DBG" snap; then ok; else bad "snap with no log this boot"; fi
 absent "$D/snap-4.log"
 sh "$DBG" note "should not land"
 absent "$T/run/debug-pending"
+
+# -- boot 4: a window that is not into O5 ends at 7 KiB; a change during
+# a window carries it on (O1 -> O2 at 20 s, O2 -> O3 at 25 s); the next
+# window starts a file of its own (O3 -> O1 at 120 s)
+boot
+init
+printf '20 2\n25 3\n120 1\n' > "$T/pon-seq"
+if DEBUG_END=200 timeout 300 sh "$DBG" snap; then ok; else bad "snap (boot 4) failed"; fi
+rm -f "$T/pon-seq"
+B4=$D/boot-4.log
+has '\] pon: O1 -> O2: ' "$B4"
+has '\] pon: O2 -> O3: ' "$B4"
+has '\] pon: O3 -> O1: ' "$B4"
+c=$(grep -c 'debug.sh: fast window ends at +[0-9]* s: [0-9]* bytes, 7168 at most$' "$B4")
+if [ "$c" = 2 ]; then ok; else bad "$c windows ended at 7 KiB, want 2"; fi
+cat "$D/fast-4.log.1" "$D/fast-4.log" > "$T/fast-4.all"
+has '^== \[25.00\] fast +5 s$' "$T/fast-4.all"
+lacks '^== \[25.00\] fast +0 s$' "$T/fast-4.all"
+if [ "$(head -n 1 "$D/fast-4.log.1")" = "== [20.00] fast +0 s" ]; then ok; else
+	bad "fast-4.log.1 does not start with the first window: $(head -n 1 "$D/fast-4.log.1")"
+fi
+if [ "$(head -n 1 "$D/fast-4.log")" = "== [120.00] fast +0 s" ]; then ok; else
+	bad "fast-4.log does not start with the second window: $(head -n 1 "$D/fast-4.log")"
+fi
+for f in fast-4.log fast-4.log.1; do
+	size=$(wc -c < "$D/$f")
+	if [ "$size" -le 7168 ]; then ok; else bad "$f is $size bytes, a window 7168 at most"; fi
+done
+# boot 2's ring files gzipped like the rest
+exists "$D/snap-2.log.1.gz"
+absent "$D/snap-2.log.1"
 
 # -- bad usage
 if sh "$DBG" bogus > /dev/null 2>&1; then bad "bad usage accepted"; else ok; fi

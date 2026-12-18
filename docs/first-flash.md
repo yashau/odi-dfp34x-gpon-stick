@@ -612,8 +612,12 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   rx=-21.90dBm`: O-state, signal, sync, alarms such as LOS, rx power). The
   first reading and every change of O-state go into `boot-<n>.log`
   (`pon: O1 -> O5: ...`), and a change starts a **fast window**: a snapshot
-  every second for 30 s in `/var/config/odi-debug/fast-<n>.log` (see below;
-  its 8 KiB hold the first 10 to 15 s of the boot's first window).
+  every second for 30 s in `/var/config/odi-debug/fast-<n>.log` (see below).
+  A window starts a file of its own and stops early at 7 KiB, about 10 to
+  15 s (`debug.sh: fast window ends at +<s> s: <bytes> bytes, 7168 at
+  most`), so the ring keeps the window before the newest whole. A change
+  during a window carries it on (its `+<s>` keeps counting from the first
+  change).
 - A change to O5 also starts the **O5 capture**, into
   `/var/config/odi-debug/pon-<n>.log` (`boot-<n>.log` says `debug.sh: O5:
   the whole state into pon-<n>.log now, 10 s and 30 s later, counters every
@@ -681,8 +685,8 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   route`, `/proc/net/arp` (`arp ...`), `rp_filter`, `arp_ignore`,
   `arp_filter` and `accept_local` for `all`, `br0` and `eth0.2` (`-` where
   the kernel has none), the names under `/proc/rtl8686gmac` and its
-  `dev_port_mapping`. Once `link-<n>.log` is full, later snapshots go back
-  to `snap-<n>.log`.
+  `dev_port_mapping`. If the 64 KiB total leaves `link-<n>.log` no room, a
+  snapshot goes to `snap-<n>.log` instead.
 - A fast-window snapshot (`== [<uptime>] fast +<s> s`) has the PON state
   line, the `/proc/net/dev` packet and drop counters on one line, the MIB
   counters of the LAN and CPU ports (`tpD` is dot1dTpPortInDiscards, the
@@ -708,41 +712,60 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   a member of; whether its switch ACLs apply); and odi's
   [management pins](custom-firmware.md#management-pins) (`pin l2 vlan 4009
   ivl 4009: ok (port=3 flags=0x44 index=...)`, `pin arp acl 63: ok (...)`).
+- With the fibre in, `odi daemon` runs the [management
+  ladder](#the-management-ladder) when management is lost after O5.
 - `<n>` counts boots of the debug image (`/var/config/odi-debug/seq`). The
   files of up to the last 4 boots are kept; at each boot the previous
-  boots' files are gzipped (`boot-<n>.log.gz`).
+  boots' files are gzipped (`boot-<n>.log.gz`, `snap-<n>.log.1.gz`).
+
+**The snapshot files are rings.** `snap-<n>.log`, `fast-<n>.log` and
+`link-<n>.log` each keep their newest 16 KiB, not their first: each is two
+files, `<kind>-<n>.log.1` (older) and `<kind>-<n>.log` (newer), of at most
+8 KiB. When the newer one is full, it replaces the older one and a new one
+starts. So after a power cut the minutes before it are still on flash.
+**Read `<kind>-<n>.log.1` first, then `<kind>-<n>.log`.** `boot-<n>.log` and
+`pon-<n>.log` are not rings: they keep their first 16 KiB (`odi init`, then
+the PON changes, the daemon's and the ladder's lines) and 20 KiB (the O5
+capture, then the ladder's lines).
 
 The config partition also holds the stick's identity, and the old firmware
 erases it if its JFFS2 doesn't mount. So the log keeps to fixed limits: 88
-KiB under `odi-debug/` in all, and per boot 16 KiB each of boot log,
-regular snapshots and snapshots after the host link, 8 KiB of fast
-snapshots and 20 KiB of O5 capture; nothing is written once the partition
-would have less than 64 KiB free. What the boot log may still grow by is
-kept free of snapshots, so `odi init`, the PON state changes, the daemon's
-host SerDes search and the reboot reason always have room; what
-`link-<n>.log` may still grow by is kept free of the other snapshots, so
-when the total runs short it is the snapshots before the link and the fast
-windows that are refused, not the state after the link; and what
+KiB under `odi-debug/` in all, and per boot 16 KiB of boot log, 20 KiB of
+O5 capture and three rings of 16 KiB (snap, fast and link); nothing is
+written once the partition would have less than 64 KiB free. What the boot
+log may still grow by is kept free of snapshots, so `odi init`, the PON
+state changes, the daemon's lines and the reboot reason always have room;
+what `link-<n>.log` may still grow by is kept free of the other snapshots,
+so when the total runs short it is the snapshots before the link and the
+fast windows that are refused, not the state after the link; and what
 `pon-<n>.log` may still grow by is kept free of everything else, the boot
 log included, so the O5 capture lands however full the rest is. One O5
-capture is about 14 KiB (three dumps of about 4 KiB, 21 counter lines). A
-fast snapshot is about 0.5 KiB, the first of a window about 2.5 KiB. To fit
-16 KiB, the regular snapshots come
-every 10 s and carry the MIB counters only every 60 s. At boot, the previous
-boots' logs count at an eighth of their size, as they are about to be
-gzipped, so a full trial boot is kept for the boot after it. A full boot leaves little room for older
-ones, so read the logs after each trial. What a limit kept out is marked in
-the file with `debug: cap reached, <bytes> bytes dropped`; a boot that found
-too little free space keeps no log and says `debug: no persistent log this
+capture is about 14 KiB (three dumps of about 4 KiB, 21 counter lines); the
+ladder's lines follow it there. A full ring only turns over, so it needs no
+more room; one that the total leaves short turns over early. A fast
+snapshot is about 0.5 KiB, the first of a window about 2.5 KiB, so a 7 KiB
+window covers 10 to 15 s with its `/proc/omci` and kernel lines. At boot,
+the previous boots' logs count at an eighth of their size, as they are
+about to be gzipped, so a full trial boot is kept for the boot after it. A
+full boot leaves little room for older ones, so read the logs after each
+trial. What a limit kept out is marked in the file: `debug: cap reached,
+<bytes> bytes dropped` in the boot log and `pon-<n>.log`, `debug: no room,
+<bytes> bytes dropped` (or `too big`) in a ring; a boot that found too
+little free space keeps no log and says `debug: no persistent log this
 boot` on the console.
 
-How much it writes to flash: a trial boot that reaches O5 writes at most
-the caps, about 76 KiB, nearly all in its first 30 minutes (after that only
-the daemon's notes, a few KiB an hour until the boot log's cap). Each append
-is synced, and JFFS2 adds a node header of about 70 bytes to each, so a
-boot is about 100 KiB of flash writes: about 25 erases of the partition's
-4 KiB blocks, which JFFS2 spreads over its 60 blocks. That is under one
-erase per block per trial boot, against the NOR's rated 100,000.
+**Flash wear.** The partition is JFFS2 on NOR rated for about 100,000 erase
+cycles per block. After 180 s of uptime the snapshots (one about every 60 s,
+3-4 KiB with the network path) write about 60 bytes/s, about 210 KiB an
+hour. JFFS2 spreads that over the partition's blocks: with 4 KiB erase
+blocks (240 KiB is not a multiple of 64 KiB), about 50 erases an hour, under
+one per block per hour. The first 180 s (a snapshot every 10 s, about 200
+bytes/s), the fast windows (about 450 bytes/s, 7 KiB at most each) and the
+O5 capture (about 14 KiB over 30 s) add about 70 KiB a boot. The snapshots
+stop at 30 minutes, so a trial boot writes about 160 KiB in all. Each
+append is synced, and JFFS2 adds a node header of about 70 bytes to each,
+so about 200 KiB of flash writes: about 50 erases of the partition's 60
+blocks, under one per block per trial boot.
 
 ### Before the trial
 
@@ -831,6 +854,109 @@ How to read the results:
 - **Storm re-asserts.** The `storm` and `rg-storm` lines show what OMCI set
   and what the daemon put back.
 
+### The management ladder
+
+When management is lost after the PON reaches O5, `odi daemon` tries
+changes to the LAN side of the switch one at a time and logs which one
+brings it back. It touches only the LAN port, the CPU port and RG's LAN
+side, never the PON.
+
+**When it runs.** All of these must hold:
+
+- the PON has reached O5 at least 15 s ago;
+- `br0` has received unicast to its own MAC since the daemon started
+  (management worked once);
+- `br0` has received no unicast to its own MAC for 5 s.
+
+Unicast is counted as the trial guard counts it (frames the kernel takes
+as addressed to the stick), and an ICMP echo request that reached the stack
+counts too. Keep the 1 s ping running, from power-on: with no unicast
+before O5 + 15 s, the ladder says it is not armed and waits for the first.
+
+The [management pins](custom-firmware.md#management-pins) (br0's MAC on
+the CPU port in the L2 table, the ARP copy ACL) stay in place throughout:
+the ladder never removes them, and undoing a step leaves them alone. Its
+own ACL (step 2) goes at the lowest free entry, the pins' at the highest.
+
+**The steps, in order.** Each is put in place, given 15 s, then judged.
+
+| Step | Name | What it does |
+|---|---|---|
+| 1 | `rg-trap` | adds the RG [management trap](custom-firmware.md#rg-init-and-the-lan-interface) again if it is gone |
+| 2 | `acl-trap` | adds a switch ACL (not RG) at the lowest free entry (the highest priority free): from port 0 to br0's MAC, trap to the CPU |
+| 3 | `vlan-off` | turns the VLAN function off, with PVID 0 on ports 0 and 3, as the 2C3's stock firmware runs |
+| 4 | `vlan-4009` | makes port 0 an untagged member of VLAN 4009, with the CPU port a member (diagnostic) |
+| 5 | `pvid-4009` | sets port 0's PVID back to 4009 (diagnostic) |
+| 6 | `meters` | turns port 0's storm control off and lifts every RG share meter at rate 0 to the maximum (diagnostic) |
+
+- A step that brings unicast back stays in place, and the ladder stops.
+- A step that doesn't is undone before the next one. Step 1 is the
+  exception: the trap is `odi init`'s own rule, so it is kept.
+- A step with nothing to change (for example, the trap is still there) is
+  passed over at once.
+
+**What you see.** About 6-9 s after O5 the ping stops, as on stock. From
+O5 + 15 s the steps follow every 15 s, so all six take about 90 s. If one
+works, the ping comes back within that step's 15 s and stays. If none
+works, the ping stays dead: power-cycle as usual.
+
+**How to read the `ladder:` lines.** They are in `pon-<n>.log` after the
+O5 capture (stamped, every line, within that file's 20 KiB), in
+`boot-<n>.log` (stamped, at most 8 at once and then one per 3 s; a line
+held back is in `odi log`, and the next one that lands says how many were
+held back) and in `odi log` (`odi daemon: ladder: ...`).
+
+- `ladder: O5; watching unicast to br0 from O5+15 s (seen so far)`. With
+  `none so far`, management hasn't worked yet on this boot.
+- `ladder: not armed at O5+15 s: no unicast to br0 seen since odi daemon
+  started (<k> other frames); it arms at the first`. Nothing reached the
+  stick, so there is no management to lose; check the ping ran from
+  power-on. `ladder: armed at O5+<s> s: unicast to br0 seen` follows if
+  unicast comes later.
+- `ladder: management lost at O5+<s> s: no unicast to br0 for <s> s (<k>
+  other frames); trying the steps`. The other frames are what br0 still
+  received, such as broadcasts.
+- `ladder: step <N> <name>: before <state>; after <state>`. The step is in
+  place. The state is what the step touches, read back from the switch:
+  - `rg trap present|gone`;
+  - `acl <i> valid= ports= fwd= act= to=` and `lan acl-state` (port 0's ACL
+    state, 1 when on);
+  - `vlan-function= pvid lan= cpu=`;
+  - `vlan 4009 member= untag=` (port masks: bit 0 is the LAN port, 3 the
+    CPU);
+  - `pvid lan=`;
+  - `storm lan uc= umc= mc= bc=; rg meters at 0: <indices>`.
+
+  `?` is a read that failed.
+- `ladder: step <N> <name>: <state>, nothing to change` and `ladder: step
+  <N> <name> failed: before ...; after ...`. The ladder goes on to the next
+  step.
+- `ladder: step <N> <name>: <k> unicast to br0 in 15 s (resumed|none); icmp
+  InEchos <a>-><b> OutEchoReps <c>-><d>; eth0.2 rx <e>-><f> tx <g>-><h>`.
+  This is the verdict:
+  - `InEchos` rising means the pings reach the stack;
+  - `OutEchoReps` rising means it answers them;
+  - `eth0.2` rx rising with no unicast means the frames reach the CPU but
+    not br0.
+- `ladder: step <N> restored management`. **This is the answer.** The
+  steps before it were undone, and this one stays in place until a reboot.
+- `ladder: step <N> <name> undone: before ...; after ...`. The `after` part
+  should match the step's own `before`. Step 2's says `acl <i> no longer
+  the ladder's; left alone` if something else holds that entry by then.
+- `ladder: no step restored management; each was undone`.
+- `ladder: off (odi-debug/no-ladder)`.
+
+**Off for a trial:** from the old firmware, before the trial:
+
+```sh
+old 'mkdir -p /var/config/odi-debug; echo x > /var/config/odi-debug/no-ladder'   # off
+old 'rm -f /var/config/odi-debug/no-ladder'                                      # on
+```
+
+On the trial firmware, `new 'echo x > /var/config/odi-debug/no-ladder'`
+stops it within a second, undoing a step that is in place. Normal builds
+have no ladder.
+
 ### The fibre trial
 
 To see what happens to management when the PON comes up (on some OLTs
@@ -849,17 +975,22 @@ time with the owner: it drops their internet.
 4. Keep a ping running, one per second with a timestamp, for example
    `ping -D $STICK | tee ping.txt` (Linux) and plug the fibre in. Note the
    time you plugged it.
-5. Watch the ping for 2 minutes. If management stays, record `new 'odi
-   show pon'` again.
+5. Watch the ping for 3 minutes (the [management
+   ladder](#the-management-ladder) takes about 2). Note when it stopped and
+   when, if ever, it came back. If management stays or comes back, record
+   `new 'odi show pon; odi log | grep ladder'`.
 6. Then, whether it stayed or not: unplug the fibre and power-cycle the
    stick (it is not committed, so it comes back on the old firmware), and
    [read the logs](#read-the-logs-after-a-fallback). Send `ping.txt` and
    the time the fibre went in with them.
 
 `boot-<n>.log` has the `pon:` lines with the uptime of each O-state
-change and the daemon's checks after O5; `fast-<n>.log` the second-by-second
-state around each change; `pon-<n>.log` the whole state at O5, 10 s and
-30 s later, and the counters every second for the first 20 s.
+change, the daemon's checks after O5 and the `ladder:` lines;
+`fast-<n>.log.1` and `fast-<n>.log` the second-by-second state around each
+change; `pon-<n>.log` the whole state at O5, 10 s and 30 s later, the
+counters every second for the first 20 s, then the `ladder:` lines;
+`link-<n>.log.1` and `link-<n>.log` the last minutes before the power
+cycle.
 
 ### Read the logs after a fallback
 
@@ -869,11 +1000,14 @@ directly:
 ```sh
 old 'cat /var/config/odi-debug/seq; ls -l /var/config/odi-debug'
 old 'cat /var/config/odi-debug/boot-<n>.log' > boot-<n>.log
-old 'cat /var/config/odi-debug/snap-<n>.log' > snap-<n>.log
-old 'cat /var/config/odi-debug/fast-<n>.log' > fast-<n>.log
-old 'cat /var/config/odi-debug/link-<n>.log' > link-<n>.log
+for k in snap fast link; do
+  old "cat /var/config/odi-debug/$k-<n>.log.1 /var/config/odi-debug/$k-<n>.log" > $k-<n>.log
+done
 old 'cat /var/config/odi-debug/pon-<n>.log' > pon-<n>.log
 ```
+
+(A ring's older file may not exist yet; `cat` then says so and prints the
+newer one.)
 
 The stock BusyBox has no `gunzip`, so copy the `.gz` files off and unpack
 them on your machine. SSH firmware: `old 'cat <file>' > <file>` is binary

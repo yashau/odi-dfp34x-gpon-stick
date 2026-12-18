@@ -792,6 +792,20 @@ static int trap_present(const struct hw *h, const struct rt_rg_acl *want)
 	return 0;
 }
 
+#ifdef ODI_DEBUG
+int mgmt_trap_present(const struct hw *h)
+{
+	struct rt_rg_acl a;
+	unsigned char mac[6];
+	int act = trap_action();
+
+	if (act < 0 || dev_mac(h, NULL, "/sys/class/net/br0/address", mac))
+		return -1;
+	trap_rule(&a, mac, act);
+	return trap_present(h, &a);
+}
+#endif
+
 int mgmt_trap_check(const struct hw *h, FILE *o)
 {
 	struct rt_rg_acl a;

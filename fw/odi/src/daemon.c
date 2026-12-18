@@ -33,6 +33,9 @@
  *               keys likewise (switch.enforce_mac_table: the 2C3's
  *               pf_rtk.ko writes the OLT's ageing and limit to the chip)
  *   every 60 s  fake-hwclock: the clock saved once a day (clock.h)
+ *   every 1 s   the debug build only: the management ladder (ladder.h)
+ *               counts br0's unicast and, once management is lost
+ *               after O5, tries its steps
  *   every pass  the status snapshot, events (syslog, SNMP traps) and the
  *               host link drop, outside the lock (snmp_agent.c); SNMP
  *               requests and /metrics scrapes are answered as they
@@ -63,6 +66,7 @@
 #include "guard.h"
 #ifdef ODI_DEBUG
 #include "dbg.h"
+#include "ladder.h"
 #endif
 #include "logd.h"
 #include "metrics.h"
@@ -103,6 +107,9 @@ struct dstate {
 	int pin_have;      /* pin_pvid is set */
 	struct prec rec; /* PON stall recovery */
 	char rec_file[128];
+#ifdef ODI_DEBUG
+	struct ladder ladder; /* ladder.h */
+#endif
 };
 
 static long long started_ms, healthy_ms;
@@ -684,8 +691,15 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 			pass_storm(h, o);
 			pass_l2(h, o);
 		}
+#ifdef ODI_DEBUG
+		ladder_pass(h, &d->ladder, 1, o);
+#endif
 		unlock_run();
 	}
+#ifdef ODI_DEBUG
+	else
+		ladder_pass(h, &d->ladder, 0, o);
+#endif
 	agent_pass(h, n, locked ? &s : NULL, reloaded, o);
 	if (n % 5 == 0)
 		pass_health(h, now);
@@ -745,6 +759,9 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 	d.sds_mode = sds_mode_value("auto"); /* what odi init wrote */
 	d.tick_ms = tick;
 	pr_init(&d.rec);
+#ifdef ODI_DEBUG
+	ladder_init(&d.ladder);
+#endif
 	stop = 0;
 	signal(SIGTERM, on_term);
 	signal(SIGINT, on_term);

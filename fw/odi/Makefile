@@ -67,17 +67,18 @@ WARN_CLANG = -Wno-c11-extensions -Wcast-align -Wcomma -Wconditional-uninitialize
 is_clang = $(shell $(1) --version 2>/dev/null | grep -q clang && echo y)
 warn = $(WARN_COMMON) $(if $(call is_clang,$(1)),$(WARN_CLANG),$(WARN_GCC)) $(DBG_DEF)
 
-# DEBUG=1: the debug build (src/dbg.h): -DODI_DEBUG and src/dbg.c in every
-# build this make runs. A normal build has neither, so its odi is the same
-# bytes whether or not the debug code exists. test and lint also cover the
-# debug build (test-debug, lint-debug).
+# DEBUG=1: the debug build (src/dbg.h, src/ladder.h): -DODI_DEBUG, src/dbg.c
+# and src/ladder.c in every build this make runs. A normal build has none
+# of them, so its odi is the same bytes whether or not the debug code
+# exists. test and lint also cover the debug build (test-debug,
+# lint-debug).
 #
 # FLAVOUR_STAMP holds the flavour the build outputs were made with and
 # changes only when the flavour does, so that switching between DEBUG=1
 # and a normal make rebuilds them rather than reusing the other's.
 DEBUG ?=
 DBG_DEF = $(if $(filter 1,$(DEBUG)),-DODI_DEBUG)
-DBG_SRC = $(if $(filter 1,$(DEBUG)),src/dbg.c)
+DBG_SRC = $(if $(filter 1,$(DEBUG)),src/dbg.c src/ladder.c)
 FLAVOUR = $(if $(filter 1,$(DEBUG)),debug,normal)
 FLAVOUR_STAMP ?= build/flavour
 ifneq ($(FLAVOUR_STAMP),)
@@ -160,10 +161,10 @@ test: unit odi-host odi fuzz-replay
 	@$(if $(filter 1,$(DEBUG)),,$(MAKE) --no-print-directory test-debug)
 
 # Every suite again on the debug build (DEBUG=1) of odi-host.
-$(B)/debug/odi-host: $(HOST_SRC) src/dbg.c $(TEST_HDR)
+$(B)/debug/odi-host: $(HOST_SRC) src/dbg.c src/ladder.c $(TEST_HDR)
 	@mkdir -p $(B)/debug
 	$(HOSTCC) $(ASAN) $(call warn,$(HOSTCC)) -DODI_DEBUG $(FAKE) -o $@ \
-		$(filter-out src/dbg.c,$(HOST_SRC)) src/dbg.c -lm
+		$(filter-out src/dbg.c src/ladder.c,$(HOST_SRC)) src/dbg.c src/ladder.c -lm
 test-debug: $(B)/debug/odi-host
 	@set -e; for t in $(SUITES); do ODI_DEBUG_BUILD=1 sh $$t $(B)/debug/odi-host; done
 
