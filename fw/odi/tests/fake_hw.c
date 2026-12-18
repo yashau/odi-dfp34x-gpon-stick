@@ -144,6 +144,159 @@ static int fk_acl_find(uint8_t *b)
 	return 0x1003;
 }
 
+/* The switch tables odi writes (L2 entries, ACL entries) outlive the
+ * process, as the chip's do, until the run directory goes (a test's
+ * fresh boot): $ODI_RUN_DIR/fake-switch. */
+static int sw_loaded;
+
+static int sw_path(char *p, size_t cap)
+{
+	const char *d = getenv("ODI_RUN_DIR");
+
+	if (!d)
+		return -1;
+	snprintf(p, cap, "%s/fake-switch", d);
+	return 0;
+}
+
+static void sw_load(void)
+{
+	char p[512];
+	FILE *f;
+
+	if (sw_loaded)
+		return;
+	sw_loaded = 1;
+	if (sw_path(p, sizeof(p)) || !(f = fopen(p, "rb")))
+		return;
+	if (fread(&fake.nl2, sizeof(fake.nl2), 1, f) != 1 ||
+	    fread(fake.l2, sizeof(fake.l2), 1, f) != 1 ||
+	    fread(fake.hwacl, sizeof(fake.hwacl), 1, f) != 1 || fake.nl2 < 0 ||
+	    fake.nl2 > (int)(sizeof(fake.l2) / sizeof(fake.l2[0]))) {
+		fake.nl2 = 0;
+		memset(fake.hwacl, 0, sizeof(fake.hwacl));
+	}
+	fclose(f);
+}
+
+static void sw_save(void)
+{
+	char p[512];
+	FILE *f;
+
+	if (sw_path(p, sizeof(p)) || !(f = fopen(p, "wb")))
+		return;
+	fwrite(&fake.nl2, sizeof(fake.nl2), 1, f);
+	fwrite(fake.l2, sizeof(fake.l2), 1, f);
+	fwrite(fake.hwacl, sizeof(fake.hwacl), 1, f);
+	fclose(f);
+}
+
+/* The L2 table: what odi added ($FAKE_PIN_GONE: nothing stays), then
+ * br0's MAC learnt in VLAN 1 (IVL) on the LAN port. */
+static int fk_l2_get(uint8_t *b)
+{
+	struct rt_l2_ucast q;
+	int i, ivl;
+
+	sw_load();
+	rt_dec_l2_addr(b, &q);
+	ivl = (q.flags & RT_L2_IVL) != 0;
+	for (i = 0; i < fake.nl2 && !getenv("FAKE_PIN_GONE"); i++) {
+		if (memcmp(fake.l2[i].mac, q.mac, 6) || ((fake.l2[i].flags & RT_L2_IVL) != 0) != ivl ||
+		    (ivl ? fake.l2[i].vid != q.vid : fake.l2[i].fid != q.fid))
+			continue;
+		rt_put32(b + RT_L2_UCAST + 0xc, fake.l2[i].fid);
+		rt_put32(b + RT_L2_UCAST + 0x14, fake.l2[i].port);
+		rt_put32(b + RT_L2_UCAST + 0x1c, fake.l2[i].flags);
+		rt_put32(b + RT_L2_UCAST + 0x2c, 100 + (uint32_t)i);
+		return 0;
+	}
+	if (!ivl || q.vid != 1)
+		return -ENOENT;
+	rt_put32(b + RT_L2_UCAST + 0x1c, RT_L2_IVL);
+	rt_put32(b + RT_L2_UCAST + 0x2c, 37);
+	return 0;
+}
+
+static void fk_l2_add(const uint8_t *b)
+{
+	struct rt_l2_ucast u;
+	int i, ivl;
+
+	sw_load();
+	rt_dec_l2_addr(b, &u);
+	ivl = (u.flags & RT_L2_IVL) != 0;
+	logf_("l2 add vid %u fid %u port %u flags 0x%x", u.vid, u.fid, u.port, u.flags);
+	for (i = 0; i < fake.nl2; i++)
+		if (!memcmp(fake.l2[i].mac, u.mac, 6) &&
+		    ((fake.l2[i].flags & RT_L2_IVL) != 0) == ivl &&
+		    (ivl ? fake.l2[i].vid == u.vid : fake.l2[i].fid == u.fid))
+			break;
+	if (i == (int)(sizeof(fake.l2) / sizeof(fake.l2[0])))
+		return;
+	if (i == fake.nl2)
+		fake.nl2++;
+	memcpy(fake.l2[i].mac, u.mac, 6);
+	fake.l2[i].vid = u.vid;
+	fake.l2[i].fid = u.fid;
+	fake.l2[i].port = u.port;
+	fake.l2[i].flags = u.flags;
+	sw_save();
+}
+
+/* The switch ACL: FAKE_ACLS entries, 0..3 RG's (valid), the rest what
+ * odi added; past the last an RT_ERR code. $FAKE_ACL_GONE: what odi
+ * added does not stay. */
+static int fk_acl_get(uint8_t *b)
+{
+	unsigned idx = (unsigned)(b[RT_ACL_ENTRY] << 8 | b[RT_ACL_ENTRY + 1]);
+
+	sw_load();
+	if (idx >= FAKE_ACLS)
+		return 0x1003;
+	memset(b + RT_ACL_ENTRY, 0, 256);
+	if (idx < 4) {
+		rt_put32(b + RT_ACL_ENTRY + 0x84, 1u << RT_PORT_PON);
+		rt_put32(b + RT_ACL_ENTRY + 0xfc, 1);
+	} else if (fake.hwacl[idx].valid && !getenv("FAKE_ACL_GONE")) {
+		memcpy(b + RT_ACL_ENTRY, fake.hwacl[idx].entry, 256);
+	}
+	b[RT_ACL_ENTRY] = (uint8_t)(idx >> 8);
+	b[RT_ACL_ENTRY + 1] = (uint8_t)idx;
+	return 0;
+}
+
+static void fk_acl_set(int k, const uint8_t *b)
+{
+	struct rt_acl_entry a;
+	unsigned idx;
+
+	sw_load();
+	rt_dec_acl(b, &a);
+	if (k == RT_ACL_FIELD_ADD) {
+		logf_("acl field type %u word 0x%x", rt_be32(b + RT_ACL_FIELD),
+		      rt_be32(b + RT_ACL_FIELD + 4));
+		return;
+	}
+	if (k == RT_ACL_ENTRY_DEL) {
+		idx = rt_be32(b + 0x158);
+		logf_("acl del %u", idx);
+		if (idx < FAKE_ACLS)
+			fake.hwacl[idx].valid = 0;
+		sw_save();
+		return;
+	}
+	logf_("acl add %u template %u ports 0x%x act %u to 0x%x valid %u", a.index, a.tmpl, a.ports,
+	      a.fwd_act, a.fwd_ports, a.valid);
+	if (a.index < FAKE_ACLS) {
+		fake.hwacl[a.index].valid = 1;
+		memcpy(fake.hwacl[a.index].entry, b + RT_ACL_ENTRY, 256);
+		memcpy(fake.hwacl[a.index].field, b + RT_ACL_FIELD, 40);
+	}
+	sw_save();
+}
+
 /* boa's 0x021808 = 0x70e0 write has been made (this process) */
 static int fiber_reg;
 
@@ -233,12 +386,29 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0x14, (uint32_t)v);
 		break;
 	}
+	/* what the ladder set (fake.pvid); else the LAN port's:
+	 * ODI_FAKE_ROOT/fake/lan_pvid, $FAKE_LAN_PVID; else 1 */
 	case RT_PVID_GET: {
 		uint32_t p = rt_be32(b + 0x34);
+		char pv[16];
+		long n = p == RT_PORT_LAN ? root_file("/fake/lan_pvid", pv, sizeof(pv) - 1) : -1;
+		const char *e = getenv("FAKE_LAN_PVID");
 
-		rt_put32(b + 0x44, p < 4 && fake.pvid_set[p] ? fake.pvid[p] : 1);
+		if (p < 4 && fake.pvid_set[p]) {
+			rt_put32(b + 0x44, fake.pvid[p]);
+			break;
+		}
+		if (n > 0) {
+			pv[n] = 0;
+			e = pv;
+		}
+		rt_put32(b + 0x44, p == RT_PORT_LAN && e ? (uint32_t)str_num(e, 0, 4095) : 1);
 		break;
 	}
+	case RT_VLAN_ACCEPT_GET: rt_put32(b + 0x38, 0); break;
+	case RT_VLAN_IGRFLT_GET: rt_put32(b + 0x2c, 1); break;
+	case RT_ACL_ENTRY_GET: return fk_acl_get(b);
+	case RT_ACL_STATE_GET: rt_put32(b + 0x164, 1); break;
 	case RT_METER_GET:
 		rt_put32(b + 4, getenv("FAKE_METER_RATE")
 				    ? (uint32_t)str_num(getenv("FAKE_METER_RATE"), 0, 1048575)
@@ -321,35 +491,12 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		break;
 	case RT_VLAN_FID_GET: rt_put32(b + 8, 0); break;
 	case RT_VLAN_EN_GET: rt_put32(b + 0x2c, fake.vlan_off ? 0 : 1); break;
-	/* the switch ACL: entries below $FAKE_ACL_USED in use (stock's),
-	 * then what the ladder added; past 63 an RT_ERR code */
-	case RT_ACL_ENTRY_GET: {
-		uint32_t i = (uint32_t)b[0x30] << 8 | b[0x31];
-
-		if (i >= 64)
-			return 0x1003;
-		if (i < (getenv("FAKE_ACL_USED") ? str_num(getenv("FAKE_ACL_USED"), 0, 64) : 0)) {
-			rt_put32(b + 0x30 + 0xfc, 1);
-			break;
-		}
-		rt_put32(b + 0x30 + 0x84, fake.acl[i].ports);
-		rt_put32(b + 0x30 + 0x98, fake.acl[i].valid);
-		rt_put32(b + 0x30 + 0xd0, fake.acl[i].act);
-		rt_put32(b + 0x30 + 0xd4, fake.acl[i].valid ? 1u << RT_PORT_CPU : 0);
-		rt_put32(b + 0x30 + 0xfc, fake.acl[i].valid);
-		break;
-	}
-	case RT_ACL_STATE_GET: rt_put32(b + 0x164, 1); break;
 	case RT_RG_CVLAN_GET:
 		rt_put32(b + 4, 1);
 		rt_put32(b + 8, 0x9);
 		rt_put32(b + 12, rt_be32(b) == 1 ? 0x9 : 0);
 		break;
-	case RT_L2_ADDR_GET:
-		if (rt_be32(b + 0x140) != 1)
-			return -ENOENT;
-		rt_put32(b + 0x16c, 37);
-		break;
+	case RT_L2_ADDR_GET: return fk_l2_get(b);
 	case RT_RG_STORM_FIND:
 		if (fake.find_last) {
 			if ((int32_t)rt_be32(b + 0x10) < 0)
@@ -531,27 +678,7 @@ static void fake_switch(int k, const uint8_t *b)
 			fake.rgm[i] = rt_be32(b + 4);
 		}
 		break;
-	case RT_ACL_FIELD_ADD:
-		if (rt_be32(b + 0x130) == 1)
-			memcpy(fake.acl_mac, b + 0x134, 6);
-		break;
-	case RT_ACL_ENTRY_ADD:
-		if ((i = (uint32_t)b[0x30] << 8 | b[0x31]) < 64) {
-			fake.acl[i].valid = rt_be32(b + 0x30 + 0xfc);
-			fake.acl[i].ports = rt_be32(b + 0x30 + 0x84);
-			fake.acl[i].act = rt_be32(b + 0x30 + 0xd0);
-			memcpy(fake.acl[i].mac, fake.acl_mac, 6);
-			logf_("switch acl add %u ports 0x%x act %u", i, fake.acl[i].ports,
-			      fake.acl[i].act);
-		}
-		break;
-	case RT_ACL_ENTRY_DEL:
-		if ((i = rt_be32(b + 0x158)) < 64) {
-			fake.acl[i].valid = 0;
-			logf_("switch acl del %u", i);
-		}
-		break;
-	default: break;
+	default: break; /* the switch ACL: fk_acl_set */
 	}
 }
 
@@ -606,6 +733,10 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 		if (rg_fail(k))
 			return 0x1003;
 	}
+	if (k == RT_L2_ADDR_ADD)
+		fk_l2_add(buf);
+	if (k == RT_ACL_FIELD_ADD || k == RT_ACL_ENTRY_ADD || k == RT_ACL_ENTRY_DEL)
+		fk_acl_set(k, buf);
 	if (k == RT_L2_LMISS_SET)
 		logf_("lookup-miss port %u type %u action %u", rt_be32((const uint8_t *)buf + 0x34),
 		      rt_be32((const uint8_t *)buf + 0x3c), rt_be32((const uint8_t *)buf + 0x40));
@@ -991,11 +1122,16 @@ static int fake_mgmt(void)
 		return 1;
 	if (!strcmp(m, "trap"))
 		return fake.trap_readded;
-	if (!strcmp(m, "acl")) {
-		for (i = 0; i < 64; i++)
-			if (fake.acl[i].valid && fake.acl[i].act == 3 && (fake.acl[i].ports & 1) &&
-			    !memcmp(fake.acl[i].mac, mac, 6))
+	if (!strcmp(m, "acl")) { /* a valid trap from the LAN port on DMAC=br0 */
+		sw_load();
+		for (i = 0; i < FAKE_ACLS; i++) {
+			const uint8_t *e = fake.hwacl[i].entry, *f = fake.hwacl[i].field;
+
+			if (fake.hwacl[i].valid && rt_be32(e + 0xd0) == RT_ACL_FWD_TRAP &&
+			    (rt_be32(e + 0x84) & (1u << RT_PORT_LAN)) &&
+			    rt_be32(f) == RT_ACLF_DMAC && !memcmp(f + 4, mac, 6))
 				return 1;
+		}
 		return 0;
 	}
 	if (!strcmp(m, "vlan-off"))

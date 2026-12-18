@@ -23,6 +23,10 @@
  *   every 10 s  the management trap (boot.c) added again if RG's ACL
  *               table lost it; after 3 checks in a row that do not
  *               find it, the daemon stops and says so
+ *   every 2 s   the LAN port's PVID: a new one gets its management pin
+ *               at once (pin.h)
+ *   every 10 s  the management pins (pin.h) added again if they are
+ *               gone: br0's MAC static on the CPU port, the ARP copy
  *   every 10 s  storm control re-asserted if OMCI changed a port
  *               enable, meter index or meter rate
  *               (switch.enforce_storm_control); the MAC table
@@ -67,6 +71,7 @@
 #include "logd.h"
 #include "metrics.h"
 #include "omci.h"
+#include "pin.h"
 #include "safe.h"
 #include "snmp_agent.h"
 #include "sntp.h"
@@ -98,6 +103,8 @@ struct dstate {
 	int sds_port_err; /* failed reads in a row, said once */
 	int sds_reg_err;
 	long long tick_ms; /* 0 under --passes: no real waits */
+	uint32_t pin_pvid; /* the LAN PVID last pinned */
+	int pin_have;      /* pin_pvid is set */
 	struct prec rec; /* PON stall recovery */
 	char rec_file[128];
 #ifdef ODI_DEBUG
@@ -140,6 +147,50 @@ static int reload(struct dstate *d, FILE *o)
 	return 1;
 }
 
+/* The debug build: once the PON has been in O5, what each check found
+ * goes into boot-<n>.log too (docs/first-flash.md, "Debug image"). A
+ * result is noted when it differs from the last one of its kind, the
+ * same one again at most every `every` seconds. A normal build notes
+ * nothing. */
+enum { DN_TRAP, DN_STORM, DN_L2, DN_PIN, DN_ARP, DN_N };
+#define DN_QUIET 300 /* s: an unchanged check result */
+#define DN_ACTION 60 /* s: the same action again */
+
+static void dnote(int kind, long long every, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+
+#ifdef ODI_DEBUG
+static int o5_seen;
+
+static void dnote(int kind, long long every, const char *fmt, ...)
+{
+	static char last[DN_N][160];
+	static long long at[DN_N];
+	long long now = mono_now();
+	char b[160];
+	va_list ap;
+
+	if (!o5_seen)
+		return;
+	va_start(ap, fmt);
+	vsnprintf(b, sizeof(b), fmt, ap);
+	va_end(ap);
+	if (!strcmp(b, last[kind]) && now - at[kind] < every)
+		return;
+	memcpy(last[kind], b, sizeof(b));
+	at[kind] = now;
+	dbg_note("daemon: %s", b);
+}
+#else
+static void dnote(int kind, long long every, const char *fmt, ...)
+{
+	(void)kind;
+	(void)every;
+	(void)fmt;
+}
+#endif
+#define DNOTE(...) dnote(__VA_ARGS__)
+
 static void pass_pon_state(const struct hw *h, struct dstate *d)
 {
 	uint32_t st;
@@ -147,6 +198,12 @@ static void pass_pon_state(const struct hw *h, struct dstate *d)
 
 	if (rt_pon_status(&h->rt.ro, &st) || st > 7 || (int)st == d->pon_state)
 		return;
+#ifdef ODI_DEBUG
+	if (st == 5 && !o5_seen) {
+		o5_seen = 1;
+		dbg_note("daemon: PON in O5: the daemon's checks are noted here from now");
+	}
+#endif
 	if (d->pon_state >= 0) {
 		char now[12], prev[12];
 
@@ -467,8 +524,10 @@ static void pass_trap(const struct hw *h, FILE *o)
 
 	int r;
 
-	if (readds >= TRAP_READDS)
+	if (readds >= TRAP_READDS) {
+		DNOTE(DN_TRAP, DN_QUIET, "check: the management trap is no longer checked");
 		return;
+	}
 #ifdef ODI_DEBUG
 	/* skip-rg: odi init added no trap (boot.c) */
 	if (dbg_skip_rg())
@@ -477,6 +536,7 @@ static void pass_trap(const struct hw *h, FILE *o)
 	r = mgmt_trap_check(h, o);
 	if (r == 0) {
 		readds = 0;
+		DNOTE(DN_TRAP, DN_QUIET, "check: the management trap is there (or off)");
 		return;
 	}
 #ifdef ODI_DEBUG
@@ -500,12 +560,19 @@ static void pass_storm(const struct hw *h, FILE *o)
 {
 	int n;
 
-	if (!cfg_int(&ca, K("switch.enforce_storm_control")))
+	if (!cfg_int(&ca, K("switch.enforce_storm_control"))) {
+		DNOTE(DN_STORM, DN_QUIET,
+		      "check: storm control not enforced (switch.enforce_storm_control off)");
 		return;
+	}
 	if ((n = storm_drift(&ca, &h->rt.ro)) > 0) {
 		fprintf(o, "odi daemon: %d storm-control setting%s changed (OMCI?); re-asserting\n",
 			n, n == 1 ? "" : "s");
+		DNOTE(DN_STORM, DN_ACTION, "storm control: %d setting%s changed (OMCI?); re-asserted",
+		      n, n == 1 ? "" : "s");
 		apply_storm(&ca, &h->rt, o);
+	} else {
+		DNOTE(DN_STORM, DN_QUIET, "check: storm control as configured, nothing to restore");
 	}
 }
 
@@ -538,7 +605,59 @@ static void pass_l2(const struct hw *h, FILE *o)
 	if ((n = l2_drift(&ca, &h->rt.ro)) > 0) {
 		fprintf(o, "odi daemon: %d MAC table setting%s changed (OMCI?); re-asserting\n", n,
 			n == 1 ? "" : "s");
+		DNOTE(DN_L2, DN_ACTION, "MAC table: %d setting%s changed (OMCI?); re-asserted", n,
+		      n == 1 ? "" : "s");
 		apply_l2(cfg_defaults(), &ca, &h->rt, o);
+	}
+}
+
+/* The management pins (pin.h). Every 2 s the LAN port's PVID: a new
+ * one is pinned at once. full (every 10 s): every pin is checked and
+ * what is gone added again. */
+static void pass_pins(const struct hw *h, struct dstate *d, int full, FILE *o)
+{
+	uint32_t pvid;
+	char what[96];
+	int r, moved;
+
+	if (!pin_enabled() || pin_lan_pvid(&h->rt.ro, &pvid))
+		return;
+	moved = d->pin_have && pvid != d->pin_pvid;
+	if (moved) {
+		fprintf(o,
+			"odi daemon: the LAN port's PVID changed %u -> %u (OMCI?): pinning br0's "
+			"MAC there\n",
+			(unsigned)d->pin_pvid, (unsigned)pvid);
+#ifdef ODI_DEBUG
+		dbg_note("daemon: the LAN port's PVID changed %u -> %u: pinning br0's MAC there",
+			 (unsigned)d->pin_pvid, (unsigned)pvid);
+#endif
+	}
+	if (!full && !moved && d->pin_have)
+		return;
+	d->pin_pvid = pvid;
+	d->pin_have = 1;
+	r = pin_l2(h, pvid, "odi daemon: ", o, what, sizeof(what));
+	if (r > 0) {
+		fprintf(o, "odi daemon: management pin: %d L2 entr%s for br0's MAC added (VLAN %s)\n",
+			r, r == 1 ? "y" : "ies", what);
+		DNOTE(DN_PIN, DN_ACTION, "management pin: %d L2 entr%s added (VLAN %s)", r,
+		      r == 1 ? "y" : "ies", what);
+	} else if (r == 0) {
+		DNOTE(DN_PIN, DN_QUIET, "check: management pins there (VLAN %s)", what);
+	} else {
+		DNOTE(DN_PIN, DN_ACTION, "management pin: an L2 add failed (VLAN %s)", what);
+	}
+	if (!full)
+		return;
+	r = pin_arp(h, "odi daemon: ", o);
+	if (r > 0) {
+		fprintf(o, "odi daemon: the ARP copy ACL was gone; added again\n");
+		DNOTE(DN_ARP, DN_ACTION, "the ARP copy ACL was gone; added again");
+	} else if (r == 0) {
+		DNOTE(DN_ARP, DN_QUIET, "check: the ARP copy ACL is there");
+	} else {
+		DNOTE(DN_ARP, DN_ACTION, "the ARP copy ACL is gone and could not be added");
 	}
 }
 
@@ -557,6 +676,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 			pass_link(h, d, o);
 			pass_pon_state(h, d);
 			pass_sds(h, d, o);
+			pass_pins(h, d, n % 10 == 0, o);
 		}
 		if (n % 5 == 0) {
 			if (s.st != CS_IDLE) {

@@ -81,16 +81,15 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_L2_ADDR_GET] = { "rtk_l2_addr_get", 'g', 10841, 516, 0 },
 	[RT_RG_STORM_FIND] = { "rtk_rg_stormControl_find", 'g', 13288, 20, 0 },
 	[RT_RG_METER_GET] = { "rtk_rg_shareMeter_get", 'g', 13289, 12, 0 },
-	/* The debug build's management ladder (ladder.c): switch ACL, VLAN
-	 * and PVID calls, from the 2IY3's stock librtk.so and diag; none
-	 * verified, none run on a stick. The ACL calls pass 500 bytes with
-	 * the rtk_acl_ingress_entry_t @0x30 (index u16 @0, template @0x48,
-	 * activePorts @0x84, fwd enable @0x98, fwd action @0xd0, fwd port
-	 * mask @0xd4, valid @0xfc) and a field @0x130 (type @0; DMAC: mac
-	 * @4, mask @10); _del takes the index @0x158; igrState: port
-	 * @0x15c, state @0x164. vlan_port_set: vid @0, member @0x18, untag
-	 * @0x1c (the get reads @0x10, @0x14). portPvid_set: port @0x34,
-	 * pvid @0x44. vlanFunctionEnable_set: @0x2c. */
+	/* The O5 capture (the debug image's pon-<n>.log): per port, which
+	 * frames VLAN ingress accepts and whether it filters on membership
+	 * (2IY3 librtk 9aee8, 9ad28: getsockopt, buffer sp+36, port
+	 * @0x34, type @0x38, enable @0x2c). The switch ACL entry and a
+	 * port's ACL state (9c22c, 9c06c): getsockopt 10221 and 10223, 500
+	 * bytes, the entry @0x30, the port @0x15c and state @0x164. No
+	 * stick has run them. */
+	[RT_VLAN_ACCEPT_GET] = { "rtk_vlan_portAcceptFrameType_get", 'g', 12428, 132, 0 },
+	[RT_VLAN_IGRFLT_GET] = { "rtk_vlan_portIgrFilterEnable_get", 'g', 12430, 132, 0 },
 	[RT_ACL_ENTRY_GET] = { "rtk_acl_igrRuleEntry_get", 'g', 10221, 500, 0 },
 	[RT_ACL_STATE_GET] = { "rtk_acl_igrState_get", 'g', 10223, 500, 0 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
@@ -127,7 +126,21 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * the value @4. Stock boa's host SerDes search makes one write with
 	 * LAN_SDS_MODE 1. Not run on a stick yet. */
 	[RT_REG_SET] = { "rtusr_reg_address_set", 's', 12819, 8, 0 },
-	/* the debug build's management ladder (see the gets above) */
+	/* The management pins (pin.c), as the 2C3's pf_rtk.ko keeps
+	 * management: a static L2 entry for br0's MAC on the CPU port
+	 * (rtk_l2_addr_add, 2IY3 librtk ad600: setsockopt 10837, 516 bytes,
+	 * the 52-byte rtk_l2_ucastAddr_t @0x140, copied back), and ARP
+	 * copied to the CPU by a switch ACL (rtk_acl_igrRuleEntry_add,
+	 * 9cd2c: setsockopt 10222 per field, then 10223, 500 bytes; _del,
+	 * 9cc9c: 10224, the index @0x158). The debug image's ladder also
+	 * uses the _del and these VLAN sets (9961c, 98cf4, 9907c:
+	 * setsockopt 12425, 12438, 12433, 132 bytes; vlan_port_set the vid
+	 * @0, member @0x18, untag @0x1c; portPvid_set the port @0x34, pvid
+	 * @0x44; vlanFunctionEnable_set the enable @0x2c), encoded in
+	 * ladder.c: a debug-only build has their only callers. Not verified: no
+	 * stick has run any of them; the 2IY3's diag issues each through
+	 * the same librtk wrapper. */
+	[RT_L2_ADDR_ADD] = { "rtk_l2_addr_add", 's', 10837, 516, 0 },
 	[RT_ACL_FIELD_ADD] = { "rtk_acl_igrRuleField_add", 's', 10222, 500, 0 },
 	[RT_ACL_ENTRY_ADD] = { "rtk_acl_igrRuleEntry_add", 's', 10223, 500, 0 },
 	[RT_ACL_ENTRY_DEL] = { "rtk_acl_igrRuleEntry_del", 's', 10224, 500, 0 },
@@ -1123,4 +1136,120 @@ void rt_enc_rg_meter(uint8_t *buf, uint32_t idx, uint32_t rate, uint32_t ifg)
 	rt_put32(buf, idx);
 	rt_put32(buf + 4, rate);
 	rt_put32(buf + 8, ifg);
+}
+
+/* vlan_port_set (9961c): buffer sp+32, vid @0 (sw a0 -> 32(sp)), the
+ * caller's member and untag words to 56(sp) and 60(sp). */
+void rt_enc_vlan_port_word(uint8_t *buf, enum rt_call c, int port)
+{
+	rt_enc(buf, c);
+	rt_put32(buf + 0x34, (uint32_t)port);
+}
+
+uint32_t rt_dec_vlan_accept(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x38);
+}
+
+uint32_t rt_dec_vlan_igrflt(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x2c);
+}
+
+/* rtk_l2_ucastAddr_t: diag's `l2-table add mac-ucast vid <vid>
+ * mac-address <mac> spn <port>` (4e4e94) clears 52 bytes and stores
+ * the vid @0, the MAC @4, the port @0x14 and flags |= 0x40 @0x1c; the
+ * `filter-id <fid>` form (4e5630) the fid @0xc; `static state enable`
+ * (4e536c) flags |= 0x4; every form prints the index @0x2c. */
+void rt_enc_l2_addr(uint8_t *buf, enum rt_call c, const struct rt_l2_ucast *u)
+{
+	uint8_t *e = buf + RT_L2_UCAST;
+
+	rt_enc(buf, c);
+	rt_put32(e, u->vid);
+	memcpy(e + 4, u->mac, 6);
+	rt_put32(e + 0xc, u->fid);
+	rt_put32(e + 0x10, u->efid);
+	rt_put32(e + 0x14, u->port);
+	rt_put32(e + 0x1c, u->flags);
+}
+
+void rt_dec_l2_addr(const uint8_t *buf, struct rt_l2_ucast *u)
+{
+	const uint8_t *e = buf + RT_L2_UCAST;
+
+	u->vid = rt_be32(e);
+	memcpy(u->mac, e + 4, 6);
+	u->fid = rt_be32(e + 0xc);
+	u->efid = rt_be32(e + 0x10);
+	u->port = rt_be32(e + 0x14);
+	u->flags = rt_be32(e + 0x1c);
+	u->index = rt_be32(e + 0x2c);
+}
+
+/* rtk_acl_ingress_entry_t and rtk_acl_field_t: diag's `acl add entry
+ * index` (4d2180) stores the index as a halfword @0; `acl set rule
+ * template entry` (4d4948) a halfword @0x48; `acl set rule port`
+ * (4d4818) the port mask @0x84; `acl set action trap-to-cpu` (4d623c)
+ * 1 @0x98 and 3 @0xd0, `copy-to-cpu` (4d629c) 1 @0x98, 0 @0xd0 and
+ * 1 << cpu port @0xd4; `acl get entry` (4d73a4) reads valid @0xfc.
+ * Fields: `acl set rule dmac` (4d268c) type 1, the MAC @4, its mask
+ * @10; `... ethertype` (4d2b60) type 9, value @4, mask @8. The 2C3's
+ * omci_copyArpToCpu fills the same offsets (valid 1, template 0,
+ * ethertype 0x0806, copy to the CPU port). */
+void rt_enc_acl(uint8_t *buf, enum rt_call c, const struct rt_acl_entry *a)
+{
+	uint8_t *e = buf + RT_ACL_ENTRY, *f = buf + RT_ACL_FIELD;
+
+	rt_enc(buf, c);
+	rt_put16(e, (uint16_t)a->index);
+	rt_put16(e + 0x48, (uint16_t)a->tmpl);
+	rt_put32(e + 0x84, a->ports);
+	rt_put32(e + 0x98, a->fwd_en);
+	rt_put32(e + 0xd0, a->fwd_act);
+	rt_put32(e + 0xd4, a->fwd_ports);
+	rt_put32(e + 0xfc, a->valid);
+	rt_put32(f, a->ftype);
+	if (a->ftype == RT_ACLF_DMAC) {
+		memcpy(f + 4, a->fmac, 6);
+		memcpy(f + 10, a->fmac_mask, 6);
+	} else {
+		rt_put32(f + 4, a->fword);
+		rt_put32(f + 8, a->fword_mask);
+	}
+}
+
+/* What an entry get answers (its field list stays in the kernel). */
+void rt_dec_acl(const uint8_t *buf, struct rt_acl_entry *a)
+{
+	const uint8_t *e = buf + RT_ACL_ENTRY;
+
+	memset(a, 0, sizeof(*a));
+	a->index = rt_be16(e);
+	a->tmpl = rt_be16(e + 0x48);
+	a->ports = rt_be32(e + 0x84);
+	a->fwd_en = rt_be32(e + 0x98);
+	a->fwd_act = rt_be32(e + 0xd0);
+	a->fwd_ports = rt_be32(e + 0xd4);
+	a->valid = rt_be32(e + 0xfc);
+}
+
+/* igrRuleEntry_get (9c22c) copies the caller's entry in @0x30: the
+ * index is all it needs. */
+void rt_enc_acl_get(uint8_t *buf, uint32_t index)
+{
+	rt_enc(buf, RT_ACL_ENTRY_GET);
+	rt_put16(buf + RT_ACL_ENTRY, (uint16_t)index);
+}
+
+/* igrState_get (9c06c): buffer sp+36, port 384(sp), state 392(sp). */
+void rt_enc_acl_state_get(uint8_t *buf, int port)
+{
+	rt_enc(buf, RT_ACL_STATE_GET);
+	rt_put32(buf + 0x15c, (uint32_t)port);
+}
+
+uint32_t rt_dec_acl_state(const uint8_t *buf)
+{
+	return rt_be32(buf + 0x164);
 }

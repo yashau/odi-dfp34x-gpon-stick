@@ -17,6 +17,7 @@
 #include "dbg.h"
 #include "import.h"
 #include "omci.h"
+#include "pin.h"
 #include "reg.h"
 #include "safe.h"
 #include "util.h"
@@ -822,6 +823,35 @@ int mgmt_trap_check(const struct hw *h, FILE *o)
 	return acl_add(h, o, "management trap", &a) ? -1 : 1;
 }
 
+/* The management pins (pin.h): br0's MAC static on the CPU port in VLAN
+ * 4009 and the LAN port's PVID, and ARP from the LAN port copied to the
+ * CPU. odi daemon keeps them. */
+static int step_pins(const struct hw *h, FILE *o)
+{
+	uint32_t pvid = 0;
+	char what[96];
+	int fails = 0;
+
+	if (!pin_enabled()) {
+		fprintf(o, "odi init:   management pins: off (odi-debug/no-l2pin)\n");
+		return 0;
+	}
+	(void)pin_lan_pvid(&h->rt.ro, &pvid);
+	if (pin_l2(h, pvid, "odi init:   ", o, what, sizeof(what)) < 0)
+		fails++;
+	else
+		fprintf(o,
+			"odi init:   management pin: br0's MAC static on the CPU port in VLAN %s\n",
+			what);
+	if (pin_arp(h, "odi init:   ", o) < 0)
+		fails++;
+	else
+		fprintf(
+		    o,
+		    "odi init:   ARP copy: ARP from the LAN port copied to the CPU (switch ACL)\n");
+	return fails;
+}
+
 static int init_steps(const struct hw *h, FILE *o)
 {
 	struct cfg *c = &ca;
@@ -970,6 +1000,7 @@ rg_done:
 			fails += step_mgmt_trap(h, o, macp);
 		}
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
+		fails += step_pins(h, o);
 	}
 	fails += wproc(h, o, "/proc/power_flag", "0");
 

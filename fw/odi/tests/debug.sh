@@ -164,7 +164,30 @@ has '^chunk 12$' "$D/fast-1.log.1"
 printf 'window a, +1\n' | "$ODI" debug-log fast >/dev/null 2>&1
 has '^window a, +1$' "$D/fast-1.log"
 run 2 debug-log --fresh boot x
+run 2 debug-log --fresh pon x
 run 2 debug-log --fresh
+# a snapshot bigger than a ring's file (odi debug-log reads up to 16 KiB)
+# is dropped, and the ring says so
+head -c 8999 /dev/zero | tr '\0' 'g' >"$T/big"
+echo >>"$T/big"
+"$ODI" debug-log snap <"$T/big" >/dev/null 2>&1
+lacks '^gggg' "$D/snap-1.log"
+has 'debug: too big, 9000 bytes dropped' "$D/snap-1.log"
+head -c 6000 /dev/zero | tr '\0' 'x' >"$T/chunk"
+
+# pon-<n>.log, the O5 capture: odi debug-log pon, raw like the snapshots,
+# under its own cap (DBG_PON_MAX, 20480)
+absent "$D/pon-1.log"
+if printf '== [250.00] pon dump +0 s\n' | "$ODI" debug-log pon >/dev/null 2>&1; then ok; else bad "debug-log pon"; fi
+has '^== \[250.00\] pon dump +0 s$' "$D/pon-1.log"
+i=0
+while [ $i -lt 5 ]; do
+	"$ODI" debug-log pon <"$T/chunk" >/dev/null 2>&1
+	i=$((i + 1))
+done
+le "$(size "$D/pon-1.log")" 20480 "pon-1.log size"
+has 'debug: cap reached, 6000 bytes dropped' "$D/pon-1.log"
+if [ "$(size "$D/pon-1.log")" -gt 18000 ]; then ok; else bad "pon-1.log capped below 18000 bytes"; fi
 
 # -- odi debug-probe: the PON state on one line, the host link on the next; storm control, its meters
 # and the MIB counters of the LAN, PON and CPU ports
@@ -191,8 +214,11 @@ has '^vlan 4009 member=9 untag=0 fid=0 rg ivl=1 member=9 untag=0 customer=0$' "$
 has '^vlan 4001 ' "$T/out"
 has '^vlan 66 ' "$T/out"
 has '^vlan 1 member=9 untag=9 fid=0 rg ivl=1 member=9 untag=9 customer=0$' "$T/out"
-has '^l2 br0 vid 1: fid=0 flags=0x40 index=37$' "$T/out"
-has '^l2 br0 vid 4009: miss ' "$T/out"
+# (odi init pinned br0's MAC in both: static, on the CPU port)
+has '^l2 br0 vid 1: fid=0 port=3 flags=0x44 index=[0-9]*$' "$T/out"
+has '^l2 br0 vid 4009: fid=0 port=3 flags=0x44 index=[0-9]*$' "$T/out"
+has '^pin l2 vlan 4009 ivl 4009: ok ' "$T/out"
+has '^pin arp acl 63: ok (valid=1 ports=0x1 act=0 to=0x8)$' "$T/out"
 has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$T/out"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$T/out"
 lacks '^rg-storm 2 ' "$T/out"
@@ -204,6 +230,34 @@ has '^rg-intf 0 vlan=4009 ports=0x19 untag=0x9 ivl=0 ip=192.168.1.1/255.255.255.
 lacks '^rg-intf 1 ' "$T/out"
 has '^mib pon inU=' "$T/out"
 has '^mib cpu inU=' "$T/out"
+# the O5 capture's dump: the above, plus each port's VLAN ingress and ACL
+# state, both VLAN tables and every meter as runs, the switch ACLs in use
+run 0 debug-probe pon
+has '^storm lan uc=1/m7 ' "$T/out"
+has '^pvid lan=1 cpu=1 ' "$T/out"
+has '^rg-acl 0 weight=500 ' "$T/out"
+has '^port lan accept=0 igr-filter=1 acl=1$' "$T/out"
+has '^port cpu accept=0 igr-filter=1 acl=1$' "$T/out"
+has '^vlan 0: member=0x9 untag=0x0 fid=0$' "$T/out"
+has '^vlan 1: member=0x9 untag=0x9 fid=0$' "$T/out"
+has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$T/out"
+has '^rg-vlan 2-4095: ivl=1 member=0x9 untag=0x0 customer=0$' "$T/out"
+has '^meter 0-7: rate=1000 ifg=0 mode=pps$' "$T/out"
+has '^rg-meter 0-63: rate=2000 ifg=1$' "$T/out"
+has '^acl 0 template=0 ports=0x4 fwd=0 act=0 to=0x0$' "$T/out"
+has '^acl 63 template=0 ports=0x1 fwd=1 act=0 to=0x8$' "$T/out"
+has '^acl entries in use: 5 of 64 read$' "$T/out"
+# the 1 s counters: one line; what is missing is "?"
+run 0 debug-probe counters
+has '^eth0.2 rx=? tx=? br0 rx=? tx=? lan in=6 out=24 drop=26 tpD=11 cpu in=[0-9]* out=[0-9]* icmp ?$' "$T/out"
+mkdir -p "$R/sys/class/net/br0/statistics"
+echo 12 >"$R/sys/class/net/br0/statistics/rx_packets"
+echo 3 >"$R/sys/class/net/br0/statistics/tx_packets"
+printf 'Ip: Forwarding\nIp: 2\nIcmp: InMsgs InErrors InEchos OutMsgs OutEchoReps\nIcmp: 9 0 7 5 4\n' >"$R/proc/net/snmp"
+run 0 debug-probe counters
+has ' br0 rx=12 tx=3 lan ' "$T/out"
+has ' icmp echo=7 reply=4$' "$T/out"
+rm -rf "${R:?}/sys" "$R/proc/net/snmp"
 run 2 debug-probe
 run 2 debug-probe other
 
@@ -236,7 +290,6 @@ run 0 config rollback
 lacks '^rg ' "$T/log"
 rm -f "$D/skip-rg"
 
-
 # -- the ring: boots 1..6, only the last four stay; the total cap holds
 i=3
 while [ $i -le 6 ]; do
@@ -256,30 +309,31 @@ exists "$D/boot-3.log"
 exists "$D/boot-6.log"
 exists "$D/snap-6.log"
 exists "$D/link-6.log"
-le "$(total)" 65536 "odi-debug total"
+le "$(total)" 90112 "odi-debug total"
 
 # -- the total cap: other files under odi-debug count; a boot whose files
-# would pass 64 KiB in all gets the older boots dropped first, and an
+# would pass 88 KiB in all gets the older boots dropped first, and an
 # append that would pass it is refused
 head -c 30000 /dev/zero >"$D/filler"
 boot
 run 0 init
 has '^7$' "$D/seq"
 absent "$D/boot-3.log"
-le "$(total)" 65536 "odi-debug total with a filler"
+le "$(total)" 90112 "odi-debug total with a filler"
 head -c 20000 /dev/zero >"$D/filler2"
 i=0
 while [ $i -lt 6 ]; do chunk $i | "$ODI" debug-log snap >/dev/null 2>&1; i=$((i + 1)); done
-le "$(total)" 65536 "odi-debug total after appends"
+le "$(total)" 90112 "odi-debug total after appends"
 rm -f "$D/filler" "$D/filler2"
 
 # -- boot-<n>.log keeps its share of the total: snapshots that would eat
 # into the room boot-<n>.log has left under DBG_BOOT_MAX are refused, so
 # the daemon's host link lines still land once snapshots used the rest
 t=$(total)
-share=$((16384 - $(size "$D/boot-7.log") + 16384))
-# room for the boot log's and link-7.log's shares and 3000 bytes more
-head -c $((65536 - t - share - 3000)) /dev/zero >"$D/filler"
+share=$((16384 - $(size "$D/boot-7.log") + 16384 + 20480))
+# room for the boot log's, link-7.log's and pon-7.log's shares and 3000
+# bytes more
+head -c $((90112 - t - share - 3000)) /dev/zero >"$D/filler"
 # snapshots that would take all but a few hundred bytes of it, under
 # their own caps: refused
 head -c 8000 /dev/zero | tr '\0' 'z' >"$T/big"
@@ -320,31 +374,47 @@ has '^llll' "$D/link-7.log"
 has '^llll' "$D/link-7.log.1"
 # full, the ring only turns over: it needs no more room
 if "$ODI" debug-log link <"$T/big" >/dev/null 2>&1; then ok; else bad "a full link ring refused to turn over"; fi
-le "$(total)" 65536 "odi-debug total with the boot and link shares"
+le "$(total)" 90112 "odi-debug total with the boot, link and pon shares"
 # short of room, a ring turns over early instead of refusing
 rm -f "$D/filler"
 chunk 21 | "$ODI" debug-log snap >/dev/null 2>&1
 chunk 22 | "$ODI" debug-log snap >/dev/null 2>&1
 has '^chunk 22$' "$D/snap-7.log"
 has '^chunk 21$' "$D/snap-7.log.1"
-# what the shares keep: the boot log's and the link ring's room left
-keep=$((16384 - $(size "$D/boot-7.log") + 16384 - $(size "$D/link-7.log") - $(size "$D/link-7.log.1")))
-head -c $((65536 - $(total) - keep - 1000)) /dev/zero >"$D/filler"
+# what the shares keep: the boot log's, the link ring's and pon-7.log's
+# room left (no O5 capture yet: all of DBG_PON_MAX)
+keep=$((16384 - $(size "$D/boot-7.log") + 16384 - $(size "$D/link-7.log") - $(size "$D/link-7.log.1") + 20480))
+head -c $((90112 - $(total) - keep - 1000)) /dev/zero >"$D/filler"
 chunk 23 | "$ODI" debug-log snap >/dev/null 2>&1
 has '^chunk 23$' "$D/snap-7.log"
 has '^chunk 22$' "$D/snap-7.log.1"
 lacks '^chunk 21$' "$D/snap-7.log.1"
-le "$(total)" 65536 "odi-debug total after an early turn"
+le "$(total)" 90112 "odi-debug total after an early turn"
 # and refuses what even that cannot make room for, saying so
 rm -f "$D/filler"
-head -c $((65536 - $(total) - keep - 500)) /dev/zero >"$D/filler"
+head -c $((90112 - $(total) - keep - 500)) /dev/zero >"$D/filler"
 head -c 6999 /dev/zero | tr '\0' 'w' >"$T/big"
 echo >>"$T/big"
 "$ODI" debug-log snap <"$T/big" >/dev/null 2>&1
 lacks '^wwww' "$D/snap-7.log"
 has 'debug: no room, 7000 bytes dropped' "$D/snap-7.log"
-le "$(total)" 65536 "odi-debug total with the boot and link shares"
+le "$(total)" 90112 "odi-debug total with the boot, link and pon shares"
 rm -f "$D/filler"
+# and pon-<n>.log's: the O5 capture lands whatever came before it, the
+# boot log's lines included. With room for pon-7.log's share and 200
+# bytes more, a 500-byte boot line (well under its own cap) is refused.
+absent "$D/pon-7.log"
+head -c $((90112 - $(total) - 20480 - 200)) /dev/zero >"$D/filler2"
+head -c 499 /dev/zero | tr '\0' 'b' >"$T/big"
+echo >>"$T/big"
+"$ODI" debug-log boot <"$T/big" >/dev/null 2>&1
+lacks 'bbbb' "$D/boot-7.log"
+head -c 19000 /dev/zero | tr '\0' 'p' >"$T/big"
+echo >>"$T/big"
+if "$ODI" debug-log pon <"$T/big" >/dev/null 2>&1; then ok; else bad "pon-7.log refused its share"; fi
+has '^pppp' "$D/pon-7.log"
+le "$(total)" 90112 "odi-debug total with the boot, link and pon shares"
+rm -f "$D/filler" "$D/filler2"
 
 # -- the free-space margin: below 64 KiB free plus the line, nothing is
 # written; under 68 KiB at boot the log is off and the boot not numbered
@@ -402,6 +472,53 @@ has 'rtk_rg_aclFilterAndQos_add' "$T/log"
 lacks '@4=00000081 @c=000001f4' "$T/log"
 rm -f "$D/trap-action"
 
+# -- after O5 the daemon notes each check's result in boot-<n>.log, the
+# same result at most every 300 s (an action every 60 s)
+boot
+run 0 init
+B=$D/boot-$(cat "$D/seq").log
+"$ODI" daemon --passes 30 >"$T/out" 2>&1 </dev/null
+has "\] daemon: PON in O5: the daemon's checks are noted here from now$" "$B"
+has '\] daemon: check: the management trap is there (or off)$' "$B"
+has '\] daemon: check: storm control not enforced (switch.enforce_storm_control off)$' "$B"
+has '\] daemon: check: management pins there (VLAN 4009/fid 0, 1/fid 0)$' "$B"
+has '\] daemon: check: the ARP copy ACL is there$' "$B"
+c=$(grep -c 'daemon: check: the ARP copy ACL is there' "$B")
+if [ "$c" = 1 ]; then ok; else bad "ARP check noted $c times in 30 passes, want 1"; fi
+# what the daemon did
+FAKE_ACL_GONE=1 "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
+has '\] daemon: the ARP copy ACL was gone; added again$' "$B"
+run 0 set switch.enforce_storm_control true
+run 0 config apply
+FAKE_STORM_OFF=1 "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
+has '\] daemon: storm control: [0-9]* settings\{0,1\} changed (OMCI?); re-asserted$' "$B"
+# before O5, nothing
+boot
+mkdir -p "$R/fake" && echo 3 >"$R/fake/pon_state"
+run 0 init
+"$ODI" daemon --passes 30 >"$T/out" 2>&1 </dev/null
+lacks 'daemon: check:' "$D/boot-$(cat "$D/seq").log"
+lacks 'daemon: PON in O5' "$D/boot-$(cat "$D/seq").log"
+rm -f "$R/fake/pon_state"
+
+# -- odi-debug/no-l2pin: no management pins, said in odi init, show and probe
+boot
+: >"$D/no-l2pin"
+: >"$T/log"
+run 0 init
+has 'odi init:   management pins: off (odi-debug/no-l2pin)' "$T/out"
+lacks '^l2 add \|^acl add ' "$T/log"
+run 0 show status
+has '^mgmt pins   off (odi-debug/no-l2pin)$' "$T/out"
+run 0 probe
+has '^pin: off (odi-debug/no-l2pin)$' "$T/out"
+: >"$T/log"
+"$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
+lacks '^l2 add \|^acl add ' "$T/log"
+rm -f "$D/no-l2pin"
+run 0 set switch.enforce_storm_control false
+run 0 config apply
+
 # -- the management ladder (src/ladder.h), in odi daemon. The fake's
 # $FAKE_MGMT says what brings unicast to br0 back after O5 (fake_hw.c's
 # fake_mgmt); before O5 it works. $FAKE_PON_AFTER: O1 for that many
@@ -415,6 +532,9 @@ ladder() {
 	p=$1
 	shift
 	: >"$T/log"
+	# a fresh fake switch: a run that ended with a step in place must
+	# not leave it to the next (the pins come back within a pass)
+	rm -f "$T/run/fake-switch"
 	env "$@" timeout 120 "$ODI" daemon --passes "$p" >"$T/out" 2>&1 </dev/null
 }
 # the trigger: O5 + 15 s, and 5 s without unicast to br0
@@ -434,14 +554,25 @@ has 'ladder: O5; ' "$T/out"
 lacks 'management lost' "$T/out"
 ladder 60 FAKE_PON_AFTER=0
 has 'ladder: O5; watching unicast to br0 from O5+15 s (none so far)$' "$T/out"
+has 'ladder: not armed at O5+15 s: no unicast to br0 seen since odi daemon started (0 other frames); it arms at the first$' "$T/out"
+c=$(grep -c 'not armed' "$T/out")
+if [ "$c" = 1 ]; then ok; else bad "'not armed' said $c times, want 1"; fi
+lacks 'ladder: armed' "$T/out"
 lacks 'management lost' "$T/out"
+has '\] ladder: not armed at O5+15 s: ' "$LB"
 # nothing brings it back: every step put in place, given 15 s and undone
 ladder 150 FAKE_MGMT=none FAKE_PON_AFTER=0 FAKE_RG_METER_ZERO=30
 has 'ladder: step 1 rg-trap: rg trap present, nothing to change$' "$T/out"
-has 'ladder: step 2 acl-trap: before acl 0 valid=0 .*; after acl 0 valid=1 ports=0x1 fwd=1 act=3 to=0x8; lan acl-state 1$' "$T/out"
-has '^switch acl add 0 ports 0x1 act 3$' "$T/log"
-has '^switch acl del 0$' "$T/log"
-has 'ladder: step 2 acl-trap undone: before acl 0 valid=1 .*; after acl 0 valid=0 ' "$T/out"
+# (step 2: the lowest free switch ACL, past RG's 0..3; the management
+# pins' ARP copy is at the highest, 63, and stays)
+has 'ladder: step 2 acl-trap: before acl \([4-9]\) valid=0 .*; after acl \1 valid=1 ports=0x1 fwd=1 act=3 to=0x8; lan acl-state 1$' "$T/out"
+has '^acl field type 1 ' "$T/log"
+a=$(sed -n 's/^acl add \([0-9]*\) template 0 ports 0x1 act 3 to 0x8 valid 1$/\1/p' "$T/log")
+if [ -n "$a" ] && [ "$a" -ge 4 ] && [ "$a" -lt 63 ]; then ok; else bad "the ladder's acl at '$a', want 4..62"; fi
+has "^acl del $a\$" "$T/log"
+c=$(grep -c '^acl del ' "$T/log")
+if [ "$c" = 1 ]; then ok; else bad "$c acl deletes, want the ladder's one"; fi
+has 'ladder: step 2 acl-trap undone: before acl \([4-9]\) valid=1 .*; after acl \1 valid=0 ' "$T/out"
 has 'ladder: step 3 vlan-off: before vlan-function=1 pvid lan=1 cpu=1; after vlan-function=0 pvid lan=0 cpu=0$' "$T/out"
 has 'ladder: step 3 vlan-off undone: before vlan-function=0 pvid lan=0 cpu=0; after vlan-function=1 pvid lan=1 cpu=1$' "$T/out"
 has 'ladder: step 4 vlan-4009: before vlan 4009 member=0x9 untag=0x0; after vlan 4009 member=0x9 untag=0x1$' "$T/out"
@@ -464,6 +595,10 @@ fi
 has '\] ladder: management lost at O5+15 s' "$LB"
 has '\] ladder: step 6 meters undone: ' "$LB"
 has '\] ladder: no step restored management; each was undone$' "$LB"
+# every step undone, the management pins are still all there
+run 0 debug-probe switch
+has '^pin arp acl 63: ok ' "$T/out"
+has '^pin l2 vlan 4009 ivl 4009: ok ' "$T/out"
 # with the counters there: 1 s pings answered by the stack, eth0.2 moving
 mkdir -p "$R/proc/net" "$R/sys/class/net/eth0.2/statistics"
 printf 'Icmp: InMsgs InEchos OutMsgs OutEchoReps\nIcmp: 5 3 5 3\n' >"$R/proc/net/snmp"
@@ -475,7 +610,12 @@ rm -rf "${R:?}/proc/net/snmp" "${R:?}/sys"
 # each step that brings management back stays, and ends the ladder
 for fix in acl:2 vlan-off:3 vlan-4009:4 pvid-4009:5 meters:6; do
 	s=${fix#*:} fix=${fix%:*}
+	# a boot each: the daemon's notes after O5 would fill one boot log
+	boot
+	run 0 init
+	LB=$D/boot-$(cat "$T/run/debug-boot").log
 	ladder 160 FAKE_MGMT="$fix" FAKE_PON_AFTER=0
+	lacks 'cap reached' "$LB"
 	has "ladder: step $s [a-z0-9-]*: [1-9][0-9]* unicast to br0 in 15 s (resumed); " "$T/out"
 	has "ladder: step $s restored management$" "$T/out"
 	lacks "ladder: step $s [a-z0-9-]* undone" "$T/out"
@@ -495,6 +635,20 @@ lacks 'ladder: step 2 ' "$T/out"
 ladder 160 FAKE_MGMT=vlan-4009 FAKE_PON_AFTER=0 FAKE_SET_FAIL=12433
 has 'ladder: step 3 vlan-off failed: before vlan-function=1 pvid lan=1 cpu=1; after vlan-function=1 pvid lan=1 cpu=1$' "$T/out"
 has 'ladder: step 4 restored management$' "$T/out"
+# pon-<n>.log: no ladder line makes one; once the O5 capture started it,
+# every ladder line goes there too, stamped (the boot log's rate limit
+# does not apply)
+LP=$D/pon-$(cat "$T/run/debug-boot").log
+absent "$LP"
+printf '== [250.00] pon dump +0 s\n' | "$ODI" debug-log pon >/dev/null 2>&1
+ladder 160 FAKE_MGMT=none FAKE_PON_AFTER=0
+has '^== \[250.00\] pon dump +0 s$' "$LP"
+has '^\[ *[0-9.]*\] ladder: management lost at O5+15 s: ' "$LP"
+has '^\[ *[0-9.]*\] ladder: step 3 vlan-off undone: ' "$LP"
+has '^\[ *[0-9.]*\] ladder: no step restored management; each was undone$' "$LP"
+c=$(grep -c 'odi daemon: ladder: ' "$T/out")
+p=$(grep -c '\] ladder: ' "$LP")
+if [ "$c" -gt 8 ] && [ "$c" = "$p" ]; then ok; else bad "$p ladder lines in pon-<n>.log, $c in odi's log"; fi
 # odi-debug/no-ladder: off
 : >"$D/no-ladder"
 ladder 40 FAKE_MGMT=none FAKE_PON_AFTER=0

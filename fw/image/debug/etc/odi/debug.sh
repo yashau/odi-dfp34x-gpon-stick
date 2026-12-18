@@ -14,7 +14,19 @@
 #                      counters, the daemon's management-trap lines, what
 #                      changed, /proc/omci, new kernel lines). A window
 #                      starts a file of the ring of its own and ends early
-#                      at WCAP bytes (WCAP_O5 for one into O5);
+#                      at WCAP bytes;
+#                    - on each change to O5, the O5 capture into
+#                      pon-<n>.log: the whole state (odi debug-probe pon:
+#                      switch VLANs, PVIDs, ingress filtering, ACLs,
+#                      meters and storm control, RG's VLANs, interfaces,
+#                      ACLs, meters and storm control, br0's MAC in the
+#                      L2 table and odi's management pins; brctl
+#                      showmacs br0; eth0, eth0.2 and br0's MAC, flags
+#                      and counters; ARP) at once, 10 s and 30 s later,
+#                      and one line of counters every 1 s for 20 s (odi
+#                      debug-probe counters: eth0.2 and br0 rx/tx, the
+#                      LAN and CPU ports' in/out/drops, ICMP echoes in
+#                      and replies out);
 #                    - outside fast windows, a snapshot into snap-<n>.log
 #                      every 10 s for 180 s, then every 60 s: interface
 #                      counters, the watchdog, memory totals, pids, the
@@ -37,10 +49,11 @@
 #                    saying it starts, then exec
 #
 # Every append goes through `odi debug-log`, which fsyncs it and keeps
-# the caps (fw/odi/src/dbg.h): 64 KiB in all; per boot 16 KiB of boot log
-# (its first bytes) and three rings of 16 KiB that keep their newest bytes
-# (snap, fast and link: <kind>-<n>.log.1, then <kind>-<n>.log); the boot
-# log's and link-<n>.log's room is kept from the others; and the 64 KiB
+# the caps (fw/odi/src/dbg.h): 88 KiB in all; per boot 16 KiB of boot log
+# and 20 KiB of O5 capture (their first bytes), and three rings of 16 KiB
+# that keep their newest bytes (snap, fast and link: <kind>-<n>.log.1,
+# then <kind>-<n>.log); the boot log's, link-<n>.log's and pon-<n>.log's
+# room is kept from the others; and the 64 KiB
 # free-space margin. The DEBUG_* variables below exist for the host test
 # (fw/scripts/test-debug.sh).
 export PATH="${DEBUG_PATH:-/bin:/sbin:/usr/bin:/usr/sbin:/etc/scripts}"
@@ -57,10 +70,11 @@ SLOW=${DEBUG_SLOW:-60}
 END=${DEBUG_END:-1800}
 TICK=${DEBUG_TICK:-1}         # s between GPON state reads
 WINDOW=${DEBUG_WINDOW:-30}    # s of 1 s snapshots after an O-state change
-# a window's bytes at most: into O5, and any other (the fast ring is 16 KiB,
-# two files of 8 KiB; dbg.h)
-WCAP_O5=${DEBUG_WCAP_O5:-12288}
+# a window's bytes at most (the fast ring is 16 KiB, two files of 8 KiB;
+# dbg.h)
 WCAP=${DEBUG_WCAP:-7168}
+PON_COUNT=${DEBUG_PON_COUNT:-20} # s of 1 s counters after a change to O5
+PON_DUMPS="0 10 30"           # s after a change to O5: the whole state
 OMCI="devMode wanInfo veip l2 uniQos macFilter"
 SNMP="Ip:InReceives Ip:InHdrErrors Ip:InAddrErrors Ip:InDiscards Ip:InDelivers \
 Ip:OutRequests Icmp:InMsgs Icmp:InEchos Icmp:OutMsgs Icmp:OutEchoReps Udp:InDatagrams \
@@ -81,7 +95,7 @@ free_kb() {
 # whole file's size to spare: gzip writes the .gz before it deletes the
 # original.
 compress_old() { # <this boot>
-	for f in "$D"/boot-*.log "$D"/snap-*.log "$D"/fast-*.log "$D"/link-*.log \
+	for f in "$D"/boot-*.log "$D"/snap-*.log "$D"/fast-*.log "$D"/link-*.log "$D"/pon-*.log \
 		"$D"/snap-*.log.1 "$D"/fast-*.log.1 "$D"/link-*.log.1; do
 		[ -f "$f" ] || continue
 		case ${f##*/} in *-"$1".log | *-"$1".log.1) continue ;; esac
@@ -329,6 +343,35 @@ fast() { # <uptime> <s since the change> <pon state line>
 	kmsg_new 0
 }
 
+# The O5 capture's state dump, into pon-<n>.log.
+pondump() { # <uptime> <s since O5> <pon state line>
+	echo "== [$1] pon dump +$2 s"
+	echo "$3"
+	"$ODI" debug-probe pon 2>&1
+	echo "-- brctl showmacs br0:"
+	brctl showmacs br0 2>&1
+	netpath
+	sed 1d "$P/net/arp" 2>/dev/null | sed 's/^/arp /'
+}
+
+# The O5 capture, each 1 s tick: the counters for PON_COUNT s, the dumps
+# when due. pon_at is when O5 came (empty: no capture running), pon_due
+# the dumps still to come.
+ponwork() { # <uptime> <s> <pon state line>
+	k=$(($2 - pon_at))
+	if [ "$k" -le "$PON_COUNT" ]; then
+		echo "[$1] +$k $("$ODI" debug-probe counters 2>&1)" |
+			"$ODI" debug-log pon > /dev/null 2>&1
+	fi
+	d=${pon_due%% *}
+	if [ -n "$d" ] && [ "$k" -ge "$d" ]; then
+		pondump "$1" "$k" "$3" > "$TMPF.pon" 2>&1
+		"$ODI" debug-log pon < "$TMPF.pon" > /dev/null 2>&1
+		case $pon_due in *' '*) pon_due=${pon_due#* } ;; *) pon_due='' ;; esac
+	fi
+	if [ -z "$pon_due" ] && [ "$k" -ge "$PON_COUNT" ]; then pon_at=''; fi
+}
+
 snap() {
 	i=0
 	while [ ! -s "$RUN/debug-boot" ]; do
@@ -341,7 +384,7 @@ snap() {
 	note "debug.sh: snapshots start (boot $n)"
 	compress_old "$n"
 	rm -f "$TMPF".*
-	first=1 prev='' next=0 from=0 until=-1 link=0 wbytes=0 wcap=0 fresh=0
+	first=1 prev='' next=0 from=0 until=-1 link=0 wbytes=0 fresh=0 pon_at='' pon_due=''
 	while :; do
 		t=$(up)
 		s=${t%.*}
@@ -357,22 +400,26 @@ snap() {
 			note "pon: $st"
 		elif [ "$o" != "$prev" ]; then
 			note "pon: $prev -> $o: $st; 1 s snapshots for $WINDOW s"
-			# a window into O5 may take most of the ring, any other
-			# at most half: it starts a file of its own (--fresh), so
-			# it never turns the ring over onto its own start. A
-			# change during a window carries it on instead.
+			# a window takes at most half the ring: it starts a file
+			# of its own (--fresh), so it never turns the ring over
+			# onto its own start. A change during a window carries
+			# it on instead. O5's whole state is pon-<n>.log's.
 			if [ "$s" -gt "$until" ]; then
-				from=$s wbytes=0 fresh=1 wcap=$WCAP
+				from=$s wbytes=0 fresh=1
 			fi
 			until=$((s + WINDOW))
-			[ "$o" != O5 ] || wcap=$WCAP_O5
+		fi
+		if [ "$o" = O5 ] && [ "$o" != "$prev" ]; then
+			note "debug.sh: O5: the whole state into pon-$n.log now, 10 s and 30 s later, counters every 1 s for $PON_COUNT s"
+			pon_at=$s pon_due=$PON_DUMPS
 		fi
 		prev=$o
+		[ -z "$pon_at" ] || ponwork "$t" "$s" "$st"
 		if [ "$s" -le "$until" ]; then
 			fast "$t" $((s - from)) "$st" > "$TMPF.out" 2>&1
 			b=$(wc -c < "$TMPF.out")
-			if [ $((wbytes + b)) -gt "$wcap" ]; then
-				note "debug.sh: fast window ends at +$((s - from)) s: $wbytes bytes, $wcap at most"
+			if [ $((wbytes + b)) -gt "$WCAP" ]; then
+				note "debug.sh: fast window ends at +$((s - from)) s: $wbytes bytes, $WCAP at most"
 				until=-1
 			else
 				if [ "$fresh" = 1 ]; then

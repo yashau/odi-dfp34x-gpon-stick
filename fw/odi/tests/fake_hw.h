@@ -8,6 +8,7 @@
 #define FAKE_MAXSETS 64
 #define FAKE_MAXLOG 64
 #define FAKE_MAXSTATE 128
+#define FAKE_ACLS 64 /* switch ACL entries; 0..3 hold RG's rules */
 
 struct fake {
 	struct {
@@ -48,12 +49,7 @@ struct fake {
 	uint32_t storm[4][4];
 	int rgm_set[32];
 	uint32_t rgm[32];
-	struct {
-		uint32_t valid, ports, act;
-		uint8_t mac[6];
-	} acl[64];
-	uint8_t acl_mac[6]; /* the DMAC field of the next entry add */
-	int pon_reads;      /* PON state reads, for $FAKE_PON_AFTER */
+	int pon_reads;     /* PON state reads, for $FAKE_PON_AFTER */
 	int pon_now;        /* the last PON state served */
 	int acl_adds;       /* RG ACL adds, for $FAKE_ACL_ADD_FAILS */
 	int trap_readded;   /* an RG ACL add with the trap's fields worked */
@@ -64,6 +60,19 @@ struct fake {
 		uint32_t val;
 	} state[FAKE_MAXSTATE];
 	int nstate;
+	/* the switch's L2 entries odi added (rtk_l2_addr_add) and its ACL
+	 * entries (rtk_acl_igrRuleEntry_add/_del): pin.c, the debug
+	 * build's ladder */
+	struct {
+		uint8_t mac[6];
+		uint32_t vid, fid, port, flags;
+	} l2[16];
+	int nl2;
+	struct {
+		int valid;
+		uint8_t entry[256];
+		uint8_t field[40]; /* the entry add's one field (@0x130) */
+	} hwacl[FAKE_ACLS];
 };
 
 extern struct fake fake;

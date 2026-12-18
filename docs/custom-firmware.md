@@ -163,6 +163,15 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_l2_portLimitLearningCnt_get/set(port, count)` | get 10828, set 10827 | — | 516 | port @0x34, count @0x2c; the chip maximum means no limit |
 | `rtk_l2_portLimitLearningCntAction_get/set(port, action)` | get 10829, set 10828 | — | 516 | port @0x34, action @0x30 (0 forward, 1 drop, 2 trap, 3 copy) |
 | `rtk_l2_flushLinkDownPortAddrEnable_get/set(en)` | get 10819, set 10820 | — | 516 | enable @0 |
+| `rtk_l2_addr_add(&ucast)` | set | 10837 | 516 | the 52-byte `rtk_l2_ucastAddr_t` @0x140: vid @0, MAC @4, fid @0xc, efid @0x10, port @0x14, flags @0x1c (0x4 static, 0x40 by VLAN), index @0x2c; the [management pins](#management-pins); unverified |
+| `rtk_acl_igrRuleEntry_get(&entry)` | get | 10221 | 500 | the entry @0x30: index (u16) @0, template (u16) @0x48, port mask @0x84, forward enable @0x98, action @0xd0 (0 copy, 3 trap), its port mask @0xd4, valid @0xfc; unverified |
+| `rtk_acl_igrRuleEntry_add(&entry)` | set 10222 per field, then 10223 | — | 500 | the entry as the get; the field @0x130: type @0 (1 DMAC: the MAC @4, mask @10; 9 ethertype: value @4, mask @8); unverified |
+| `rtk_acl_igrRuleEntry_del(idx)` | set | 10224 | 500 | index @0x158; no encoder yet, unverified |
+| `rtk_acl_igrState_get(port, &state)` | get | 10223 | 500 | port @0x15c, state @0x164; unverified |
+| `rtk_vlan_portAcceptFrameType_get(port, &type)` | get | 12428 | 132 | port @0x34, type @0x38 (0 all); unverified |
+| `rtk_vlan_portIgrFilterEnable_get(port, &en)` | get | 12430 | 132 | port @0x34, enable @0x2c; unverified |
+| `rtk_vlan_port_set(vid, &member, &untag)` | set | 12425 | 132 | vid @0, member @0x18, untag @0x1c (the get reads them @0x10, @0x14); no encoder yet, unverified |
+| `rtk_vlan_vlanFunctionEnable_set(en)` | set | 12433 | 132 | enable @0x2c; no encoder yet, unverified |
 | `rtk_switch_maxPktLenByPort_get/set(port, len)` | get, set | 12127 | 656 | port @0x240, len @0x24c |
 | `rtk_switch_maxPktLenLinkSpeed_set(speed, len)` | set | 12124 | 656 | @0x248, @0x24c; `diag` says "Not support" on this chip, so `odi` uses `ByPort` |
 | `rtk_pon_led_SpecType_set(type)` | set | 13719 | 12 | type @0 |
@@ -690,7 +699,8 @@ every normal build, the action is 4.
 ARP stays out of the trap. The router's ARP request for the stick is a
 broadcast and still meets the 0-kbps broadcast meter, so on a Calix line
 the router needs a static ARP entry for the stick
-([calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
+([calix-axos.md](calix-axos.md#dfp-34x-2iy3)), unless the management pins'
+ARP copy below gets it through.
 
 A call that fails is reported on the console with the SDK's code, the rest
 of `odi init` still runs, and it exits non-zero; if management is then
@@ -717,6 +727,54 @@ fields from `configd`'s `ATM_VC_TBL` layout: `ChannelMode` @20,
 `rtk_rg_intfInfo_find` from index 0 on) and decodes them, so the same lines
 from a stock boot and an `odi` boot can be compared
 ([Verify on a stick](#verify-on-a-stick)).
+
+### Management pins
+
+What the 2C3's stock firmware does to keep management in bridge mode, done
+in the switch itself rather than in RG (not in the 2IY3's stock). `odi
+init` adds them after the management trap, and `odi daemon` keeps them:
+
+- **br0's MAC on the CPU port**, `rtk_l2_addr_add` (set 10837): a static
+  L2 entry (flags 0x4) for br0's MAC with port 3, the CPU, in VLAN 4009
+  and in the VLAN the LAN port's PVID names (the PVID OMCI's
+  `omci_MaintainVlanTable` moves it to), each by VLAN (IVL, flags 0x44)
+  and by that VLAN's FID (SVL, `rtk_vlan_fid_get`; VLANs that share a FID
+  share the entry). Frames from the host to br0 are then a known
+  address on the CPU port, not unknown unicast for the 0-kbps meter. A PVID
+  of 0 (no VLAN) or above 4095 gets no entry. An entry already there as a
+  static one on the CPU port is left alone.
+- **ARP copied to the CPU**, `rtk_acl_igrRuleField_add` and
+  `rtk_acl_igrRuleEntry_add` (sets 10222 and 10223): one switch ACL, the
+  ethertype 0x0806 from the LAN port (port mask 0x1), action copy (not
+  redirect) to port mask 0x8, the CPU. It goes at the highest free index,
+  as the 2C3's `omci_copyArpToCpu` puts it, because RG manages the
+  table's low indexes; the index is kept in `/var/run/odi/arp-acl`. It
+  matches every ARP frame from the host, not only those for br0's address:
+  a match on the ARP target address would need the ACL's field templates,
+  which no stock binary sets up for ARP, so it stays out until a stick
+  shows that it works. The copy goes to the CPU as well as wherever the
+  switch forwards it; Linux answers only what is for br0.
+- **`odi daemon`** reads the LAN port's PVID every 2 s and pins br0's MAC
+  there as soon as it changes (`odi daemon: the LAN port's PVID changed 1
+  -> 66 (OMCI?): pinning br0's MAC there`). Every 10 s it checks every
+  entry and the ACL and adds what is gone (`odi daemon: management pin: 1
+  L2 entry for br0's MAC added (VLAN 4009/fid 0, 66/fid 0)`, `odi daemon:
+  the ARP copy ACL was gone; added again`).
+- **`odi show status`** has a line for them (`mgmt pins   L2 4 of 4 in
+  VLAN 4009 and 66 (LAN PVID), ARP copy ACL 63 ok (unverified)`), and the
+  end of `odi probe` reads each back (`pin l2 vlan 4009 ivl 4009: ok
+  (port=3 flags=0x44 index=...)`, `pin arp acl 63: ok (valid=1 ports=0x1
+  act=0 to=0x8)`), with each port's VLAN ingress and ACL state (`port lan
+  accept=0 igr-filter=1 acl=1`).
+
+All of these RTDRV calls come from the 2IY3's `librtk.so` wrappers and
+`diag`'s `l2-table` and `acl` commands; no stick has run them yet
+(`verified = 0`). Whether the pins keep management after O5, and whether
+the switch applies the copy before the storm meter, only a stick on a
+Calix line can show. The debug image turns them off with
+`/var/config/odi-debug/no-l2pin`, to compare
+([first-flash.md](first-flash.md#trial-variables)); normal builds always
+add them.
 
 ### odi init and odi daemon
 
@@ -792,6 +850,8 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
 | 10 s | the [management trap](#rg-init-and-the-lan-interface) missing from RG's ACL table → added again; after 3 checks in a row without it, no longer checked |
+| 2 s | the LAN port's PVID changed → br0's MAC pinned in the new VLAN ([management pins](#management-pins)) |
+| 10 s | a [management pin](#management-pins) gone (an L2 entry, the ARP copy ACL) → added again |
 | 10 s | storm control differs from the config → re-asserted (`switch.enforce_storm_control`). It compares each port/type enable, the meter index of each enabled one, the per-type global enables, and each meter's rate and mode. Calix's `Dot1RateLimiter` can change any of these: an RG share meter at 0 kbps on the LAN port |
 | 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
 | 60 s | the fake-hwclock: the clock saved if a day has passed ([No RTC](#no-rtc-what-the-clock-says)) |
@@ -1790,6 +1850,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
 | `odi init`'s RG init and LAN interfaces match stock's ([RG init](#rg-init-and-the-lan-interface)) | the `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` blocks of `odi probe` on the stock bank and on the `odi` bank, compared ([Testing on a stick](#testing-on-a-stick)) |
 | The management trap keeps the stick reachable in bridge mode on a Calix line, and which action does it (4, trap to the protocol stack, or 2) ([RG init](#rg-init-and-the-lan-interface)) | a debug image with `odi-debug/trap-action` at `4`, then `2`. Each time, start with the fibre out and the router's static ARP entry in place. Ping the stick through the PON coming up, and `odi log \| grep 'management trap'` afterwards |
+| The management pins keep the stick reachable in bridge mode on a Calix line, and their RTDRV layouts ([Management pins](#management-pins)) | `odi probe`'s `pin` lines next to `diag l2-table get mac-ucast vid 4009 mac-address <br0's MAC>` and `diag acl get entry 63`; then a debug image's fibre trial with and without `odi-debug/no-l2pin`, the router's static ARP entry removed |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
