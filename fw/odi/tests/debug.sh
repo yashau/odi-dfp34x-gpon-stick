@@ -218,14 +218,15 @@ has '^vlan 1 member=9 untag=9 fid=0 rg ivl=1 member=9 untag=9 customer=0$' "$T/o
 has '^l2 br0 vid 1: fid=0 port=3 flags=0x44 index=[0-9]*$' "$T/out"
 has '^l2 br0 vid 4009: fid=0 port=3 flags=0x44 index=[0-9]*$' "$T/out"
 has '^pin l2 vlan 4009 ivl 4009: ok ' "$T/out"
-has '^pin arp acl 63: ok (valid=1 ports=0x1 act=0 to=0x8)$' "$T/out"
+has '^pin arp rg-acl 1: ok (ports=0x1 ethertype=0x806 action=4)$' "$T/out"
 has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$T/out"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$T/out"
 lacks '^rg-storm 2 ' "$T/out"
 c=$(grep -c '^rg-meter 30 rate=2000 ifg=1$' "$T/out")
 if [ "$c" = 1 ]; then ok; else bad "rg-meter 30 printed $c times, want 1"; fi
 has '^rg-acl 0 weight=500 fields=0x0/0x81 ports=0x1 ethertype=0x0 dmac=00:e0:4c:86:70:01 action=4 qos=0x0 meter=0 sum=[0-9a-f]\{8\}$' "$T/out"
-lacks '^rg-acl 1 ' "$T/out"
+has '^rg-acl 1 weight=500 fields=0x0/0x9 ports=0x1 ethertype=0x806 dmac=00:00:00:00:00:00 action=4 qos=0x0 meter=0 sum=[0-9a-f]\{8\}$' "$T/out"
+lacks '^rg-acl 2 ' "$T/out"
 has '^rg-intf 0 vlan=4009 ports=0x19 untag=0x9 ivl=0 ip=192.168.1.1/255.255.255.0 mtu=1500$' "$T/out"
 lacks '^rg-intf 1 ' "$T/out"
 has '^mib pon inU=' "$T/out"
@@ -245,8 +246,9 @@ has '^rg-vlan 2-4095: ivl=1 member=0x9 untag=0x0 customer=0$' "$T/out"
 has '^meter 0-7: rate=1000 ifg=0 mode=pps$' "$T/out"
 has '^rg-meter 0-63: rate=2000 ifg=1$' "$T/out"
 has '^acl 0 template=0 ports=0x4 fwd=0 act=0 to=0x0$' "$T/out"
-has '^acl 63 template=0 ports=0x1 fwd=1 act=0 to=0x8$' "$T/out"
-has '^acl entries in use: 5 of 64 read$' "$T/out"
+has '^acl 95 template=0 ports=0x4 fwd=0 act=0 to=0x0$' "$T/out"
+lacks '^acl [0-9]* template=0 ports=0x1 ' "$T/out"
+has '^acl entries in use: 6 of 96 read$' "$T/out"
 # the 1 s counters: one line; what is missing is "?"
 run 0 debug-probe counters
 has '^eth0.2 rx=? tx=? br0 rx=? tx=? lan in=6 out=24 drop=26 tpD=11 cpu in=[0-9]* out=[0-9]* icmp ?$' "$T/out"
@@ -275,7 +277,8 @@ lacks '^set 13253 ' "$T/log"
 has '^bridge br0 eth0.2' "$T/log"
 has 'insmod /lib/modules/omcidrv.ko' "$T/log"
 lacks 'management trap' "$T/out"
-# nor does the daemon look for the trap
+has 'odi init:   ARP copy: off (odi-debug/skip-rg)$' "$T/out"
+# nor does the daemon look for the trap or the ARP copy
 : >"$T/log"
 FAKE_RG_ACL_GONE=1 "$ODI" daemon --passes 30 >"$T/out" 2>&1 </dev/null
 lacks '^rg ' "$T/log"
@@ -482,12 +485,14 @@ has "\] daemon: PON in O5: the daemon's checks are noted here from now$" "$B"
 has '\] daemon: check: the management trap is there (or off)$' "$B"
 has '\] daemon: check: storm control not enforced (switch.enforce_storm_control off)$' "$B"
 has '\] daemon: check: management pins there (VLAN 4009/fid 0, 1/fid 0)$' "$B"
-has '\] daemon: check: the ARP copy ACL is there$' "$B"
-c=$(grep -c 'daemon: check: the ARP copy ACL is there' "$B")
+has '\] daemon: check: the ARP copy RG ACL is there$' "$B"
+c=$(grep -c 'daemon: check: the ARP copy RG ACL is there' "$B")
 if [ "$c" = 1 ]; then ok; else bad "ARP check noted $c times in 30 passes, want 1"; fi
 # what the daemon did
-FAKE_ACL_GONE=1 "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
-has '\] daemon: the ARP copy ACL was gone; added again$' "$B"
+FAKE_ARP_GONE=1 "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
+has '\] daemon: the ARP copy RG ACL was gone; added again$' "$B"
+FAKE_ARP_GONE=1 FAKE_RG_FAIL=rtk_rg_aclFilterAndQos_add "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
+has '\] daemon: the ARP copy RG ACL is gone and could not be added (1 failed adds)$' "$B"
 run 0 set switch.enforce_storm_control true
 run 0 config apply
 FAKE_STORM_OFF=1 "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
@@ -501,21 +506,41 @@ lacks 'daemon: check:' "$D/boot-$(cat "$D/seq").log"
 lacks 'daemon: PON in O5' "$D/boot-$(cat "$D/seq").log"
 rm -f "$R/fake/pon_state"
 
-# -- odi-debug/no-l2pin: no management pins, said in odi init, show and probe
+# -- odi-debug/no-l2pin: no L2 pins, said in odi init, show and probe;
+# the ARP copy stays
 boot
 : >"$D/no-l2pin"
 : >"$T/log"
 run 0 init
 has 'odi init:   management pins: off (odi-debug/no-l2pin)' "$T/out"
+has 'odi init:   ARP copy: ARP from the LAN port to the protocol stack (RG ACL, weight 500, action 4)$' "$T/out"
 lacks '^l2 add \|^acl add ' "$T/log"
 run 0 show status
-has '^mgmt pins   off (odi-debug/no-l2pin)$' "$T/out"
+has '^mgmt pins   L2 off (odi-debug/no-l2pin), ARP copy RG ACL 1 ok (unverified)$' "$T/out"
 run 0 probe
 has '^pin: off (odi-debug/no-l2pin)$' "$T/out"
 : >"$T/log"
 "$ODI" daemon --passes 10 >"$T/out" 2>&1 </dev/null
 lacks '^l2 add \|^acl add ' "$T/log"
 rm -f "$D/no-l2pin"
+# -- odi-debug/no-arp-copy: no ARP copy (the L2 pins stay), said in odi
+# init, show and probe; the daemon neither looks for it nor adds it
+boot
+: >"$D/no-arp-copy"
+: >"$T/log"
+run 0 init
+has 'odi init:   ARP copy: off (odi-debug/no-arp-copy)$' "$T/out"
+has "odi init:   management pin: br0's MAC static on the CPU port" "$T/out"
+lacks '@4=00000009 @c=000001f4 ' "$T/log"
+run 0 show status
+has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy off (odi-debug/no-arp-copy) (unverified)$' "$T/out"
+run 0 probe
+has '^pin arp: off (odi-debug/no-arp-copy)$' "$T/out"
+: >"$T/log"
+FAKE_ARP_GONE=1 "$ODI" daemon --passes 30 >"$T/out" 2>&1 </dev/null
+lacks '@4=00000009 @c=000001f4 ' "$T/log"
+lacks 'ARP copy' "$T/out"
+rm -f "$D/no-arp-copy"
 run 0 set switch.enforce_storm_control false
 run 0 config apply
 
@@ -563,17 +588,17 @@ has '\] ladder: not armed at O5+15 s: ' "$LB"
 # nothing brings it back: every step put in place, given 15 s and undone
 ladder 150 FAKE_MGMT=none FAKE_PON_AFTER=0 FAKE_RG_METER_ZERO=30
 has 'ladder: step 1 rg-trap: rg trap present, nothing to change$' "$T/out"
-# (step 2: the lowest free switch ACL, past RG's 0..3; the management
-# pins' ARP copy is at the highest, 63, and stays)
-has 'ladder: step 2 acl-trap: before acl \([4-9]\) valid=0 .*; after acl \1 valid=1 ports=0x1 fwd=1 act=3 to=0x8; lan acl-state 1$' "$T/out"
-has '^acl field type 1 ' "$T/log"
-a=$(sed -n 's/^acl add \([0-9]*\) template 0 ports 0x1 act 3 to 0x8 valid 1$/\1/p' "$T/log")
-if [ -n "$a" ] && [ "$a" -ge 4 ] && [ "$a" -lt 63 ]; then ok; else bad "the ladder's acl at '$a', want 4..62"; fi
-has "^acl del $a\$" "$T/log"
-c=$(grep -c '^acl del ' "$T/log")
-if [ "$c" = 1 ]; then ok; else bad "$c acl deletes, want the ladder's one"; fi
-lacks '^acl del 63$' "$T/log"
-has 'ladder: step 2 acl-trap undone: before acl \([4-9]\) valid=1 .*; after acl \1 valid=0 ' "$T/out"
+# (step 2: an RG ACL, LAN port and DMAC br0's MAC, weight 1000, trap
+# (2); RG answers index 2, after the trap and the ARP copy. Its undo
+# deletes that one alone: the trap and the ARP copy stay. No raw switch
+# ACL: the 2IY3 refuses them with pf_rg loaded, as the fake does)
+has 'ladder: step 2 acl-trap: before rg acl none; after rg acl 2 present$' "$T/out"
+has '^rg rtk_rg_aclFilterAndQos_add @4=00000081 @c=000003e8 @10=00000001 @68=000000e0 @6c=4c867001 @118=0000ffff @11c=ffffffff @154=00000002$' "$T/log"
+has '^rg rtk_rg_aclFilterAndQos_del 2$' "$T/log"
+c=$(grep -c '^rg rtk_rg_aclFilterAndQos_del ' "$T/log")
+if [ "$c" = 1 ]; then ok; else bad "$c RG ACL deletes, want the ladder's one"; fi
+lacks '^acl ' "$T/log"
+has 'ladder: step 2 acl-trap undone: before rg acl 2 present; after rg acl 2 gone$' "$T/out"
 has 'ladder: step 3 vlan-off: before vlan-function=1 pvid lan=1 cpu=1; after vlan-function=0 pvid lan=0 cpu=0$' "$T/out"
 has 'ladder: step 3 vlan-off undone: before vlan-function=0 pvid lan=0 cpu=0; after vlan-function=1 pvid lan=1 cpu=1$' "$T/out"
 has 'ladder: step 4 vlan-4009: before vlan 4009 member=0x9 untag=0x0; after vlan 4009 member=0x9 untag=0x1$' "$T/out"
@@ -598,7 +623,7 @@ has '\] ladder: step 6 meters undone: ' "$LB"
 has '\] ladder: no step restored management; each was undone$' "$LB"
 # every step undone, the management pins are still all there
 run 0 debug-probe switch
-has '^pin arp acl 63: ok ' "$T/out"
+has '^pin arp rg-acl 1: ok ' "$T/out"
 has '^pin l2 vlan 4009 ivl 4009: ok ' "$T/out"
 # with the counters there: 1 s pings answered by the stack, eth0.2 moving
 mkdir -p "$R/proc/net" "$R/sys/class/net/eth0.2/statistics"

@@ -36,5 +36,9 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out);
  * table, RG storm control and its meters, the RG interfaces (as LAN
  * interfaces) and the RG ACLs, the management trap among them. */
 void probe_bridge(const struct hw_ro *h, FILE *out);
+/* The switch's own ACL entries in use (RG's: odi adds none), one line
+ * each, then how many were in use of how many read: the gets answer up
+ * to the table's last entry. */
+void switch_acls(const struct rtio *rt, FILE *out);
 
 #endif

@@ -8,7 +8,10 @@
 #define FAKE_MAXSETS 64
 #define FAKE_MAXLOG 64
 #define FAKE_MAXSTATE 128
-#define FAKE_ACLS 64 /* switch ACL entries; 0..3 hold RG's rules */
+/* switch ACL entries; 0..3 and 94..95 hold RG's rules. On a 2IY3 odi's
+ * highest-free walk picked 93: 96 entries with the top two in use is
+ * an inference from that, not read from a stick */
+#define FAKE_ACLS 96
 
 struct fake {
 	struct {
@@ -31,7 +34,8 @@ struct fake {
 	int port_down;  /* port 0 admin-disabled */
 	int rg_idx;     /* the next RG LAN interface index */
 	unsigned rg_calls[RT_NCALLS]; /* calls of each RG wrapper ($FAKE_RG_FAIL=<call>@<n>) */
-	int rg_acl;     /* RG ACLs added; the next one's index is rg_acl + 1 */
+	int rg_acl;     /* RG ACLs added; the next one's index is rg_acl + 2 */
+	int rg_dead[FAKE_MAXSETS]; /* that set's RG ACL was deleted (rtk_rg_aclFilterAndQos_del) */
 	int acl_gone; /* 1: the trap at RG ACL index 0 is gone; 2: every ACL ($FAKE_RG_ACL_GONE);
 		       * 3: every find answers a QoS rule at index INT32_MAX */
 	int find_last; /* RG storm and interface finds answer index INT32_MAX */
@@ -49,11 +53,11 @@ struct fake {
 	uint32_t storm[4][4];
 	int rgm_set[32];
 	uint32_t rgm[32];
-	int pon_reads;     /* PON state reads, for $FAKE_PON_AFTER */
-	int pon_now;        /* the last PON state served */
-	int acl_adds;       /* RG ACL adds, for $FAKE_ACL_ADD_FAILS */
-	int trap_readded;   /* an RG ACL add with the trap's fields worked */
-	int drains5;        /* frame reads-until-empty since O5, for $FAKE_MGMT_GRACE */
+	int pon_reads; /* PON state reads, for $FAKE_PON_AFTER */
+	int pon_now; /* the last PON state served */
+	int acl_adds; /* RG ACL adds, for $FAKE_ACL_ADD_FAILS */
+	int trap_readded; /* an RG ACL add with the trap's fields worked */
+	int drains5; /* frame reads-until-empty since O5, for $FAKE_MGMT_GRACE */
 	/* the last value written to each hardware target (fake_hw.c) */
 	struct {
 		char key[48];
@@ -73,6 +77,10 @@ struct fake {
 		uint8_t entry[256];
 		uint8_t field[40]; /* the entry add's one field (@0x130) */
 	} hwacl[FAKE_ACLS];
+	/* pf_rg.ko was loaded (the 2IY3's RG; $ODI_RUN_DIR/fake-pf_rg for
+	 * later processes): a raw switch ACL entry add then answers
+	 * RT_ERR_FAILED, which the socket turns into EPERM */
+	int pf_rg;
 };
 
 extern struct fake fake;

@@ -93,17 +93,19 @@ static int fk_rg(int k, uint8_t *b)
 			fake.nsets -= rec;
 		return 0x1003;
 	}
-	if (k == RT_RG_ACL_ADD && rt_be32(b + 4) == 0x81)
+	if (k == RT_RG_ACL_ADD && rt_be32(b + 4) == 0x81 && rt_be32(b + 0xc) == 500)
 		fake.trap_readded = 1;
 	if (k == RT_RG_LAN_ADD)
 		rt_put32(b + RT_RG_LAN_CONF, (uint32_t)fake.rg_idx++);
 	if (k == RT_RG_ACL_ADD)
-		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)++fake.rg_acl);
+		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)++fake.rg_acl + 1);
 	return 0;
 }
 
 /* aclFilterAndQos_find: index 0 is the management trap odi init adds
- * (the fake br0's MAC, action 4); then the ACLs this process added, in
+ * (the fake br0's MAC, action 4), index 1 the ARP copy it adds (LAN
+ * port, ethertype 0x0806, action 4; $FAKE_ARP_GONE: not there); then
+ * the ACLs this process added and did not delete, from index 2 in
  * order. Past the last, an RT_ERR code. fake.acl_gone 1 empties index
  * 0; 2 (or $FAKE_RG_ACL_GONE) the whole table. */
 static int fk_acl_find(uint8_t *b)
@@ -134,8 +136,20 @@ static int fk_acl_find(uint8_t *b)
 		rt_put32(b + RT_RG_ACL_IDX, 0);
 		return 0;
 	}
+	if (want <= 1 && !getenv("FAKE_ARP_GONE")) {
+		memset(b, 0, RT_RG_ACL_IDX);
+		rt_put32(b + 0x04, RT_ACL_F_INGRESS_PORT | RT_ACL_F_ETHERTYPE);
+		rt_put32(b + 0x0c, 500);
+		rt_put32(b + 0x10, 1);
+		rt_put32(b + 0x34, 0x0806);
+		rt_put32(b + 0x124, 0xffff);
+		rt_put32(b + 0x154, 4);
+		rt_put32(b + RT_RG_ACL_IDX, 1);
+		return 0;
+	}
+	at = 1;
 	for (i = 0; i < fake.nsets; i++) {
-		if (fake.sets[i].call != RT_RG_ACL_ADD || ++at < want)
+		if (fake.sets[i].call != RT_RG_ACL_ADD || ++at < want || fake.rg_dead[i])
 			continue;
 		memcpy(b, fake.sets[i].buf, RT_RG_ACL_IDX);
 		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)at);
@@ -245,9 +259,9 @@ static void fk_l2_add(const uint8_t *b)
 	sw_save();
 }
 
-/* The switch ACL: FAKE_ACLS entries, 0..3 RG's (valid), the rest what
- * odi added; past the last an RT_ERR code. $FAKE_ACL_GONE: what odi
- * added does not stay. */
+/* The switch ACL: FAKE_ACLS entries, 0..3 and the top two RG's (valid),
+ * the rest what was added; past the last an RT_ERR code.
+ * $FAKE_ACL_GONE: what was added does not stay. */
 static int fk_acl_get(uint8_t *b)
 {
 	unsigned idx = (unsigned)(b[RT_ACL_ENTRY] << 8 | b[RT_ACL_ENTRY + 1]);
@@ -256,7 +270,7 @@ static int fk_acl_get(uint8_t *b)
 	if (idx >= FAKE_ACLS)
 		return 0x1003;
 	memset(b + RT_ACL_ENTRY, 0, 256);
-	if (idx < 4) {
+	if (idx < 4 || idx >= FAKE_ACLS - 2) {
 		rt_put32(b + RT_ACL_ENTRY + 0x84, 1u << RT_PORT_PON);
 		rt_put32(b + RT_ACL_ENTRY + 0xfc, 1);
 	} else if (fake.hwacl[idx].valid && !getenv("FAKE_ACL_GONE")) {
@@ -267,7 +281,24 @@ static int fk_acl_get(uint8_t *b)
 	return 0;
 }
 
-static void fk_acl_set(int k, const uint8_t *b)
+/* pf_rg.ko loaded: by this process (fake.pf_rg) or, until the run
+ * directory goes (a reboot), by an earlier one ($ODI_RUN_DIR/fake-pf_rg,
+ * apart from the switch tables, which a test may start afresh) */
+static int pf_rg_loaded(void)
+{
+	const char *d = getenv("ODI_RUN_DIR");
+	char p[512];
+	struct stat st;
+
+	if (fake.pf_rg)
+		return 1;
+	if (!d)
+		return 0;
+	snprintf(p, sizeof(p), "%s/fake-pf_rg", d);
+	return stat(p, &st) == 0;
+}
+
+static int fk_acl_set(int k, const uint8_t *b)
 {
 	struct rt_acl_entry a;
 	unsigned idx;
@@ -277,7 +308,7 @@ static void fk_acl_set(int k, const uint8_t *b)
 	if (k == RT_ACL_FIELD_ADD) {
 		logf_("acl field type %u word 0x%x", rt_be32(b + RT_ACL_FIELD),
 		      rt_be32(b + RT_ACL_FIELD + 4));
-		return;
+		return 0;
 	}
 	if (k == RT_ACL_ENTRY_DEL) {
 		idx = rt_be32(b + 0x158);
@@ -285,16 +316,22 @@ static void fk_acl_set(int k, const uint8_t *b)
 		if (idx < FAKE_ACLS)
 			fake.hwacl[idx].valid = 0;
 		sw_save();
-		return;
+		return 0;
 	}
 	logf_("acl add %u template %u ports 0x%x act %u to 0x%x valid %u", a.index, a.tmpl, a.ports,
 	      a.fwd_act, a.fwd_ports, a.valid);
+	/* the 2IY3 with RG: RT_ERR_FAILED (-1), errno EPERM */
+	if (pf_rg_loaded()) {
+		logf_("acl add %u refused: pf_rg is loaded", a.index);
+		return -EPERM;
+	}
 	if (a.index < FAKE_ACLS) {
 		fake.hwacl[a.index].valid = 1;
 		memcpy(fake.hwacl[a.index].entry, b + RT_ACL_ENTRY, 256);
 		memcpy(fake.hwacl[a.index].field, b + RT_ACL_FIELD, 40);
 	}
 	sw_save();
+	return 0;
 }
 
 /* boa's 0x021808 = 0x70e0 write has been made (this process) */
@@ -735,8 +772,23 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 	}
 	if (k == RT_L2_ADDR_ADD)
 		fk_l2_add(buf);
-	if (k == RT_ACL_FIELD_ADD || k == RT_ACL_ENTRY_ADD || k == RT_ACL_ENTRY_DEL)
-		fk_acl_set(k, buf);
+	if (k == RT_RG_ACL_DEL) { /* as an 'r' call: logged, $FAKE_RG_FAIL */
+		int32_t want = (int32_t)rt_be32((const uint8_t *)buf), at = 1;
+		int i;
+
+		logf_("rg rtk_rg_aclFilterAndQos_del %d", (int)want);
+		if (rg_fail(k))
+			return 0x1003;
+		for (i = 0; i < fake.nsets; i++)
+			if (fake.sets[i].call == RT_RG_ACL_ADD && ++at == want)
+				fake.rg_dead[i] = 1;
+	}
+	if (k == RT_ACL_FIELD_ADD || k == RT_ACL_ENTRY_ADD || k == RT_ACL_ENTRY_DEL) {
+		int rc = fk_acl_set(k, buf);
+
+		if (rc)
+			return rc;
+	}
 	if (k == RT_L2_LMISS_SET)
 		logf_("lookup-miss port %u type %u action %u", rt_be32((const uint8_t *)buf + 0x34),
 		      rt_be32((const uint8_t *)buf + 0x3c), rt_be32((const uint8_t *)buf + 0x40));
@@ -945,6 +997,16 @@ static int fk_insmod(void *ctx, const char *path)
 {
 	(void)ctx;
 	logf_("insmod %s", path);
+	if (strstr(path, "pf_rg.ko")) {
+		const char *d = getenv("ODI_RUN_DIR");
+		char p[512];
+		FILE *f;
+
+		fake.pf_rg = 1;
+		snprintf(p, sizeof(p), "%s/fake-pf_rg", d ? d : ".");
+		if (d && (f = fopen(p, "w")))
+			fclose(f);
+	}
 	if (getenv("FAKE_CRASH")) /* `odi init` dying half-way */
 		_exit(139);
 	return 0;
@@ -1122,14 +1184,14 @@ static int fake_mgmt(void)
 		return 1;
 	if (!strcmp(m, "trap"))
 		return fake.trap_readded;
-	if (!strcmp(m, "acl")) { /* a valid trap from the LAN port on DMAC=br0 */
-		sw_load();
-		for (i = 0; i < FAKE_ACLS; i++) {
-			const uint8_t *e = fake.hwacl[i].entry, *f = fake.hwacl[i].field;
+	if (!strcmp(m, "acl")) { /* the ladder's RG ACL: LAN port, DMAC=br0, trap, weight 1000 */
+		for (i = 0; i < fake.nsets; i++) {
+			const uint8_t *b = fake.sets[i].buf;
 
-			if (fake.hwacl[i].valid && rt_be32(e + 0xd0) == RT_ACL_FWD_TRAP &&
-			    (rt_be32(e + 0x84) & (1u << RT_PORT_LAN)) &&
-			    rt_be32(f) == RT_ACLF_DMAC && !memcmp(f + 4, mac, 6))
+			if (fake.sets[i].call == RT_RG_ACL_ADD && !fake.rg_dead[i] &&
+			    rt_be32(b + 4) == (RT_ACL_F_INGRESS_PORT | RT_ACL_F_DMAC) &&
+			    rt_be32(b + 0xc) == 1000 && rt_be32(b + 0x10) == 1 &&
+			    rt_be32(b + 0x154) == RT_ACL_TRAP && !memcmp(b + 0x6a, mac, 6))
 				return 1;
 		}
 		return 0;

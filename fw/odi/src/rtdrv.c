@@ -168,6 +168,11 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * RG_Del_All_LAN_Interfaces (334f0) calls it for every index
 	 * Init_RG_ELan recorded in /var/rg_lan_inf_idx. */
 	[RT_RG_INTF_DEL] = { "rtk_rg_interface_del", 's', 13219, 4, 0 },
+	/* rtk_rg_aclFilterAndQos_del(idx): the wrapper (2IY3 ca8f8) stores
+	 * idx at the start of its buffer and calls setsockopt with 13227
+	 * and length 4, as interface_del. The debug build's ladder undoes
+	 * its own rule with it. */
+	[RT_RG_ACL_DEL] = { "rtk_rg_aclFilterAndQos_del", 's', 13227, 4, 0 },
 };
 
 const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
@@ -1187,38 +1192,13 @@ void rt_dec_l2_addr(const uint8_t *buf, struct rt_l2_ucast *u)
 	u->index = rt_be32(e + 0x2c);
 }
 
-/* rtk_acl_ingress_entry_t and rtk_acl_field_t: diag's `acl add entry
- * index` (4d2180) stores the index as a halfword @0; `acl set rule
- * template entry` (4d4948) a halfword @0x48; `acl set rule port`
- * (4d4818) the port mask @0x84; `acl set action trap-to-cpu` (4d623c)
- * 1 @0x98 and 3 @0xd0, `copy-to-cpu` (4d629c) 1 @0x98, 0 @0xd0 and
- * 1 << cpu port @0xd4; `acl get entry` (4d73a4) reads valid @0xfc.
- * Fields: `acl set rule dmac` (4d268c) type 1, the MAC @4, its mask
- * @10; `... ethertype` (4d2b60) type 9, value @4, mask @8. The 2C3's
- * omci_copyArpToCpu fills the same offsets (valid 1, template 0,
- * ethertype 0x0806, copy to the CPU port). */
-void rt_enc_acl(uint8_t *buf, enum rt_call c, const struct rt_acl_entry *a)
-{
-	uint8_t *e = buf + RT_ACL_ENTRY, *f = buf + RT_ACL_FIELD;
-
-	rt_enc(buf, c);
-	rt_put16(e, (uint16_t)a->index);
-	rt_put16(e + 0x48, (uint16_t)a->tmpl);
-	rt_put32(e + 0x84, a->ports);
-	rt_put32(e + 0x98, a->fwd_en);
-	rt_put32(e + 0xd0, a->fwd_act);
-	rt_put32(e + 0xd4, a->fwd_ports);
-	rt_put32(e + 0xfc, a->valid);
-	rt_put32(f, a->ftype);
-	if (a->ftype == RT_ACLF_DMAC) {
-		memcpy(f + 4, a->fmac, 6);
-		memcpy(f + 10, a->fmac_mask, 6);
-	} else {
-		rt_put32(f + 4, a->fword);
-		rt_put32(f + 8, a->fword_mask);
-	}
-}
-
+/* rtk_acl_ingress_entry_t: diag's `acl add entry index` (4d2180)
+ * stores the index as a halfword @0; `acl set rule template entry`
+ * (4d4948) a halfword @0x48; `acl set rule port` (4d4818) the port mask
+ * @0x84; `acl set action trap-to-cpu` (4d623c) 1 @0x98 and 3 @0xd0,
+ * `copy-to-cpu` (4d629c) 1 @0x98, 0 @0xd0 and 1 << cpu port @0xd4;
+ * `acl get entry` (4d73a4) reads valid @0xfc. odi only reads entries:
+ * the 2IY3 refuses a raw add while RG runs (rtdrv.h). */
 /* What an entry get answers (its field list stays in the kernel). */
 void rt_dec_acl(const uint8_t *buf, struct rt_acl_entry *a)
 {

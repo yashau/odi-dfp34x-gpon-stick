@@ -1,27 +1,46 @@
 /* The management pins; see pin.h. */
 #include "pin.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 
 #include "util.h"
+#ifdef ODI_DEBUG
+#include "dbg.h"
+#endif
 
 #define PIN_LAN (1u << RT_PORT_LAN)
-#define PIN_CPU (1u << RT_PORT_CPU)
+
+#ifdef ODI_DEBUG
+static int dbg_file_absent(const char *name)
+{
+	char p[320];
+	struct stat st;
+
+	snprintf(p, sizeof(p), "%s/odi-debug/%s", odi_path(P_CFGDIR), name);
+	return stat(p, &st) != 0;
+}
+#endif
 
 int pin_enabled(void)
 {
 #ifdef ODI_DEBUG
-	char p[320];
-	struct stat st;
-
-	snprintf(p, sizeof(p), "%s/odi-debug/no-l2pin", odi_path(P_CFGDIR));
-	return stat(p, &st) != 0;
+	return dbg_file_absent("no-l2pin");
 #else
 	return 1;
 #endif
+}
+
+const char *pin_arp_off(void)
+{
+#ifdef ODI_DEBUG
+	if (!dbg_file_absent("no-arp-copy"))
+		return "odi-debug/no-arp-copy";
+	if (dbg_skip_rg())
+		return "odi-debug/skip-rg";
+#endif
+	return NULL;
 }
 
 int pin_br0_mac(long (*read_file)(void *, const char *, char *, unsigned long), void *ctx,
@@ -141,123 +160,101 @@ int pin_l2(const struct hw *h, uint32_t pvid, const char *pfx, FILE *o, char *wh
 	return failed ? -1 : added;
 }
 
-int pin_acl_free(const struct rtio *rt, int low)
+int32_t pin_rg_find(const struct rtio *rt, const struct rt_rg_acl *want)
 {
-	uint8_t b[RT_BUF_MAX];
-	struct rt_acl_entry a;
-	int k, best = -1;
+	uint8_t buf[RT_BUF_MAX];
+	struct rt_rg_acl a;
+	int32_t idx = 0, got;
+	int n;
 
-	/* every index answers until past the chip's last */
-	for (k = 0; k < RT_ACL_MAX; k++) {
-		rt_enc_acl_get(b, (uint32_t)k);
-		if (rt_do_get(rt, RT_ACL_ENTRY_GET, b))
-			break;
-		rt_dec_acl(b, &a);
-		if (a.valid)
-			continue;
-		best = k;
-		if (low)
-			break;
+	for (n = 0; n < PIN_RG_WALK; n++) {
+		rt_enc_rg_acl_find(buf, idx);
+		if (rt_do_get(rt, RT_RG_ACL_FIND, buf))
+			return -1;
+		if ((got = rt_dec_rg_acl_idx(buf)) < idx)
+			return -1;
+		rt_dec_rg_acl(buf, &a);
+		if ((a.fields_lo & want->fields_lo) == want->fields_lo &&
+		    a.port_mask == want->port_mask && a.action == want->action &&
+		    (!(want->fields_lo & RT_ACL_F_ETHERTYPE) || a.ethertype == want->ethertype) &&
+		    (!(want->fields_lo & RT_ACL_F_DMAC) || !memcmp(a.dmac, want->dmac, 6)))
+			return got;
+		if (!rt_walk_next(got, &idx))
+			return -1;
 	}
-	return best;
+	return -1;
 }
 
-int pin_acl_add(const struct rtio_rw *rt, const struct rt_acl_entry *a)
-{
-	uint8_t b[RT_BUF_MAX];
-	int rc;
-
-	rt_enc_acl(b, RT_ACL_FIELD_ADD, a);
-	if ((rc = rt_do_set(rt, RT_ACL_FIELD_ADD, b)))
-		return rc;
-	return rt_do_set(rt, RT_ACL_ENTRY_ADD, b);
-}
-
-/* The ARP copy rule at index idx. */
-static void arp_rule(struct rt_acl_entry *a, int idx)
+void pin_arp_rule(struct rt_rg_acl *a)
 {
 	memset(a, 0, sizeof(*a));
-	a->index = (uint32_t)idx;
-	a->ports = PIN_LAN;
-	a->fwd_en = 1;
-	a->fwd_act = RT_ACL_FWD_COPY;
-	a->fwd_ports = PIN_CPU;
-	a->valid = 1;
-	a->ftype = RT_ACLF_ETHERTYPE;
-	a->fword = 0x0806;
-	a->fword_mask = 0xffff;
+	a->fields_lo = RT_ACL_F_INGRESS_PORT | RT_ACL_F_ETHERTYPE;
+	a->weight = PIN_ARP_WEIGHT;
+	a->port_mask = PIN_LAN;
+	a->ethertype = 0x0806;
+	a->ethertype_mask = 0xffff;
+	a->action = RT_ACL_TRAP_TO_PS;
 }
 
-/* The index odi put the rule at (run directory), or -1. */
-static int arp_index(void)
+int pin_arp_fails(void)
 {
-	char b[16];
-	FILE *f = fopen(odi_path(P_ARPACL), "r");
-	int idx = -1;
+	char b[24];
+	FILE *f = fopen(odi_path(P_ARPFAIL), "r");
+	int n = 0;
 
 	if (!f)
-		return -1;
+		return 0;
 	if (fgets(b, sizeof(b), f))
-		idx = (int)str_num(b, -1, RT_ACL_MAX - 1);
+		n = (int)str_num(b, 0, 1000000000);
 	fclose(f);
-	return idx;
+	return n;
 }
 
-/* 1 the entry at idx is the ARP copy rule, 0 not (or unreadable); *got
- * what the read answered. */
-static int arp_there(const struct rtio *rt, int idx, struct rt_acl_entry *got)
+static void arp_failed(void)
 {
-	uint8_t b[RT_BUF_MAX];
-	struct rt_acl_entry want;
+	char num[24];
+	int k = snprintf(num, sizeof(num), "%d\n", pin_arp_fails() + 1);
 
-	memset(got, 0, sizeof(*got));
-	if (idx < 0)
-		return 0;
-	rt_enc_acl_get(b, (uint32_t)idx);
-	if (rt_do_get(rt, RT_ACL_ENTRY_GET, b))
-		return 0;
-	rt_dec_acl(b, got);
-	arp_rule(&want, idx);
-	return got->valid && got->ports == want.ports && got->fwd_en == want.fwd_en &&
-	       got->fwd_act == want.fwd_act && got->fwd_ports == want.fwd_ports;
+	if (!ensure_dir(odi_path(P_RUNDIR)))
+		(void)atomic_write(odi_path(P_ARPFAIL), num, (size_t)k);
 }
 
-int pin_arp(const struct hw *h, const char *pfx, FILE *o)
+int pin_arp(const struct hw *h, int force, const char *pfx, FILE *o)
 {
-	struct rt_acl_entry a;
-	char e[48], num[16];
-	int idx = arp_index(), rc, k;
+	uint8_t buf[RT_BUF_MAX];
+	struct rt_rg_acl a;
+	char e[48];
+	int rc;
 
-	if (arp_there(&h->rt.ro, idx, &a))
+	pin_arp_rule(&a);
+	if (!force && pin_rg_find(&h->rt.ro, &a) >= 0)
 		return 0;
-	/* the highest free index, as the 2C3's omci_copyArpToCpu */
-	if ((idx = pin_acl_free(&h->rt.ro, 0)) < 0) {
-		fprintf(o, "%sARP copy: no free switch ACL entry; failed\n", pfx);
-		return -1;
-	}
-	arp_rule(&a, idx);
-	if ((rc = pin_acl_add(&h->rt, &a))) {
-		fprintf(o, "%sARP copy: rtk_acl_igrRuleEntry_add %d failed: %s\n", pfx, idx,
+	rt_enc_rg_acl(buf, &a);
+	if (!(rc = rt_do_rg(&h->rt, RT_RG_ACL_ADD, buf)))
+		return 1;
+	arp_failed();
+	if (o)
+		fprintf(o, "%sARP copy: rtk_rg_aclFilterAndQos_add failed: %s\n", pfx,
 			rt_strerr(rc, e, sizeof(e)));
-		return -1;
-	}
-	k = snprintf(num, sizeof(num), "%d\n", idx);
-	if (ensure_dir(odi_path(P_RUNDIR)) || atomic_write(odi_path(P_ARPACL), num, (size_t)k) < 0)
-		fprintf(o, "%sARP copy: %s: %s\n", pfx, odi_path(P_ARPACL), strerror(errno));
-	return 1;
+	return -1;
 }
 
 void pin_status(const struct hw_ro *h, FILE *out)
 {
 	uint32_t pvid = 0, vids[2], fid;
 	struct rt_l2_ucast u;
-	struct rt_acl_entry a;
+	struct rt_rg_acl a;
 	unsigned char mac[6];
-	int k, ivl, idx;
+	int k, ivl;
+	int32_t idx;
 
 #ifdef ODI_DEBUG
+	const char *off = pin_arp_off();
+
 	if (!pin_enabled())
 		fprintf(out, "pin: off (odi-debug/no-l2pin)\n");
+	if (off)
+		fprintf(out, "pin arp: off (%s)\n", off);
 #endif
 	if (pin_br0_mac(h->read_file, h->ctx, mac)) {
 		fprintf(out, "pin l2: br0's MAC unknown\n");
@@ -282,54 +279,77 @@ void pin_status(const struct hw_ro *h, FILE *out)
 			}
 		}
 	}
-	idx = arp_index();
-	if (idx < 0) {
-		fprintf(out, "pin arp: none\n");
-	} else {
-		int ok = arp_there(&h->rt, idx, &a);
-
-		fprintf(out, "pin arp acl %d: %s (valid=%u ports=0x%x act=%u to=0x%x)\n", idx,
-			ok ? "ok" : "gone", a.valid, a.ports, a.fwd_act, a.fwd_ports);
-	}
+	pin_arp_rule(&a);
+	idx = pin_rg_find(&h->rt, &a);
+	if (idx < 0)
+		fprintf(out, "pin arp: missing (%d failed adds)\n", pin_arp_fails());
+	else
+		fprintf(out, "pin arp rg-acl %d: ok (ports=0x%x ethertype=0x%x action=%u)\n",
+			(int)idx, a.port_mask, a.ethertype, a.action);
 }
 
-void pin_summary(const struct hw_ro *h, FILE *out)
+/* pin_summary's L2 part */
+static void summary_l2(const struct hw_ro *h, FILE *out)
 {
 	uint32_t pvid = 0, vids[2], fid;
 	struct rt_l2_ucast u;
-	struct rt_acl_entry a;
 	unsigned char mac[6];
-	int k, ivl, idx, n = 0, ok = 0;
+	int k, ivl, n = 0, ok = 0;
 
-	fprintf(out, "%-12s", "mgmt pins");
 #ifdef ODI_DEBUG
 	if (!pin_enabled()) {
-		fprintf(out, "off (odi-debug/no-l2pin)\n");
+		fprintf(out, "L2 off (odi-debug/no-l2pin)");
 		return;
 	}
 #endif
 	if (pin_br0_mac(h->read_file, h->ctx, mac)) {
 		fprintf(out, "L2 ? (br0's MAC unknown)");
-	} else {
-		(void)pin_lan_pvid(&h->rt, &pvid);
-		vids[0] = PIN_LAN_VLAN;
-		vids[1] = pvid;
-		for (k = 0; k < 2; k++) {
-			if (!vids[k] || vids[k] > 4095 || (k && vids[k] == PIN_LAN_VLAN))
-				continue;
-			if (vlan_fid(&h->rt, vids[k], &fid))
-				fid = 0;
-			for (ivl = 1; ivl >= 0; ivl--, n++)
-				ok += l2_find(&h->rt, mac, vids[k], fid, ivl, &u);
-		}
-		fprintf(out, "L2 %d of %d in VLAN %d", ok, n, PIN_LAN_VLAN);
-		if (pvid && pvid != PIN_LAN_VLAN && pvid <= 4095)
-			fprintf(out, " and %u (LAN PVID)", pvid);
+		return;
 	}
-	idx = arp_index();
-	if (idx < 0)
-		fprintf(out, ", ARP copy none");
+	(void)pin_lan_pvid(&h->rt, &pvid);
+	vids[0] = PIN_LAN_VLAN;
+	vids[1] = pvid;
+	for (k = 0; k < 2; k++) {
+		if (!vids[k] || vids[k] > 4095 || (k && vids[k] == PIN_LAN_VLAN))
+			continue;
+		if (vlan_fid(&h->rt, vids[k], &fid))
+			fid = 0;
+		for (ivl = 1; ivl >= 0; ivl--, n++)
+			ok += l2_find(&h->rt, mac, vids[k], fid, ivl, &u);
+	}
+	fprintf(out, "L2 %d of %d in VLAN %d", ok, n, PIN_LAN_VLAN);
+	if (pvid && pvid != PIN_LAN_VLAN && pvid <= 4095)
+		fprintf(out, " and %u (LAN PVID)", pvid);
+}
+
+/* pin_summary's ARP copy part */
+static void summary_arp(const struct hw_ro *h, FILE *out)
+{
+	struct rt_rg_acl a;
+	int32_t idx;
+	int fails;
+
+#ifdef ODI_DEBUG
+	const char *off = pin_arp_off();
+
+	if (off) {
+		fprintf(out, ", ARP copy off (%s)", off);
+		return;
+	}
+#endif
+	pin_arp_rule(&a);
+	if ((idx = pin_rg_find(&h->rt, &a)) < 0)
+		fprintf(out, ", ARP copy missing");
 	else
-		fprintf(out, ", ARP copy ACL %d %s", idx, arp_there(&h->rt, idx, &a) ? "ok" : "gone");
+		fprintf(out, ", ARP copy RG ACL %d ok", (int)idx);
+	if ((fails = pin_arp_fails()) > 0)
+		fprintf(out, " (%d failed add%s)", fails, fails == 1 ? "" : "s");
+}
+
+void pin_summary(const struct hw_ro *h, FILE *out)
+{
+	fprintf(out, "%-12s", "mgmt pins");
+	summary_l2(h, out);
+	summary_arp(h, out);
 	fprintf(out, " (unverified)\n");
 }

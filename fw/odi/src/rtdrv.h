@@ -121,6 +121,7 @@ enum rt_call {
 	RT_RG_ACL_ADD,
 	RT_RG_METER_SET,
 	RT_RG_INTF_DEL,
+	RT_RG_ACL_DEL,
 	RT_NCALLS
 };
 
@@ -389,30 +390,26 @@ void rt_dec_l2_addr(const uint8_t *buf, struct rt_l2_ucast *u);
  * buffer with rtk_acl_ingress_entry_t (256 bytes) @0x30 and one
  * rtk_acl_field_t (40 bytes) @0x130. librtk sends each field of the
  * entry's list with RT_ACL_FIELD_ADD, then the entry with
- * RT_ACL_ENTRY_ADD, the same buffer each time, the entry's field
- * pointer zeroed. Offsets in the entry from diag's `acl set ...`
- * handlers and the 2C3 pf_rtk.ko's omci_copyArpToCpu. */
+ * RT_ACL_ENTRY_ADD, the same buffer each time. odi only reads it: on the
+ * 2IY3 the add answers RT_ERR_FAILED (-1, so EPERM) while RG runs (a
+ * stick, 2026-12-18). RG owns the table there: no stock 2IY3 program
+ * but diag adds a raw rule (pf_rg.ko, libmib and omci_app use
+ * rtk_rg_aclFilterAndQos_*), and the one module that does
+ * (bdp_00000010.ko) first puts its field in template 1 with
+ * rtk_acl_template_set. Which check refuses it is in the kernel, which
+ * the dumps lack. The management pins and the ladder use RG ACLs. */
 #define RT_ACL_ENTRY 0x30
 #define RT_ACL_FIELD 0x130
 #define RT_ACL_MAX 128 /* indices a walk tries */
-enum { RT_ACLF_DMAC = 1, RT_ACLF_ETHERTYPE = 9 };
-/* forward action: 0 copy to the port mask (diag's copy-to-cpu), 3 trap */
-enum { RT_ACL_FWD_COPY = 0, RT_ACL_FWD_TRAP = 3 };
 struct rt_acl_entry {
 	uint32_t index;     /* u16 @0x0 */
 	uint32_t tmpl;      /* u16 @0x48 */
 	uint32_t ports;     /* activePorts @0x84 */
 	uint32_t fwd_en;    /* enableAct[forward] @0x98 */
-	uint32_t fwd_act;   /* @0xd0 */
+	uint32_t fwd_act;   /* @0xd0: 0 copy to the port mask @0xd4, 3 trap */
 	uint32_t fwd_ports; /* @0xd4 */
 	uint32_t valid;     /* @0xfc */
-	/* the one field: its type, and a MAC (value, mask) or a word
-	 * (ethertype: value @4, mask @8) */
-	uint32_t ftype;
-	uint8_t fmac[6], fmac_mask[6];
-	uint32_t fword, fword_mask;
 };
-void rt_enc_acl(uint8_t *buf, enum rt_call c, const struct rt_acl_entry *a);
 void rt_dec_acl(const uint8_t *buf, struct rt_acl_entry *a);
 void rt_enc_acl_get(uint8_t *buf, uint32_t index);
 void rt_enc_acl_state_get(uint8_t *buf, int port); /* port @0x15c */
