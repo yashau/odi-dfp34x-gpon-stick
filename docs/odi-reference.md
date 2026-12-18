@@ -5,10 +5,8 @@
      `sh tools/odi-reference.sh --write`. CI fails when this file is stale. -->
 
 Every command and config key of the stick's `odi`, straight from its source.
-[custom-firmware.md](custom-firmware.md) explains them: the
-[config model](custom-firmware.md#config-model), the
-[CLI](custom-firmware.md#cli) and
-[firmware upgrade](custom-firmware.md#firmware-upgrade).
+[odi-cli.md](odi-cli.md) explains the commands, [odi-toml.md](odi-toml.md)
+the config file and [custom-firmware.md](custom-firmware.md) the design.
 
 ## Commands
 
@@ -118,7 +116,7 @@ Defaults are TOML values, as in `odi.toml`.
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `management.address` | string | up to 18 bytes | `"192.168.1.1/24"` | live + confirm | management address on br0 |
+| `management.address` | string | up to 18 bytes | `"192.168.1.1/24"` | live + confirm | management address on br0, a.b.c.d/n |
 | `management.vlan` | integer | 0 to 4094 | `0` | live + confirm | management VLAN; 0 = untagged on br0 |
 | `management.extra_addresses` | list | 0 to 4 items of up to 18 bytes | `[]` | live + confirm | more untagged addresses on br0 (br0:0..3), e.g. one in the router's LAN |
 | `management.gateway` | string | up to 15 bytes | `""` | live | default gateway (optional) |
@@ -129,7 +127,7 @@ Defaults are TOML values, as in `odi.toml`.
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
 | `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear port |
-| `ssh.authorized_keys` | list | 0 to 16 items of up to 1024 bytes | `[]` | live + confirm | keys allowed to log in, besides the ones built into the image |
+| `ssh.authorized_keys` | list | 0 to 16 items of up to 1024 bytes | `[]` | live + confirm | ssh-ed25519 keys allowed to log in, besides the ones built into the image |
 
 ### [switch.storm_control]
 
