@@ -6,7 +6,9 @@
  * odi.toml, pending.toml, applied.toml. A file is written only if its
  * flag is set (an empty segment is then an empty file). applied.toml is
  * written after init (which rewrites it from odi.toml), as if earlier
- * applies had moved the running config away from the startup one.
+ * applies had moved the running config away from the startup one; the
+ * fake hardware is moved with it (apply_run from what init applied), as
+ * those applies would have left it.
  *
  * Properties, beyond no crash or UB:
  *   - a pending.toml that does not load or validate changes nothing:
@@ -15,7 +17,10 @@
  *   - apply is idempotent: the same pending.toml applied again succeeds
  *     with no hardware writes and leaves applied.toml as it was;
  *   - a --confirm apply that fails rolls back: every hardware target it
- *     wrote holds the value it held before (the fake tracks them). */
+ *     wrote holds the value it held before (the fake tracks them). The
+ *     rollback restores applied.toml, so this holds only where the
+ *     hardware matched applied.toml before the apply: not when moving the
+ *     fake to a written applied.toml failed part-way. */
 #include "fuzz.h"
 
 #include <unistd.h>
@@ -166,8 +171,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	static char buf[3 * CFG_FILE_MAX], before[3 * CFG_FILE_MAX], after[3 * CFG_FILE_MAX];
 	static char a0[] = "odi", a1[] = "init";
-	static struct cfg want, got;
+	static struct cfg want, got, ran, moved;
 	static struct fake start;
+	struct plan mp;
+	int in_step = 1;
 	char *argv[] = { a0, a1, NULL }, e[256];
 	const char *seg[3] = { "", "", "" };
 	size_t len[3] = { 0, 0, 0 }, o;
@@ -190,9 +197,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	if (flags & F_STARTUP)
 		put(odi_path(P_STARTUP), seg[0], len[0]);
 	run(2, argv);
-	/* init removes pending.toml and rewrites applied.toml. */
-	if (flags & F_APPLIED)
+	/* init removes pending.toml and rewrites applied.toml. A written
+	 * applied.toml stands for earlier applies: the hardware is moved
+	 * there from what init ran, or marked out of step with it. */
+	if (flags & F_APPLIED) {
+		cfg_init(&ran);
+		cfg_init(&moved);
+		in_step = 0;
+		if (load_applied(&ran) == 0) {
+			put(odi_path(P_APPLIED), seg[2], len[2]);
+			if (load_applied(&moved) == 0 && cfg_validate(&moved, e, sizeof(e)) == 0) {
+				plan_build(&ran, &moved, &mp);
+				in_step = apply_run(&mp, &ran, &moved, odi_hw(), stdout) == 0;
+			}
+		}
 		put(odi_path(P_APPLIED), seg[2], len[2]);
+	}
 	if (flags & F_PENDING)
 		put(odi_path(P_PENDING), seg[1], len[1]);
 
@@ -215,7 +235,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		return 0;
 	}
 	/* a failed --confirm apply has rolled back what it wrote */
-	if (valid && rc != 0 && (flags & F_CONFIRM)) {
+	if (valid && rc != 0 && (flags & F_CONFIRM) && in_step) {
 		char key[48];
 
 		if (fake_state_diff(&start, &fake, key, sizeof(key)))
