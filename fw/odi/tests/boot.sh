@@ -525,8 +525,14 @@ has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 ' "$T/out"
 absent "$T/run/br0-readds"
 run 0 probe
 has '^pin br0 port eth0.2: ok (brport=yes promisc=yes flags=0x1103, re-added 0 times)$' "$T/out"
-# what omci_app wrote to RG, when RG has the file (here it does not)
+# what omci_app wrote to RG, when RG has the file: absent here, as on
+# the 2IY3; another error is unreadable
+has '^pin hybrid_pptp_portmask: absent$' "$T/out"
+mkdir -p "$R/proc/rg"
+ln -s hybrid_pptp_portmask "$R/proc/rg/hybrid_pptp_portmask" # ELOOP
+run 0 probe
 has '^pin hybrid_pptp_portmask: unreadable (' "$T/out"
+rm -f "$R/proc/rg/hybrid_pptp_portmask"
 mkdir -p "$R/proc/rg" "$R/fake"
 echo 5 >"$R/proc/rg/hybrid_pptp_portmask"
 run 0 probe

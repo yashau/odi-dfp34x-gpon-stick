@@ -821,9 +821,10 @@ static void probe_pon(const struct hw_ro *h)
 	run_flush(&r);
 	/* every switch share meter, then RG's */
 	r.what = "meter";
-	if ((rc = rt_meters(rt, &n)))
+	if ((rc = rt_meters(rt, &n))) {
 		printf("meters ?(%s)\n", rterr(rc));
-	else
+		n = 0;
+	} else
 		for (k = 0; k < n && k < 256; k++) {
 			rt_enc_meter_get(b, (int)k);
 			if ((rc = rt_do_get(rt, RT_METER_GET, b))) {
@@ -840,13 +841,19 @@ static void probe_pon(const struct hw_ro *h)
 			run_add(&r, k, line);
 		}
 	run_flush(&r);
+	/* RG's share meters are the switch's: only the indices the switch
+	 * reports are read. RG logs every failed read in the kernel log
+	 * (RT_ERR_RG_SHAREMETER_GET_FAILED: the switch's get failed under
+	 * it); 64 reads flooded the kernel log the O5 capture keeps. Should
+	 * RG still refuse one, the walk stops there: one line, not a flood. */
 	r.what = "rg-meter";
-	for (k = 0; k < 64; k++) {
-		if ((rc = get1(rt, RT_RG_METER_GET, b, 0, k)))
-			snprintf(line, sizeof(line), "?(%s)", rterr(rc));
-		else
-			snprintf(line, sizeof(line), "rate=%u ifg=%u", rt_be32(b + 4),
-				 rt_be32(b + 8));
+	for (k = 0; k < n && k < 256; k++) {
+		if ((rc = get1(rt, RT_RG_METER_GET, b, 0, k))) {
+			run_flush(&r);
+			printf("rg-meter %u: ?(%s); the rest not read\n", k, rterr(rc));
+			break;
+		}
+		snprintf(line, sizeof(line), "rate=%u ifg=%u", rt_be32(b + 4), rt_be32(b + 8));
 		run_add(&r, k, line);
 	}
 	run_flush(&r);

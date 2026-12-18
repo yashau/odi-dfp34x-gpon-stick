@@ -620,15 +620,29 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   change).
 - A change to O5 also starts the **O5 capture**, into
   `/var/config/odi-debug/pon-<n>.log` (`boot-<n>.log` says `debug.sh: O5:
-  the whole state into pon-<n>.log now and what changed 10 s and 30 s later,
-  the kernel log now and 10 s later, counters every 1 s for 20 s`):
+  into pon-<n>.log /proc/omci devMode and l2 and the state now, 10 s and 30
+  s later (the state whole the boot's first time, else what changed), the
+  kernel log now and 10 s later, counters every 1 s for 20 s`):
+  - At once, 10 s and 30 s later, right after each dump's header and PON
+    state line, OMCI's view: `/proc/omci/devMode` and `/proc/omci/l2` (the
+    OLT's classification rules, `OMCI L2 Service Rule ...`). `omcidrv`
+    answers a read of either with nothing and prints the answer to the
+    kernel log, so `debug.sh` writes a marker line to `/dev/kmsg` before and
+    after each read and takes what the kernel logged between them from
+    `dmesg`, without timestamps; at most 150 lines, each cut at 120 bytes.
+    Each is printed in full (`-- omci l2:` and its lines) when it differs
+    from the last one printed this boot, else as `-- omci l2: the same as at
+    <uptime>`; `-- omci l2: none` when the entry doesn't exist.
   - At once, the whole state (`== [<uptime>] pon dump +<s> s`, `odi
     debug-probe pon`): the PON state line; storm control,
     its meters and the MIB counters; the bridge-mode reads below; the switch's
     whole VLAN table and RG's, as runs of VLANs that read the same (`vlan
     2-4095: member=0x9 untag=0x0 fid=0`, `rg-vlan 1: ivl=1 member=0x9
     untag=0x9 customer=0`); every switch and RG share meter, as runs (`meter
-    0-7: rate=1000 ifg=0 mode=pps`, `rg-meter 0-63: rate=2000 ifg=1`); the
+    0-7: rate=1000 ifg=0 mode=pps`, `rg-meter 0-7: rate=2000 ifg=1`; RG's
+    only as many as the switch has, as RG logs a
+    `RT_ERR_RG_SHAREMETER_GET_FAILED` line for each meter it lacks, and
+    none after one it refuses: `rg-meter 16: ?(...); the rest not read`); the
     switch ACL entries in use (`acl 95 template=0 ports=0x4 fwd=0 act=0
     to=0x0`); `brctl showmacs br0`; `eth0`, `eth0.2` and `br0`'s MAC, flags
     and counters and the IP, ICMP and UDP counters (`path ...`, `snmp ...`,
@@ -638,13 +652,18 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
     first dump that are gone (`- path eth0.2 ... flags=0x1103 ...`) and the
     new ones (`+ path eth0.2 ... flags=0x1003 ...`). The VLAN tables and
     meters, which rarely change, are in the first dump only, so all three
-    fit the file.
+    fit the file. A later O5 in the same boot (the ONU re-ranged, say after
+    an `omci_app` restart) starts another capture whose dumps, its first
+    included, are all what changed since the boot's first dump.
   - At once and 10 s later, the kernel log (`-- kmsg (bridge, eth0, ports,
     rg; last 12):`), read before OMCI's floods push O5's lines out of the
     kernel's ring: without the `wanif[...]` lines and pf_rg's rule dumps
     (`UNI ports:`, `TagVID:`, `====`...), only the lines with `br0:`,
     `eth0`, `port`, `entering` or `rg` (such as `br0: port 1(eth0.2)
-    entering disabled state`); the last 12, each cut at 120 bytes.
+    entering disabled state`); the last 12, each cut at 120 bytes. RG's
+    failed share meter reads (`RT_ERR_RG_SHAREMETER_GET_FAILED`) are left
+    out and counted (`kmsg: 30 RT_ERR_RG_SHAREMETER_GET_FAILED lines in the
+    ring, left out`); the snapshots' kernel lines leave them out too.
   - Every second from O5 to 20 s after, one line of counters (`[<uptime>]
     +<s> eth0.2 rx=... tx=... br0 rx=... tx=... lan in=... out=... drop=...
     tpD=... cpu in=... out=... icmp echo=... reply=... br0 ports=1 eth0.2
@@ -767,7 +786,10 @@ fast windows that are refused, not the state after the link; and what
 log included, so the O5 capture lands however full the rest is. One O5
 capture is about 16 KiB of its 20 (a whole dump of about 6 KiB, two dumps of what
 changed and two of the kernel log of up to 1.5 KiB each, 21 counter lines
-of about 180 bytes); the ladder's lines follow it there. Two ring files of
+of about 180 bytes), plus `/proc/omci/l2` once (a few hundred bytes a
+rule); the ladder's lines follow it there. A second O5 capture in a boot
+gets what room is left: its OMCI lines come first in each dump, then what
+changed. Two ring files of
 the same size are snapshots of about the same size: a ring that turns over
 moves its newer file over the older one, it copies nothing. A full ring only turns over, so it needs no
 more room; one that the total leaves short turns over early. A fast
