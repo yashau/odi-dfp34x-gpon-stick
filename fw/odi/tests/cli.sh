@@ -26,12 +26,23 @@ lacks() { if [ ! -e "$2" ]; then bad "no file $2 (lacks $1)"; elif grep -q -- "$
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 
+# -- the usage text: every command, from main.c's command table
+run 2
+has '^  odi config keys \[--markdown\] ' "$T/out"
+has '^  odi daemon \[--foreground\] \[--passes <n>\] ' "$T/out"
+has '^  odi --version ' "$T/out"
+has '^  odi flash get|set|all ' "$T/out"
+has '^  odi clock save ' "$T/out"
+run 2 no-such-command
+has '^usage:$' "$T/out"
+
 # -- config keys --markdown (docs/odi-reference.md): every key and command
 run 0 config keys --markdown
 cp "$T/out" "$T/ref.md"
 "$ODI" config keys 2>&1 | awk '/^[^ ]/ { print $1 }' > "$T/keys"
 while read -r k; do has "^| \`$k\` | " "$T/ref.md"; done < "$T/keys"
 has '^odi version  ' "$T/ref.md"
+has '^odi flash get|set|all ' "$T/ref.md"
 has '^odi system firmware install --manifest ' "$T/ref.md"
 # shellcheck disable=SC2016 # literal backticks: markdown code spans
 has '| `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear port |' "$T/ref.md"

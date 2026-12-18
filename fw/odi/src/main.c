@@ -38,38 +38,8 @@
 #include "ctl.h"
 #include "reference.h"
 
-/* Also the Commands section of docs/odi-reference.md. */
-static const char usage_text[] =
-    "usage:\n"
-    "  odi show [status|system|identity|pon|optics|omci|time]\n"
-    "  odi show dns [<name>]         resolvers; resolve a name once\n"
-    "  odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n"
-    "  odi show counters [lan|pon] [--all] [--clear]\n"
-    "  odi set <key> <value>...      change the pending config (values literal: -15)\n"
-    "  odi unset <key>               back to the default\n"
-    "  odi config diff [applied|startup]\n"
-    "  odi config apply [--confirm <time>]\n"
-    "  odi config confirm | rollback | save\n"
-    "  odi config show [pending|applied|startup] [--all] [--reveal]\n"
-    "  odi config keys\n"
-    "  odi config boot | tick         (for init and the daemon)\n"
-    "  odi import                    stock lastgood*.xml -> pending config\n"
-    "  odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no file)\n"
-    "  odi system firmware install --commit\n"
-    "  odi system firmware status\n"
-    "  odi system safe-mode [off]    boot-loop safe mode; off: next boot normal\n"
-    "  odi system backup [<file>]    odi.toml, identity, host key, stock XML\n"
-    "  odi system restore [<file>] [--force] [--confirm <time>]\n"
-    "  odi probe [-v]                read-only RTDRV layout check\n"
-    "  odi version                   odi's version and the image's manifest\n"
-    "  odi init | daemon | sshd      (run by the image's init)\n"
-    "  odi clock save                (at shutdown: the fake-hwclock)\n";
-
-static int usage(void)
-{
-	fputs(usage_text, stderr);
-	return 2;
-}
+static int usage(void);
+static const char *usage_text(void);
 
 /* ---- commands ---- */
 
@@ -503,7 +473,7 @@ static int cmd_config(int argc, char **argv)
 	if (!strcmp(argv[0], "keys") && argc == 1)
 		return cmd_keys();
 	if (!strcmp(argv[0], "keys") && argc == 2 && !strcmp(argv[1], "--markdown"))
-		return odi_reference(usage_text, stdout);
+		return odi_reference(usage_text(), stdout);
 	if (!strcmp(argv[0], "tick") && argc == 1)
 		return lock_run() ? 1 : do_tick(stdout);
 	if (!strcmp(argv[0], "boot") && argc == 1)
@@ -1073,56 +1043,191 @@ static int nv_main(int argc, char **argv)
 	return 127;
 }
 
+/* ---- the command table: dispatch and usage text in one place ---- */
+
+static int run_show(int argc, char **argv)
+{
+	return cmd_show(argc - 1, argv + 1);
+}
+
+static int run_set(int argc, char **argv)
+{
+	return cmd_set(argc - 1, argv + 1, 0);
+}
+
+static int run_unset(int argc, char **argv)
+{
+	return cmd_set(argc - 1, argv + 1, 1);
+}
+
+static int run_config(int argc, char **argv)
+{
+	return cmd_config(argc - 1, argv + 1);
+}
+
+static int run_probe(int argc, char **argv)
+{
+	return cmd_probe(argc - 1, argv + 1);
+}
+
+static int run_import(int argc, char **argv)
+{
+	return cmd_import(argc - 1, argv + 1);
+}
+
+static int run_system(int argc, char **argv)
+{
+	return cmd_system(argc - 1, argv + 1);
+}
+
+static int run_log(int argc, char **argv)
+{
+	return cmd_log(argc - 1, argv + 1);
+}
+
+static int run_init(int argc, char **argv)
+{
+	(void)argv;
+	return argc != 1 ? usage() : odi_init(odi_hw(), stdout) != 0;
+}
+
+static int run_daemon(int argc, char **argv)
+{
+	return cmd_daemon(argc - 1, argv + 1);
+}
+
+static int run_sshd(int argc, char **argv)
+{
+	(void)argv;
+	return argc != 1 ? usage() : odi_sshd(odi_hw());
+}
+
+static int run_clock(int argc, char **argv)
+{
+	if (argc != 2 || strcmp(argv[1], "save"))
+		return usage();
+	return clock_save(odi_hw(), 0) < 0 ? err1("%s: %s", odi_path(P_CLOCK), strerror(errno)) : 0;
+}
+
+static int run_version(int argc, char **argv)
+{
+	(void)argv;
+	return argc != 1 ? usage() : fw_print_version(ODI_VERSION, stdout);
+}
+
+static int run_short_version(int argc, char **argv)
+{
+	(void)argv;
+	return argc != 1 ? usage() : printf("odi %s\n", ODI_VERSION) < 0;
+}
+
+#ifdef ODI_DEBUG
+static int run_debug_log(int argc, char **argv)
+{
+	return cmd_debug_log(argc - 1, argv + 1);
+}
+
+static int run_debug_probe(int argc, char **argv)
+{
+	return cmd_debug_probe(argc - 1, argv + 1);
+}
+#endif
+
+/* Each command: its name, its handler (argv[0] is the name) and its
+ * usage lines. usage() and the Commands section of
+ * docs/odi-reference.md are made from these lines, so a command cannot
+ * exist without them. */
+static const struct command {
+	const char *name;
+	int (*run)(int argc, char **argv);
+	const char *usage;
+} commands[] = {
+	{ "show", run_show,
+	  "odi show [status|system|identity|pon|optics|omci|time]\n"
+	  "odi show dns [<name>]         resolvers; resolve a name once\n"
+	  "odi show counters [lan|pon] [--all] [--clear]\n" },
+	{ "log", run_log,
+	  "odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n" },
+	{ "set", run_set,
+	  "odi set <key> <value>...      change the pending config (values literal: -15)\n" },
+	{ "unset", run_unset, "odi unset <key>               back to the default\n" },
+	{ "config", run_config,
+	  "odi config diff [applied|startup]\n"
+	  "odi config apply [--confirm <time>]\n"
+	  "odi config confirm | rollback | save\n"
+	  "odi config show [pending|applied|startup] [--all] [--reveal]\n"
+	  "odi config keys [--markdown]  --markdown: docs/odi-reference.md\n"
+	  "odi config boot | tick        (for init and the daemon)\n" },
+	{ "import", run_import,
+	  "odi import                    stock lastgood*.xml -> pending config\n" },
+	{ "system", run_system,
+	  "odi system firmware install --manifest <rootfs.bin.manifest> [<image>]  (stdin if no "
+	  "file)\n"
+	  "odi system firmware install --commit\n"
+	  "odi system firmware status\n"
+	  "odi system safe-mode [off]    boot-loop safe mode; off: next boot normal\n"
+	  "odi system backup [<file>]    odi.toml, identity, host key, stock XML\n"
+	  "odi system restore [<file>] [--force] [--confirm <time>]\n" },
+	{ "probe", run_probe, "odi probe [-v]                read-only RTDRV layout check\n" },
+	{ "version", run_version,
+	  "odi version                   odi's version and the image's manifest\n" },
+	{ "--version", run_short_version, "odi --version                 odi's version only\n" },
+	{ "init", run_init, "odi init                      (run by the image's init)\n" },
+	{ "daemon",
+	  run_daemon, "odi daemon [--foreground] [--passes <n>]  (run by the image's init; --passes: tests)\n" },
+	{ "sshd", run_sshd, "odi sshd                      (run by the image's init)\n" },
+	{ "clock", run_clock, "odi clock save                (at shutdown: the fake-hwclock)\n" },
+	{ "flash", flash_main,
+	  "odi flash get|set|all ...     the flash shim omci_app calls (also run as flash)\n" },
+#ifdef ODI_DEBUG
+	{ "debug-log", run_debug_log,
+	  "odi debug-log [--fresh] boot|snap|fast|link|pon [text...]  (debug image)\n" },
+	{ "debug-probe", run_debug_probe,
+	  "odi debug-probe state|switch|pon|counters  (debug image)\n" },
+#endif
+};
+#define NCOMMANDS (sizeof(commands) / sizeof(commands[0]))
+
+/* "usage:\n", then every command's lines indented by two. */
+static const char *usage_text(void)
+{
+	static char t[4096];
+	size_t o = 0, i;
+	const char *p, *nl;
+
+	o += (size_t)snprintf(t, sizeof(t), "usage:\n");
+	for (i = 0; i < NCOMMANDS; i++)
+		for (p = commands[i].usage; *p && o < sizeof(t); p = nl + 1) {
+			nl = strchr(p, '\n');
+			o += (size_t)snprintf(t + o, sizeof(t) - o, "  %.*s\n", (int)(nl - p), p);
+		}
+	return t;
+}
+
+static int usage(void)
+{
+	fputs(usage_text(), stderr);
+	return 2;
+}
+
 int main(int argc, char **argv)
 {
 	const char *base = strrchr(argv[0], '/');
-	int rc;
+	size_t i;
+	int rc = 0, found = 0;
 
 	base = base ? base + 1 : argv[0];
 	if (!strcmp(base, "nv"))
 		return nv_main(argc, argv);
 	if (!strcmp(base, "flash"))
 		return flash_main(argc, argv);
-	if (argc < 2)
-		return usage();
-	if (!strcmp(argv[1], "show"))
-		rc = cmd_show(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "set"))
-		rc = cmd_set(argc - 2, argv + 2, 0);
-	else if (!strcmp(argv[1], "unset"))
-		rc = cmd_set(argc - 2, argv + 2, 1);
-	else if (!strcmp(argv[1], "config"))
-		rc = cmd_config(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "probe"))
-		rc = cmd_probe(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "import"))
-		rc = cmd_import(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "system"))
-		rc = cmd_system(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "init") && argc == 2)
-		rc = odi_init(odi_hw(), stdout) != 0;
-	else if (!strcmp(argv[1], "daemon"))
-		rc = cmd_daemon(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "sshd") && argc == 2)
-		rc = odi_sshd(odi_hw());
-	else if (!strcmp(argv[1], "log"))
-		rc = cmd_log(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "clock") && argc == 3 && !strcmp(argv[2], "save"))
-		rc = clock_save(odi_hw(), 0) < 0 ? err1("%s: %s", odi_path(P_CLOCK), strerror(errno))
-						 : 0;
-	else if (!strcmp(argv[1], "flash"))
-		rc = flash_main(argc - 1, argv + 1);
-	else if (!strcmp(argv[1], "version") && argc == 2)
-		rc = fw_print_version(ODI_VERSION, stdout);
-	else if (!strcmp(argv[1], "--version"))
-		rc = printf("odi %s\n", ODI_VERSION) < 0;
-#ifdef ODI_DEBUG
-	else if (!strcmp(argv[1], "debug-log"))
-		rc = cmd_debug_log(argc - 2, argv + 2);
-	else if (!strcmp(argv[1], "debug-probe"))
-		rc = cmd_debug_probe(argc - 2, argv + 2);
-#endif
-	else
+	for (i = 0; argc >= 2 && i < NCOMMANDS; i++)
+		if (!strcmp(argv[1], commands[i].name)) {
+			found = 1;
+			rc = commands[i].run(argc - 1, argv + 1);
+			break;
+		}
+	if (!found)
 		rc = usage();
 	hw_linux_close();
 	unlock_run();
