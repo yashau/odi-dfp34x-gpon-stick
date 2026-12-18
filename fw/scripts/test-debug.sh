@@ -323,8 +323,11 @@ lacks '^mib pon ' "$F2"
 c=$(grep -c '^mib pon ' "$S2") r=$(grep -c '^rss kB ' "$S2")
 if [ "$c" = "$r" ]; then ok; else bad "port counters in $c regular snapshots, RSS in $r"; fi
 c=$(grep -c '^-- omci devMode:$' "$F2")
-# (+0 to +10 s; the cap comes before +20 s)
-if [ "$c" = 11 ]; then ok; else bad "/proc/omci read $c times, want 11"; fi
+# in every snapshot the window holds up to +10 s, then every 10th: how
+# many snapshots fit is the cap's (nf above, 10 or more), which the +0
+# whole state's size decides
+w=$(awk '/^== \[.*\] fast \+[0-9]+ s$/ { s = $4; sub(/^\+/, "", s); if (s + 0 <= 10 || s % 10 == 0) n++ } END { print n + 0 }' "$F2")
+if [ "$c" = "$w" ] && [ "$w" -ge 10 ]; then ok; else bad "/proc/omci read $c times, want $w (10 or more)"; fi
 has '^devMode: bridge$' "$F2"
 has '^veip: 1$' "$F2"
 lacks '^-- omci wanInfo:$' "$F2"

@@ -561,7 +561,7 @@ has "^odi daemon: eth0.2's MAC 02:00:00:00:00:99 is not br0's (00:e0:4c:86:70:01
 has '^setmac eth0.2 00:e0:4c:86:70:01$' "$T/log"
 if grep -n '^setmac eth0.2\|^bridge br0 eth0.2' "$T/log" | head -1 | grep -q setmac; then ok; else bad "eth0.2's MAC is set before the add"; cat "$T/log" >&2; fi
 has '(2 since boot)$' "$T/out"
-rm -rf "$R/sys"
+rm -rf "${R:?}/sys"
 # the add fails: said at the 1st, 2nd and 4th failure, show status says
 # the port is missing
 : >"$R/fake/brport-gone"
