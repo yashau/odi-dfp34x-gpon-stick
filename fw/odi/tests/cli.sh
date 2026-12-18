@@ -20,8 +20,9 @@ run() {
 	rc=$?
 	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
 }
-has() { if grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
-lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
+# has/lacks on a file that is not there fail: a missing file proves nothing
+has() { if [ ! -e "$2" ]; then bad "no file $2 (has $1)"; elif grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
+lacks() { if [ ! -e "$2" ]; then bad "no file $2 (lacks $1)"; elif grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 
@@ -58,6 +59,7 @@ run 0 unset -- snmp.rx_power_low
 run 0 unset snmp.trap_receivers
 run 0 config diff
 has 'identity.gpon_sn *"" -> "ABCD12345678"' "$T/out"
+: >"$T/log"
 run 0 config apply
 has 'takes effect at the next boot' "$T/out"
 has 'startup config written; reboot to use it' "$T/out"
