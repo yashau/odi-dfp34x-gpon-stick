@@ -572,6 +572,7 @@ if [ -n "$a" ] && [ "$a" -ge 4 ] && [ "$a" -lt 63 ]; then ok; else bad "the ladd
 has "^acl del $a\$" "$T/log"
 c=$(grep -c '^acl del ' "$T/log")
 if [ "$c" = 1 ]; then ok; else bad "$c acl deletes, want the ladder's one"; fi
+lacks '^acl del 63$' "$T/log"
 has 'ladder: step 2 acl-trap undone: before acl \([4-9]\) valid=1 .*; after acl \1 valid=0 ' "$T/out"
 has 'ladder: step 3 vlan-off: before vlan-function=1 pvid lan=1 cpu=1; after vlan-function=0 pvid lan=0 cpu=0$' "$T/out"
 has 'ladder: step 3 vlan-off undone: before vlan-function=0 pvid lan=0 cpu=0; after vlan-function=1 pvid lan=1 cpu=1$' "$T/out"
