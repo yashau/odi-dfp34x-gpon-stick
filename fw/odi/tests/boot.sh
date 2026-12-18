@@ -91,8 +91,8 @@ EOF
 cat >"$T/cfg/lastgood.xml" <<'EOF'
 <Config_Information_File_8671>
 <Dir Name="MIB_TABLE">
-	<Value Name="GPON_PLOAM_PASSWD" Value="pl&amp;m"/>
-	<Value Name="LOID" Value="user1"/>
+	<Value Name="GPON_PLOAM_PASSWD" Value="0a1b2c"/>
+	<Value Name="LOID" Value="us&amp;r1"/>
 	<Value Name="OMCI_OLT_MODE" Value="1"/>
 	<Value Name="VLAN_CFG_TYPE" Value="1"/>
 	<Value Name="VLAN_MANU_MODE" Value="1"/>
@@ -105,7 +105,9 @@ run 0 init
 has 'imported 10 stock settings' "$T/out"
 has 'gpon_sn = "WXYZ00000001"' "$T/cfg/odi.toml"
 has 'mac = "02:aa:bb:cc:dd:01"' "$T/cfg/odi.toml"
-has 'ploam_password = "pl&m"' "$T/cfg/odi.toml"
+# stock omci_app reads GPON_PLOAM_PASSWD as hex: odi's 20 digits
+has 'ploam_password = "0a1b2c00000000000000"' "$T/cfg/odi.toml"
+has 'loid = "us&r1"' "$T/cfg/odi.toml"
 has 'sds_mode = "auto"' "$T/cfg/odi.toml"
 has 'olt_mode = "huawei"' "$T/cfg/odi.toml"
 has 'mode = "pvid"' "$T/cfg/odi.toml"
@@ -172,7 +174,7 @@ order=$(grep -E '^(write /proc/rg/|rg |set 12727 |set 13253 |insmod |bridge |wri
 	sed 's/^set 12727 .*/storm/; s/^mgmt .*/mgmt/' | uniq | tr '\n' ,)
 want="write /proc/rg/layer2LookupMissFlood2CPU 1,$rg_init,write /proc/rg/port_range_used_by_ps 10000 12000,write /proc/rg/proc_to_pipe 1,storm,$acls,insmod /lib/modules/omcidrv.ko,insmod /lib/modules/pf_rg.ko,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01,write /proc/rtl8686gmac/dev_port_mapping 0 eth0.2,$rg_lan,$rg_dns,$rg_ntp,$rg_trap,mgmt,$rg_arp,"
 if [ "$order" = "$want" ]; then ok; else bad "RG order: $order"; fi
-has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p pl&m -l user1 .*-iot_vid 100 ' "$T/log"
+has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p 0a1b2c00000000000000 -l us&r1 .*-iot_vid 100 ' "$T/log"
 has 'omci_app started' "$T/out"
 has 'done, 0 failures' "$T/out"
 # stock startup's laser pin writes: TX power (0), then TX disable (13),

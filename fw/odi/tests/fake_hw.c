@@ -420,7 +420,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		break;
 	case RT_STAT_GET: {
 		/* the counters stock librtk's dal_rtl9602c_stat_port_get
-		 * answers RT_ERR_FAILED (1) for: the chip has none */
+		 * answers RT_ERR_INPUT (1) for: the chip has none */
 		static const unsigned char none[] = { 4,  10, 12, 15, 16, 17, 23, 27,
 						      28, 29, 30, 31, 36, 37, 38, 39,
 						      40, 41, 42, 54, 55, 56, 58 };
@@ -597,9 +597,20 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		static const uint8_t mac[6] = { 0x00, 0xe0, 0x4c, 0x86, 0x70, 0x01 };
 		uint8_t *l = b + RT_RG_INTF_LANCONF;
 
-		if ((int32_t)rt_be32(b + 0x188) > 0 && !fake.find_last)
+		int32_t want = (int32_t)rt_be32(b + 0x188);
+
+		if (want == 1 && fake.wan_intf && !fake.find_last) {
+			/* rtk_rg_intfInfo_t: is_wan @0x20, wan_type @0x24 (3
+			 * bridge), gmac @0x28 */
+			rt_put32(b + RT_RG_INTF_IS_WAN, 1);
+			rt_put32(b + 0x24, 3);
+			memcpy(b + 0x28, mac, 6);
+			b[0x2d] = 0x02;
+			break;
+		}
+		if (want > 0 && !fake.find_last)
 			return 0x1003;
-		if ((int32_t)rt_be32(b + 0x188) < 0)
+		if (want < 0)
 			return 0x1003;
 		rt_put32(l, 2);
 		memcpy(l + 0x04, mac, 6);

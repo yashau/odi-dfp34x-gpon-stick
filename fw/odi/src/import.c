@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "omci.h"
+
 const char *const xml_names[X_NVALS] = {
 	[X_GPON_SN] = "GPON_SN",
 	[X_PLOAM] = "GPON_PLOAM_PASSWD",
@@ -300,11 +302,10 @@ static int prefix_of(unsigned long mask)
 int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 {
 	static const char *const strs[] = {
-		"identity.gpon_sn",   "identity.ploam_password", "identity.vendor_id",
-		"identity.hw_serial", "identity.onu_model",      "identity.hw_version",
+		"identity.gpon_sn",   "identity.vendor_id",  "identity.hw_serial",
+		"identity.onu_model", "identity.hw_version",
 	};
-	static const int strx[] = { X_GPON_SN,   X_PLOAM,     X_VENDOR_ID,
-				    X_HW_SERIAL, X_ONU_MODEL, X_HWVER };
+	static const int strx[] = { X_GPON_SN, X_VENDOR_ID, X_HW_SERIAL, X_ONU_MODEL, X_HWVER };
 	static const struct {
 		const char *key;
 		int x;
@@ -328,6 +329,18 @@ int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 	for (i = 0; i < sizeof(strx) / sizeof(strx[0]); i++)
 		if (x->found[strx[i]])
 			set_s(&ix, strs[i], x->v[strx[i]], strx[i]);
+	/* GPON_PLOAM_PASSWD is hex whatever boa's format: what omci_app
+	 * makes of it, in odi's 20-digit form */
+	if (x->found[X_PLOAM]) {
+		char hex[OMCI_PLOAM_HEX + 1];
+
+		if (omci_ploam_from_stock(x->v[X_PLOAM], hex))
+			warn(&ix,
+			     "identity.ploam_password not imported (stock GPON_PLOAM_PASSWD=***): "
+			     "omci_app reads it as up to 20 hex digits");
+		else
+			set_s(&ix, "identity.ploam_password", hex, X_PLOAM);
+	}
 	/* runomci.sh: LOID_OLD wins when it differs from LOID. */
 	if (x->found[X_LOID]) {
 		int same = !x->found[X_LOID_OLD] || !strcmp(x->v[X_LOID_OLD], x->v[X_LOID]);

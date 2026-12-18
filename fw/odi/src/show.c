@@ -907,17 +907,29 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 		if (pcall(h, RT_RG_INTF_FIND, b, args, "stock: Init_RG_ELan; odi: odi init", 1, out))
 			break;
 		got = rt_dec_rg_intf_idx(b);
-		rt_dec_rg_lan(b + RT_RG_INTF_LANCONF, &l);
-		fmt_ipv4(l.ip, a, sizeof(a));
-		fmt_ipv4(l.mask, m, sizeof(m));
-		fprintf(out,
-			"    value index=%d as a LAN interface (@0x24..): ip_version=%u "
-			"mac=%02x:%02x:%02x:%02x:%02x:%02x ip=%s mask=%s\n"
-			"    value ports=0x%x untagged=0x%x vlan=%u pri_enable=%u pri=%d mtu=%u "
-			"ivl=%u\n",
-			got, l.ip_version, l.gmac[0], l.gmac[1], l.gmac[2], l.gmac[3], l.gmac[4],
-			l.gmac[5], a, m, l.port_mask, l.untag_mask, l.vlan, l.vlan_pri_enable,
-			l.vlan_pri, l.mtu, l.ivl);
+		if (rt_dec_rg_intf_is_wan(b)) {
+			uint32_t wt;
+			uint8_t wm[6];
+
+			rt_dec_rg_wan(b, &wt, wm);
+			fprintf(out,
+				"    value index=%d is a WAN interface (is_wan @0x20): wan_type=%u "
+				"(%s) mac=%02x:%02x:%02x:%02x:%02x:%02x (@0x24, @0x28)\n",
+				got, wt, wt < 8 ? rt_wan_type_names[wt] : "?", wm[0], wm[1], wm[2],
+				wm[3], wm[4], wm[5]);
+		} else {
+			rt_dec_rg_lan(b + RT_RG_INTF_LANCONF, &l);
+			fmt_ipv4(l.ip, a, sizeof(a));
+			fmt_ipv4(l.mask, m, sizeof(m));
+			fprintf(out,
+				"    value index=%d as a LAN interface (@0x24..): ip_version=%u "
+				"mac=%02x:%02x:%02x:%02x:%02x:%02x ip=%s mask=%s\n"
+				"    value ports=0x%x untagged=0x%x vlan=%u pri_enable=%u pri=%d "
+				"mtu=%u ivl=%u\n",
+				got, l.ip_version, l.gmac[0], l.gmac[1], l.gmac[2], l.gmac[3],
+				l.gmac[4], l.gmac[5], a, m, l.port_mask, l.untag_mask, l.vlan,
+				l.vlan_pri_enable, l.vlan_pri, l.mtu, l.ivl);
+		}
 		if (got < p || got >= RT_RG_MAX_INTF || !rt_walk_next(got, &p))
 			break;
 	}
@@ -1173,7 +1185,7 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 	}
 	rg_acls(h, out);
 	ports_ingress(h, out);
-	/* the RG interfaces as LAN interfaces (#50's decoders) */
+	/* the RG interfaces: LAN ones decoded (#50), WAN ones (is_wan) named */
 	{
 		int32_t idx = 0, got;
 		int n, last = 0;
@@ -1188,12 +1200,23 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 				break;
 			if ((got = rt_dec_rg_intf_idx(b)) < idx)
 				break;
-			rt_dec_rg_lan(b + RT_RG_INTF_LANCONF, &l);
-			fmt_ipv4(l.ip, a, sizeof(a));
-			fmt_ipv4(l.mask, m, sizeof(m));
-			fprintf(out,
-				"rg-intf %d vlan=%u ports=0x%x untag=0x%x ivl=%u ip=%s/%s mtu=%u\n",
-				got, l.vlan, l.port_mask, l.untag_mask, l.ivl, a, m, l.mtu);
+			if (rt_dec_rg_intf_is_wan(b)) {
+				uint32_t wt;
+				uint8_t wm[6];
+
+				rt_dec_rg_wan(b, &wt, wm);
+				fprintf(out, "rg-intf %d wan type=%s mac=%02x:%02x:%02x:%02x:%02x:%02x\n",
+					got, wt < 8 ? rt_wan_type_names[wt] : "?", wm[0], wm[1],
+					wm[2], wm[3], wm[4], wm[5]);
+			} else {
+				rt_dec_rg_lan(b + RT_RG_INTF_LANCONF, &l);
+				fmt_ipv4(l.ip, a, sizeof(a));
+				fmt_ipv4(l.mask, m, sizeof(m));
+				fprintf(out,
+					"rg-intf %d vlan=%u ports=0x%x untag=0x%x ivl=%u ip=%s/%s "
+					"mtu=%u\n",
+					got, l.vlan, l.port_mask, l.untag_mask, l.ivl, a, m, l.mtu);
+			}
 			last = !rt_walk_next(got, &idx);
 		}
 		if (!n)

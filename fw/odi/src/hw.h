@@ -73,8 +73,9 @@ struct hw {
 	long (*frame_recv)(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap,
 			   int *host);
 	/* The next message the kernel's packet redirect has for user app
-	 * 5, the 2IY3's sfpapp (in-band LOID and factory-reset commands
-	 * from the host, while /proc/lan_sds/sfp_app is 1), without
+	 * 5, the 2IY3's sfpapp (the host's in-band LOID set, factory reset
+	 * and LOID auth status query, while /proc/lan_sds/sfp_app is 1),
+	 * without
 	 * waiting: odi takes app 5 on the first call (stock libpr's
 	 * ptk_redirect_userApp_reg) so the kernel's sends stop failing.
 	 * Its payload's first cap bytes go to buf. The payload's length

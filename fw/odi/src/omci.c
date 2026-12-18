@@ -1,13 +1,16 @@
 /* omci_app argv builder. The order and forms follow stock runomci.sh:
  *
- *   omci_app -s <sn> -f <format> [<mask>] -m <dual mgmt> -d <level>
- *            -t bridge [-p <ploam>] [-l <loid>] [-w <loid pw>]
+ *   omci_app -s <sn> -f <format> <mask> -m <dual mgmt> -d <level>
+ *            -t bridge [-p <ploam, 20 hex>] [-l <loid>] [-w <loid pw>]
  *            -cb <n> -cr <n> -cmc <n> -cme <n>
  *            -iot_vt <0|1> -iot_vm <m> -iot_vid <v> -iot_pri <p>
  *            -slot_veip <n> -voice_vendor 0 -pon_mac_filter_mc <0|1>
  *
  * The device type is always bridge and TR-069 over OMCI is off in v1
- * (-m disable). */
+ * (-m disable). -f takes two values whatever the format (omci_app
+ * 406404..406434: the mask is the next argument, strtoul'd, 0 = its
+ * default 0x8150); runomci.sh's unquoted "$logFormat $logMask" loses an
+ * empty mask, so omci.log_mask is never empty. */
 #include "omci.h"
 
 #include <stdio.h>
@@ -32,6 +35,50 @@ static int addn(struct omci_argv *a, long long v)
 
 	snprintf(num, sizeof(num), "%lld", v);
 	return add(a, num);
+}
+
+static int ishexc(int c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static size_t hexlen(const char *s)
+{
+	size_t n = 0;
+
+	while (ishexc((unsigned char)s[n]))
+		n++;
+	return n;
+}
+
+void omci_ploam_hex(const char *pw, char *out)
+{
+	size_t n = strlen(pw), k;
+
+	if (n == OMCI_PLOAM_HEX && hexlen(pw) == n) {
+		memcpy(out, pw, n + 1);
+		return;
+	}
+	for (k = 0; k < OMCI_PLOAM_LEN; k++)
+		snprintf(out + 2 * k, 3, "%02x", k < n ? (unsigned char)pw[k] : 0u);
+}
+
+int omci_ploam_from_stock(const char *v, char *out)
+{
+	size_t n = strlen(v), keep = n / 2 * 2;
+
+	if (hexlen(v) != n || n / 2 > OMCI_PLOAM_LEN + 1)
+		return -1;
+	if (!n) {
+		out[0] = 0;
+		return 0;
+	}
+	if (keep > OMCI_PLOAM_HEX)
+		keep = OMCI_PLOAM_HEX;
+	memcpy(out, v, keep);
+	memset(out + keep, '0', OMCI_PLOAM_HEX - keep);
+	out[OMCI_PLOAM_HEX] = 0;
+	return 0;
 }
 
 void omci_versions(const struct cfg *c, const char *const env_ver[2], struct omci_vers *v)
@@ -118,6 +165,7 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 	const char *sn = cfg_str(c, K("identity.gpon_sn"));
 	const char *vmode = cfg_str(c, K("vlan.mode"));
 	const char *s;
+	char hex[OMCI_PLOAM_HEX + 1];
 	int r = 0;
 
 	a->argc = 0;
@@ -132,8 +180,7 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 	r |= add(a, sn);
 	r |= add(a, "-f");
 	r |= add(a, cfg_str(c, K("omci.log")));
-	if (*(s = cfg_str(c, K("omci.log_mask"))))
-		r |= add(a, s);
+	r |= add(a, cfg_str(c, K("omci.log_mask")));
 	r |= add(a, "-m");
 	r |= add(a, "disable");
 	r |= add(a, "-d");
@@ -141,8 +188,9 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 	r |= add(a, "-t");
 	r |= add(a, "bridge");
 	if (*(s = cfg_str(c, K("identity.ploam_password")))) {
+		omci_ploam_hex(s, hex);
 		r |= add(a, "-p");
-		r |= add(a, s);
+		r |= add(a, hex);
 	}
 	if (*(s = cfg_str(c, K("identity.loid")))) {
 		r |= add(a, "-l");
