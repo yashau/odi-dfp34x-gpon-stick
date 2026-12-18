@@ -191,10 +191,10 @@ fi
 
 # check-image must reject an image whose payload doesn't match its manifest,
 # and one for another device. Repacked by hand, as the assembler packs.
-repack() { # <name> <sed script for etc/odi/manifest> [<file to append to>]
+repack() { # <name> <sed script for etc/odi/manifest> [<file to append to> [<text>]]
 	rm -rf "$D/tamper" && unsquashfs -n -d "$D/tamper" "$D/rootfs.bin" > /dev/null 2>&1 || true
 	sed -i "$2" "$D/tamper/etc/odi/manifest"
-	[ -z "${3:-}" ] || echo tampered >> "$D/tamper/$3"
+	[ -z "${3:-}" ] || echo "${4:-tampered}" >> "$D/tamper/$3"
 	mksquashfs "$D/tamper" "$D/$1.bin" -comp lzma -b 131072 -all-root -no-xattrs -noappend -quiet -no-progress
 }
 repack payload '' etc/profile
@@ -212,6 +212,16 @@ elif grep -q "manifest: device 'dfp-34x-2c3'" "$D/device.log"; then
 	pass "image for another device rejected"
 else
 	cat "$D/device.log" >&2; fail "image for another device rejected (for the right reason)"
+fi
+# ... and a dropbear that would allocate UNIX98 PTYs (/dev/ptmx), which the
+# stick's kernel lacks: every interactive session would fail.
+repack ptmx '' bin/dropbearmulti /dev/ptmx
+if sh "$FW/scripts/check-image.sh" "$D/ptmx.bin" > "$D/ptmx.log" 2>&1; then
+	fail "dropbear with UNIX98 PTYs rejected"
+elif grep -qF "has 'ptmx'" "$D/ptmx.log" && grep -qF 'bin/dropbearmulti: not BSD PTYs' "$D/ptmx.log"; then
+	pass "dropbear with UNIX98 PTYs rejected"
+else
+	cat "$D/ptmx.log" >&2; fail "dropbear with UNIX98 PTYs rejected (for the right reason)"
 fi
 
 # The checks must catch a keep list that ships something dropped, and one

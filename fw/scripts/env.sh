@@ -52,3 +52,20 @@ warn_summary() { # <log>
 	echo "$n compiler warnings:" >&2
 	grep ' warning: ' "$1" | sed 's/:[0-9]*:[0-9]*: warning: /: /' | sort | uniq -c | sort -rn >&2
 }
+
+# Whether a dropbearmulti allocates PTYs the BSD way, the only kind the
+# stick's kernel has (fw/scripts/build-dropbear.sh, --disable-openpty): it
+# has sshpty.c's /dev/pty%c%c scan, and nothing of openpty(), /dev/ptmx
+# (musl's openpty and posix_openpt) or /dev/ptc. Prints what is wrong.
+dropbear_pty_check() { # <dropbearmulti>
+	_dp_ok=0
+	grep -qaF '/dev/pty%c%c' "$1" ||
+		{ echo "dropbear: $1 has no BSD PTY scan (/dev/pty%c%c)" >&2; _dp_ok=1; }
+	for _dp_s in ptmx /dev/ptc openpty; do
+		if grep -qaF "$_dp_s" "$1"; then
+			echo "dropbear: $1 has '$_dp_s': UNIX98 PTYs, which the stick's kernel lacks" >&2
+			_dp_ok=1
+		fi
+	done
+	return $_dp_ok
+}
