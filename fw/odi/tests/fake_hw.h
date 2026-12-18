@@ -8,6 +8,7 @@
 #define FAKE_MAXSETS 64
 #define FAKE_MAXLOG 64
 #define FAKE_MAXSTATE 128
+#define FAKE_ACLS 64 /* switch ACL entries; 0..3 hold RG's rules */
 
 struct fake {
 	struct {
@@ -42,6 +43,17 @@ struct fake {
 		uint32_t val;
 	} state[FAKE_MAXSTATE];
 	int nstate;
+	/* the switch's L2 entries odi added (rtk_l2_addr_add) and its ACL
+	 * entries (rtk_acl_igrRuleEntry_add/_del): pin.c */
+	struct {
+		uint8_t mac[6];
+		uint32_t vid, fid, port, flags;
+	} l2[16];
+	int nl2;
+	struct {
+		int valid;
+		uint8_t entry[256];
+	} hwacl[FAKE_ACLS];
 };
 
 extern struct fake fake;

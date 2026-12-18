@@ -39,6 +39,7 @@ enum {
 	P_BOOTS,       /* config dir: boots in a row that were not healthy (safe.h) */
 	P_SAFE,        /* run dir: this boot is in safe mode; holds the reason */
 	P_RGLAN,       /* run dir: the RG LAN interface indices odi added */
+	P_ARPACL,      /* run dir: the switch ACL index of the ARP copy (pin.h) */
 	P_NPATHS
 };
 
