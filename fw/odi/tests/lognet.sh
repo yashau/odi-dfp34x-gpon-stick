@@ -193,6 +193,18 @@ devlog '<30>x[3]: default-host'
 wait_for 'default-host' "$S"
 hasE '^<30>1 20[^ ]+Z odi x 3 - - default-host$' "$S"
 lacks 'ABCD12345678' "$S"
+# a target added by config apply gets only new lines, not the ring
+run 0 set log.targets "logs.test:$P_syslog" "127.0.0.1:$P_syslog"
+run 0 config apply
+sleep 0.5
+devlog '<30>x[4]: two-targets'
+wait_for 'two-targets' "$S"
+sleep 0.5
+count 2 'two-targets' "$S"
+count 1 'eth0: link down' "$S"
+count 1 'default-host' "$S"
+run 0 set log.targets "logs.test:$P_syslog"
+run 0 config apply
 stop_daemon
 has 'odi daemon: stopped' "$T/dout"
 if [ -e "$T/run/dev-log" ]; then bad "dev-log left behind"; else ok; fi

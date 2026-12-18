@@ -1094,7 +1094,9 @@ not given; a host name goes through [DNS](#dns)). `log.format` is `rfc5424`
 (the default; RFC 5424 over UDP as RFC 5426 has it) or `rfc3164`. `log.level`
 is the least severe level sent (default `info`; the ring keeps everything).
 `log.hostname` is the HOSTNAME field (default `odi`; never the GPON
-serial, which would reach every collector). All are live.
+serial, which would reach every collector). All are live. At boot a target
+gets the ring from the start (the boot's lines); one added later by `config
+apply`, or a daemon restart, sends only new lines.
 
 ```
 <29>1 2026-12-16T10:00:00.004211Z odi odi 412 gpon [gpon@1187710599 state="O2" prev="O5"] PON state O5 operation -> O2 standby

@@ -140,10 +140,13 @@ void logd_config(struct logd *l, const struct cfg *c)
 		t->port = 514;
 		if (parse_host_port(t->spec, t->host, sizeof(t->host), &t->port))
 			t->host[0] = 0;
-		/* a target this daemon already had keeps its place; a new one
-		 * starts with what the ring holds, except at a daemon restart
-		 * (its lines went out before) */
-		t->pos = first && !l->fresh ? ring_head(&l->ring) : ring_tail(&l->ring);
+		/* a target this daemon already had keeps its place; at boot
+		 * (the daemon's first config, a fresh ring) a target starts
+		 * with what the ring holds, so the boot's lines reach it;
+		 * otherwise with new lines only: after a restart the old ones
+		 * went out before, and a target added by config apply would
+		 * get the whole ring at once */
+		t->pos = first && l->fresh ? ring_tail(&l->ring) : ring_head(&l->ring);
 		for (k = 0; k < l->nt; k++)
 			if (!strcmp(l->t[k].spec, t->spec))
 				*t = l->t[k];
