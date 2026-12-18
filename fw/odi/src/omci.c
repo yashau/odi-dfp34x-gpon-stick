@@ -162,11 +162,12 @@ int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t 
 	r |= addn(a, cfg_int(c, K("omci.custom.me")));
 	/* runomci.sh: VLAN_CFG_TYPE 0 -> -iot_vt 0 -iot_vm 255 (mode
 	 * unset) -iot_vid 65535 -iot_pri 255; type 1 mode 1 (PVID) ->
-	 * the VID and priority; type 1 other modes -> 65535/255. */
+	 * the VID and priority. Manual transparent (-iot_vm 0) is not
+	 * offered: asymmetric on the 2IY3. */
 	r |= add(a, "-iot_vt");
 	r |= add(a, strcmp(vmode, "auto") ? "1" : "0");
 	r |= add(a, "-iot_vm");
-	r |= add(a, !strcmp(vmode, "pvid") ? "1" : !strcmp(vmode, "transparent") ? "0" : "255");
+	r |= add(a, !strcmp(vmode, "pvid") ? "1" : "255");
 	r |= add(a, "-iot_vid");
 	if (!strcmp(vmode, "pvid"))
 		r |= addn(a, cfg_int(c, K("vlan.vid")));

@@ -14,7 +14,8 @@ both	omci_app-argv	-cr	a	omci.custom.rdp	-	-	-	-	-	-	router data-path feature ma
 both	omci_app-argv	-cmc	a	omci.custom.mcast	-	-	-	-	-	-	multicast feature mask
 both	omci_app-argv	-cme	a	omci.custom.me	-	-	-	-	-	-	ME feature mask
 both	omci_app-argv	-iot_vt	a	vlan.mode	-	-	-	-	-	-	VLAN_CFG_TYPE auto/manual
-both	omci_app-argv	-iot_vm	a	vlan.mode	-	-	-	-	-	-	VLAN_MANU_MODE 0 transparent, 1 tagging; 2 and 3 below
+both	omci_app-argv	-iot_vm	a	vlan.mode	-	-	-	-	-	-	VLAN_MANU_MODE 1 tagging (pvid); 0, 2 and 3 below
+both	omci_app-argv	-iot_vm 0	d	-	-	-	-	-	-	-	not offered (owner): asymmetric on the 2IY3; auto + router tagging covers it
 both	omci_app-argv	-iot_vid	a	vlan.vid	-	-	-	-	-	-	VLAN_MANU_TAG_VID
 both	omci_app-argv	-iot_pri	a	vlan.priority	-	-	-	-	-	-	VLAN_MANU_TAG_PRI
 both	omci_app-argv	-slot_veip	a	omci.veip_slot	-	-	-	-	-	-	OMCI_VEIP_SLOT_ID
@@ -22,8 +23,8 @@ both	omci_app-argv	-pon_mac_filter_mc	a	omci.mac_filter_mc	-	-	-	-	-	-	igmp_gpon
 both	omci_app-argv	-m	d	-	-	-	-	-	-	-	TR-069 over OMCI (DUAL_MGMT_MODE: disable|enable_wq|enable_bc_mc|enable_wq_bc_mc); TR-069 is out of scope, odi always passes disable
 both	omci_app-argv	-t	d	-	-	-	-	-	-	-	device type bridge|router|hybrid: fixed bridge by design (router/hybrid are router-only)
 both	omci_app-argv	-voice_vendor	d	-	-	-	-	-	-	-	VoIP vendor (1 with /etc/rc_voip): VoIP, no POTS on the stick; odi passes 0
-both	omci_app-argv	-iot_vm 2	d	-	-	-	-	-	-	-	not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/transparent/pvid covers the ISP VLAN
-both	omci_app-argv	-iot_vm 3	d	-	-	-	-	-	-	-	not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/transparent/pvid covers the ISP VLAN
+both	omci_app-argv	-iot_vm 2	d	-	-	-	-	-	-	-	not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/pvid covers the ISP VLAN
+both	omci_app-argv	-iot_vm 3	d	-	-	-	-	-	-	-	not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/pvid covers the ISP VLAN
 both	omci_app-flash	get MAC_KEY	a	identity.mac_key	-	-	-	-	-	-	-
 both	omci_app-flash	get ELAN_MAC_ADDR	a	identity.mac	-	-	-	-	-	-	-
 both	omci_app-flash	get PORT_REMAPPING	a	omci.port_remapping	-	-	-	-	-	-	UNI port remapping (also me_00020000.ko)

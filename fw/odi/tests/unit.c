@@ -363,8 +363,7 @@ static void test_cfg(void)
 	CHECK(cfg_load_text(&c2, "[vlan]\nvid = 5000\n", 18, "f", NULL, err, sizeof(err)) < 0);
 	CHECK_STR(err, "f:2: vlan.vid: 5000 is out of range 0..4094");
 	CHECK(cfg_load_text(&c2, "[vlan]\nmode = \"tagged\"\n", 22, "f", NULL, err, sizeof(err)) < 0);
-	CHECK(strstr(err, "f:2: vlan.mode: \"tagged\" is not one of: auto, transparent, pvid") !=
-	      NULL);
+	CHECK(strstr(err, "f:2: vlan.mode: \"tagged\" is not one of: auto, pvid") != NULL);
 	CHECK(cfg_load_text(&c2, "vlan.vid = 1\n[vlan]\nvid = 2\n", 27, "f", NULL, err,
 			    sizeof(err)) < 0);
 	CHECK_STR(err, "f:3: vlan.vid is defined twice");
@@ -534,9 +533,9 @@ static void test_argv(void)
 		  "-iot_vt 1 -iot_vm 1 -iot_vid 100 -iot_pri 5 -slot_veip 3 "
 		  "-voice_vendor 0 -pon_mac_filter_mc 1");
 
-	set1(&c1, "vlan.mode", "transparent", err, sizeof(err));
-	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
-	CHECK(strstr(joined(&a), "-iot_vt 1 -iot_vm 0 -iot_vid 65535 -iot_pri 255") != NULL);
+	/* manual transparent (-iot_vm 0) is not offered */
+	CHECK(set1(&c1, "vlan.mode", "transparent", err, sizeof(err)) != 0);
+	CHECK(strstr(err, "is not one of: auto, pvid") != NULL);
 }
 
 /* ---- confirm state machine ---- */
@@ -1808,15 +1807,15 @@ static void test_import(void)
 	CHECK(strstr(w, "identity.ploam_password not imported (stock GPON_PLOAM_PASSWD=***)") != NULL);
 	CHECK(strstr(w, "bad pass") == NULL);
 
-	/* vlan transparent; LOID chains */
+	/* manual transparent: not offered, stays auto; LOID chains */
 	CHECK(xml_feed(&x,
 		       "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
 		       "<Value Name=\"VLAN_MANU_MODE\" Value=\"0\"/>\n</Dir>\n",
 		       err, sizeof(err)) == 0);
 	cfg_init(&c1);
 	import_warn(&x, &c1, &n);
-	CHECK(n == 1);
-	CHECK_STR(cfg_str(&c1, K("vlan.mode")), "transparent");
+	CHECK(n == 0);
+	CHECK_STR(cfg_str(&c1, K("vlan.mode")), "auto");
 	/* VLAN_CFG_TYPE 0: odi's own default stays */
 	CHECK(xml_feed(&x,
 		       "<Dir Name=\"MIB_TABLE\">\n<Value Name=\"VLAN_CFG_TYPE\" Value=\"0\"/>\n"

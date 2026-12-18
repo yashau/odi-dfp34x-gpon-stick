@@ -11,7 +11,7 @@
 const char *const en_olt_mode[] = { "generic", "huawei", "zte", "custom", NULL };
 const char *const en_omci_log[] = { "off", "raw", "parsed", "both", "time", "console", NULL };
 const char *const en_omci_debug[] = { "off", "err", "warn", "info", "dbg", NULL };
-const char *const en_vlan_mode[] = { "auto", "transparent", "pvid", NULL };
+const char *const en_vlan_mode[] = { "auto", "pvid", NULL };
 /* LAN_SDS_MODE. Stock boa writes 1, 3, 4 and 7. 4 (2.5G forced on the
  * 2IY3) is not offered on its own: a host that doesn't take it has no
  * link, so no management (owner); auto still passes through it, as stock
@@ -480,8 +480,10 @@ const struct key reg_keys[] = {
 	I("omci.custom.me", AC_OMCI, BK_OMCI, 0, 0, 4294967295LL, "36928", "omci_app -cme"),
 
 	E("vlan.mode", AC_OMCI, BK_OMCI, 0, en_vlan_mode, "\"auto\"",
-	  "auto: follow OMCI; transparent; pvid: tag untagged LAN frames with vid"),
-	I("vlan.vid", AC_OMCI, BK_OMCI, 0, 0, 4094, "0", "PVID for vlan.mode = pvid"),
+	  "auto: the OLT's VLAN rules as given, the router tags what they expect; pvid: "
+	  "untagged router, single-VLAN service only (2IY3: the OLT's VLAN translation off)"),
+	I("vlan.vid", AC_OMCI, BK_OMCI, 0, 0, 4094, "0",
+	  "vlan.mode = pvid: the PON-side VID, never the LAN-side one the OLT translates"),
 	I("vlan.priority", AC_OMCI, BK_OMCI, 0, 0, 7, "0", "802.1p priority for vlan.mode = pvid"),
 
 	E("host.sds_mode", AC_REBOOT, BK_BOOT, KF_CONFIRM, en_sds_mode,

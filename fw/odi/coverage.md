@@ -8,13 +8,13 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 184 | 3 | 215 | 1294 | 1696 |
-| 2c3 | 176 | 2 | 208 | 1002 | 1388 |
-| either (rows) | 195 | 4 | 215 | 1331 | 1745 |
+| 2iy3 | 184 | 3 | 215 | 1295 | 1697 |
+| 2c3 | 176 | 2 | 208 | 1003 | 1389 |
+| either (rows) | 195 | 4 | 215 | 1332 | 1746 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
-| omci_app-argv | 16 | 0 | 0 | 5 |
+| omci_app-argv | 16 | 0 | 0 | 6 |
 | omci_app-flash | 16 | 0 | 0 | 2 |
 | omci_app-env | 0 | 0 | 0 | 1 |
 | omci_app-proc | 0 | 0 | 0 | 1 |
@@ -171,10 +171,11 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | Source | Reason | Functions |
 |---|---|---|---|
+| both | omci_app-argv | not offered (owner): asymmetric on the 2IY3; auto + router tagging covers it | -iot_vm 0 |
 | both | omci_app-argv | TR-069 over OMCI (DUAL_MGMT_MODE: disable\|enable_wq\|enable_bc_mc\|enable_wq_bc_mc); TR-069 is out of scope, odi always passes disable | -m |
 | both | omci_app-argv | device type bridge\|router\|hybrid: fixed bridge by design (router/hybrid are router-only) | -t |
 | both | omci_app-argv | VoIP vendor (1 with /etc/rc_voip): VoIP, no POTS on the stick; odi passes 0 | -voice_vendor |
-| both | omci_app-argv | not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/transparent/pvid covers the ISP VLAN | -iot_vm 2, -iot_vm 3 |
+| both | omci_app-argv | not offered (owner): web-UI VLAN mode of unknown effect, no ISP need shown; vlan.mode auto/pvid covers the ISP VLAN | -iot_vm 2, -iot_vm 3 |
 | both | omci_app-flash | omci_app writes runtime values back; the shim keeps them in RAM (design), nothing to configure | set <KEY> <n> |
 | both | omci_app-flash | MIB reset to factory defaults from the hsq plugin: refused by the shim (OMCI hazards) | default cs\|hs |
 | both | omci_app-env | OLT bank activate/commit: refused by the nv shim (decided) | nv setenv sw_* |

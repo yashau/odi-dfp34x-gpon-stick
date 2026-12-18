@@ -222,7 +222,8 @@ part ways:
 | Loop detection | **dropped** (class d; stock ships `LBD_ENABLE=1`) | the stick has one point-to-point host link, so a loop can only form on the host side, where the host's own STP or loop protection handles it; on a one-port stick it could also shut the only LAN port |
 | Multicast / IGMP / MLD snooping | **dropped** (class d) | IPTV is not supported (owner), and on one host port snooping prunes nothing |
 | Port rate limits | **dropped** (class d) | shaping belongs at the ISP or the router (owner) |
-| VLAN modes `remote_access`, `special_case` (`-iot_vm 2`, `3`) | **not offered** (class d) | effect unknown and no ISP need shown; `vlan.mode` auto/transparent/pvid covers tagging the ISP VLAN |
+| VLAN mode transparent (`-iot_vm 0`) | **not offered** (class d) | asymmetric on the 2IY3; auto + router tagging covers it |
+| VLAN modes `remote_access`, `special_case` (`-iot_vm 2`, `3`) | **not offered** (class d) | effect unknown and no ISP need shown; `vlan.mode` auto/pvid covers tagging the ISP VLAN |
 | `pon.led_spec` | **not offered** (class d); `odi init` makes stock's write with its default, 0 | the chip's PON LED outputs may drive SFP pins such as LOS, so stock's write is kept; no ISP or host needs another value |
 | `sfp.eeprom` vendor fields | **not offered** (class d) | vendor fields only matter to a host that whitelists SFP vendors |
 | Keys in general | a key only if an internet bridge user needs it: the OLT or ISP requires it, or it manages or recovers the stick (owner) | everything else is class d with a one-line reason |

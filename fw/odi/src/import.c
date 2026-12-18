@@ -407,9 +407,7 @@ int import_map(const struct xmlvals *x, struct cfg *c, FILE *warnf)
 	if (num(x, X_VLAN_TYPE) == 1) {
 		long long m = num(x, X_VLAN_MODE);
 
-		if (m == 0) {
-			set_s(&ix, "vlan.mode", "transparent", X_VLAN_MODE);
-		} else if (m == 1 && num(x, X_VLAN_VID) >= 0 && num(x, X_VLAN_PRI) >= 0) {
+		if (m == 1 && num(x, X_VLAN_VID) >= 0 && num(x, X_VLAN_PRI) >= 0) {
 			set_s(&ix, "vlan.mode", "pvid", X_VLAN_MODE);
 			set_i(&ix, "vlan.vid", num(x, X_VLAN_VID), X_VLAN_VID);
 			set_i(&ix, "vlan.priority", num(x, X_VLAN_PRI), X_VLAN_PRI);
