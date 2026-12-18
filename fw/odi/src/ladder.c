@@ -613,12 +613,13 @@ void ladder_init(struct ladder *l)
 	l->sv.acl_idx = -1;
 }
 
-static int no_ladder(void)
+/* Off unless <config dir>/odi-debug/ladder exists (ladder.h) */
+static int ladder_on(void)
 {
 	char p[512];
 	struct stat st;
 
-	snprintf(p, sizeof(p), "%s/" DBG_DIR "/no-ladder", odi_path(P_CFGDIR));
+	snprintf(p, sizeof(p), "%s/" DBG_DIR "/ladder", odi_path(P_CFGDIR));
 	return stat(p, &st) == 0;
 }
 
@@ -744,13 +745,13 @@ void ladder_pass(const struct hw *h, struct ladder *l, int locked, FILE *o)
 	c.l = l;
 	c.o = o;
 	c.skip_rg = dbg_skip_rg();
-	if (no_ladder()) {
+	if (!ladder_on()) {
 		if (l->st == LD_STEP) {
 			if (!locked)
 				return;
 			undo_step(&c);
 		}
-		say(l, o, "off (odi-debug/no-ladder)");
+		say(l, o, "off (no odi-debug/ladder)");
 		l->st = LD_OFF;
 		return;
 	}
