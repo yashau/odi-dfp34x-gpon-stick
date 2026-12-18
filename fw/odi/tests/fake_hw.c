@@ -470,7 +470,11 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_STORM_EN_GET: memcpy(b + 0x20, "\1\1\0\1\0\0\1", 7); break;
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
 	case RT_DEVINFO:
-		rt_put32(b + 0xb4, fake.meters ? fake.meters : 8);
+		/* shared meters: 8, or $FAKE_METERS */
+		rt_put32(b + 0xb4, fake.meters ? fake.meters
+				   : getenv("FAKE_METERS")
+				       ? (uint32_t)str_num(getenv("FAKE_METERS"), 1, 256)
+				       : 8);
 		rt_put32(b + 0x160, fake.learn_max ? fake.learn_max : 2048);
 		break;
 	/* MAC table: 300 s ageing, flush on; the LAN port's limit at the
@@ -551,7 +555,11 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		uint32_t i = rt_be32(b);
 		const char *z = getenv("FAKE_RG_METER_ZERO");
 
-		rt_put32(b + 4, i < 32 && fake.rgm_set[i]                  ? fake.rgm[i]
+		/* RG's table: 32 meters here (the stick's RG refuses an index
+		 * the switch lacks, RT_ERR_RG_SHAREMETER_GET_FAILED) */
+		if (i >= 32)
+			return 0x1003;
+		rt_put32(b + 4, fake.rgm_set[i]                            ? fake.rgm[i]
 				: z && str_num(z, 0, 1000) == (long long)i ? 0
 									   : 2000);
 		rt_put32(b + 8, 1);
@@ -897,8 +905,9 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 		memcpy(buf, envblob, n);
 		return (long)n;
 	}
+	/* none: the root file's own error (-ENOENT, or a test's ELOOP) */
 	if (!s)
-		return -ENOENT;
+		return r;
 	n = strlen(s) < cap ? strlen(s) : cap;
 	memcpy(buf, s, n);
 	return (long)n;
