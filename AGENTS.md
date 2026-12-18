@@ -19,7 +19,9 @@ Guidance for AI agents working on this repo or on an ODI DFP-34X stick.
   `examples/<network>-rc.local`.
 - `fw/odi` C code must pass `fw/lint.sh` (strict warnings, clang-tidy,
   scan-build, cppcheck, GCC analyzer, sanitizers, Valgrind, fuzzing) and be
-  clang-formatted (`make -C fw/odi format`). Fix a finding at its cause. A
+  clang-formatted (`make -C fw/odi format`). CI runs `fw/lint.sh`, and CI is
+  the gate: locally run only `make -C fw/odi test`, `format-check`, and
+  cppcheck/clang-tidy on the files you changed, then push and read CI. Fix a finding at its cause. A
   targeted cast, `NOLINT` or suppression needs a comment saying why it is
   safe. A new parser of outside input gets a fuzz harness in `fw/odi/fuzz/`.
   See `fw/README.md`.
