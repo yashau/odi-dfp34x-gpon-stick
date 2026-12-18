@@ -450,12 +450,14 @@ static void test_plan(void)
 	set1(&c2, "switch.storm_control.broadcast", "500", err, sizeof(err));
 	set1(&c2, "switch.storm_control.unit", "kbps", err, sizeof(err));
 	plan_build(&c1, &c2, &p);
-	CHECK(p.n == 2 && p.backends == 1u << BK_STORM && !p.omci && !p.reboot && !p.confirm);
+	CHECK(p.n == 2 && p.backends == 1u << BK_STORM && !p.reboot && !p.confirm);
 
-	set1(&c2, "omci.log", "raw", err, sizeof(err));
+	/* omci keys, omci.debug too: the next boot, never a live restart */
+	set1(&c2, "omci.debug", "dbg", err, sizeof(err));
 	plan_build(&c1, &c2, &p);
-	CHECK(p.omci && !p.confirm && (p.backends & (1u << BK_OMCI)));
+	CHECK(p.reboot && !p.confirm && (p.backends & (1u << BK_OMCI)));
 
+	cfg_init(&c2);
 	set1(&c2, "management.address", "10.0.2.1/24", err, sizeof(err));
 	plan_build(&c1, &c2, &p);
 	CHECK(p.confirm && !p.reboot && (p.backends & (1u << BK_MGMT)));
@@ -463,7 +465,7 @@ static void test_plan(void)
 	cfg_init(&c2);
 	set1(&c2, "host.sds_mode", "1000base-x", err, sizeof(err));
 	plan_build(&c1, &c2, &p);
-	CHECK(p.reboot && p.confirm && !p.omci && !p.mac);
+	CHECK(p.reboot && p.confirm && !p.mac);
 
 	cfg_init(&c2);
 	set1(&c2, "identity.mac", "02:11:22:33:44:55", err, sizeof(err));

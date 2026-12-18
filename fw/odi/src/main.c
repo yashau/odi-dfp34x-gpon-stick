@@ -48,7 +48,7 @@ static const char usage_text[] =
     "  odi set <key> <value>...      change the pending config (values literal: -15)\n"
     "  odi unset <key>               back to the default\n"
     "  odi config diff [applied|startup]\n"
-    "  odi config apply [--confirm <time>] [--yes]\n"
+    "  odi config apply [--confirm <time>]\n"
     "  odi config confirm | rollback | save\n"
     "  odi config show [pending|applied|startup] [--all] [--reveal]\n"
     "  odi config keys\n"
@@ -153,6 +153,7 @@ static int cmd_diff(int argc, char **argv)
 	printf("%s -> %s:\n", against == P_STARTUP ? "startup" : "applied",
 	       have ? "pending" : "applied");
 	print_diff(&cb, &ca);
+	show_reboot_line(stdout);
 	return 0;
 }
 
@@ -200,19 +201,34 @@ static int write_reboot_list(const struct plan *p)
 	return atomic_write(odi_path(P_REBOOTREQ), t, o) < 0;
 }
 
+/* The reboot list before a reboot-class apply --confirm: a rollback
+ * puts it back (ctl.c), so keys waiting from earlier applies stay. */
+static int save_reboot_list(void)
+{
+	char t[1024];
+	FILE *f = fopen(odi_path(P_REBOOTREQ), "r");
+	size_t n;
+
+	if (!f) {
+		unlink(odi_path(P_REBOOTREQ_PREV));
+		return 0;
+	}
+	n = fread(t, 1, sizeof(t), f);
+	fclose(f);
+	return atomic_write(odi_path(P_REBOOTREQ_PREV), t, n) < 0;
+}
+
 static int cmd_apply(int argc, char **argv)
 {
 	char e[256];
 	long timeout = 0;
-	int yes = 0, have, i, bad;
+	int have, i, bad;
 	struct plan p;
 	struct cstate s;
 	unsigned act;
 
 	for (i = 0; i < argc; i++) {
-		if (!strcmp(argv[i], "--yes"))
-			yes = 1;
-		else if (!strcmp(argv[i], "--confirm") && i + 1 < argc) {
+		if (!strcmp(argv[i], "--confirm") && i + 1 < argc) {
 			if ((timeout = confirm_parse_time(argv[++i])) < 0)
 				return err1("--confirm takes a time between 30s and 24h (e.g. 5m)");
 		} else
@@ -249,9 +265,9 @@ static int cmd_apply(int argc, char **argv)
 	if (p.mac && cfg_key_equal(&ca, &cb, K("identity.mac")) !=
 			 cfg_key_equal(&ca, &cb, K("identity.mac_key")))
 		return err1("identity.mac and identity.mac_key change together");
-	if (p.omci && !yes &&
-	    !ask_yes("This restarts omci_app: the PON link drops for a few seconds. Continue?"))
-		return err1("not applied: omci_app would restart (add --yes)");
+	if (p.reboot && access(odi_path(P_CFGFAIL), F_OK) == 0)
+		return err1("the config partition is not mounted: reboot keys could not reach the "
+			    "next boot; not applied");
 	state_load(&s);
 	act = confirm_step(&s, CE_APPLY, mono_now(), (unsigned)timeout, p.reboot);
 	if (act & CA_REFUSE)
@@ -275,6 +291,8 @@ static int cmd_apply(int argc, char **argv)
 			} else if (write_cfg(P_STARTUP_PREV, &ca)) {
 				return 1;
 			}
+			if (save_reboot_list())
+				return 1;
 		}
 		if (state_save(&s))
 			return 1;
@@ -325,6 +343,7 @@ static int cmd_confirm(void)
 		return err1("nothing is waiting for confirmation");
 	unlink(odi_path(P_ROLLBACK));
 	unlink(odi_path(P_STARTUP_PREV));
+	unlink(odi_path(P_REBOOTREQ_PREV));
 	if (state_save(&s))
 		return 1;
 	printf("confirmed\n");
@@ -907,11 +926,11 @@ static int restore(int argc, char **argv, const char *stage)
 	if (write_cfg(P_PENDING, &cb))
 		return 1;
 	{
-		char yes[] = "--yes", conf[] = "--confirm";
-		char *av[4] = { yes, conf, tm, NULL };
+		char conf[] = "--confirm";
+		char *av[3] = { conf, tm, NULL };
 		struct cstate s;
 
-		if (cmd_apply(tm[0] ? 3 : 1, av))
+		if (cmd_apply(tm[0] ? 2 : 0, av))
 			return err1(
 			    "files restored; the config is pending (odi config diff, apply)");
 		state_load(&s);

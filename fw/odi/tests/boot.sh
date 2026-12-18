@@ -69,7 +69,9 @@ has 'mgmt 192.168.1.1/24' "$T/log"
 has '^rg rtk_rg_lanInterface_add @0=00000002 @4=00e04c86 @8=70010000 @c=c0a80101 ' "$T/log"
 lacks 'flash_eraseall\|mkfs\|erase' "$T/log"
 run 0 set identity.gpon_sn ABCD12345678
-run 0 config apply --yes
+run 1 config apply
+has 'config partition is not mounted: reboot keys' "$T/out"
+rm "$T/run/pending.toml"
 run 1 config save
 has 'config partition is not mounted' "$T/out"
 absent "$T/cfg/odi.toml"
@@ -225,8 +227,8 @@ has 'DEBUG_MODE set: kept' "$T/out"
 rm "$T/cfg/omci_custom_opt.conf"
 run 0 set omci.feature_options 'rdp:00000020=2'
 run 0 set omci.mib_cfg '! 277 65280 0x01' '277 65281 0x02'
-run 0 config apply --yes
-has 'omci_app restarted' "$T/out"
+run 0 config apply
+has 'omci_app: takes effect at the next boot' "$T/out"
 has '^1 00000020 2$' "$T/cfg/omci_custom_opt.conf"
 lacks '00000080' "$T/cfg/omci_custom_opt.conf"
 has '^mib v2$' "$T/cfg/omci_mib.cfg"
@@ -378,7 +380,7 @@ has '^HW_HWVER=RTL960x$' "$T/out"
 # generic mode: versions from the U-Boot env; the unset one is stock
 # 2IY3's version, not the image's /etc/version (V2.0.0-odi here)
 run 0 set omci.olt_mode generic
-run 0 config apply --yes
+run 0 config apply
 fl get OMCI_SW_VER1
 has '^OMCI_SW_VER1=V1$' "$T/out"
 fl get OMCI_SW_VER2
@@ -386,7 +388,8 @@ has '^OMCI_SW_VER2=V1.1.4-250620$' "$T/out"
 
 # -- odi import: into the pending config, for review
 run 0 set identity.gpon_sn ABCD12345678
-run 0 config apply --yes
+run 0 config apply
+# (an omci key: written to odi.toml, the startup config, from here on)
 run 0 import
 has 'imported into the pending config' "$T/out"
 run 0 config diff
@@ -531,63 +534,76 @@ has '^mgmt pins   br0 port eth0.2 ok, L2 0 of 4 in VLAN 4009 and 66 (LAN PVID), 
 rm -f "$R/fake/lan_pvid"
 # -- vlan.mode pvid (extvlan.h): the patched ME 171 library is
 # bind-mounted over the stock one before omci_app starts, in pvid mode
-# only; any other mode unmounts it before omci_app restarts
+# only; any other mode unmounts it. vlan.* applies at the next boot:
+# apply restarts nothing and mounts nothing
 EV=/lib/omci/mib_ExtVlanTagOperCfgData.so EVP=/lib/odi/mib_ExtVlanTagOperCfgData.so
 evorder() { grep '^bind \|^umount \|^omci_restart ' "$T/log" | cut -d' ' -f1 | tr '\n' ,; }
 run 0 set vlan.mode auto
 run 0 unset vlan.vid
-run 0 config apply --yes
-run 0 config save
+run 0 config apply
 reboot
 run 0 init
 lacks '^bind \|^umount ' "$T/log"
 run 0 show status
 has '^ext-vlan    attach: on (stock)$' "$T/out"
+lacks '^reboot ' "$T/out"
 run 0 probe
 has '^omci ext-vlan attach: on (stock)$' "$T/out"
 run 0 set vlan.mode pvid
 run 0 set vlan.vid 66
 : >"$T/log"
-run 0 config apply --yes
-if [ "$(evorder)" = "bind,omci_restart," ]; then ok; else bad "pvid apply: $(evorder)"; fi
-has "^bind $EVP on $EV\$" "$T/log"
-has "  vlan.mode pvid: $EVP mounted over $EV: omci ext-vlan attach off (2C3 behaviour), so omci_app.s manual PVID applies$" "$T/out"
+run 0 config apply
+lacks '^bind \|^umount \|^omci_restart ' "$T/log"
+lacks 'omci_app restarted' "$T/out"
+has '^  omci_app: takes effect at the next boot$' "$T/out"
+has '^startup config written; reboot to use it$' "$T/out"
+has 'mode = "pvid"' "$T/cfg/odi.toml"
 run 0 show status
-has '^ext-vlan    attach: off (2C3 behaviour, pvid mode)$' "$T/out"
-run 0 probe
-has '^omci ext-vlan attach: off (2C3 behaviour, pvid mode)$' "$T/out"
-# a boot in pvid mode mounts it before omci_app starts
-run 0 config save
+has '^reboot      needed for: vlan.mode vlan.vid $' "$T/out"
+has '^ext-vlan    attach: on (stock); vlan.mode pvid wants it off from omci_app.s next start$' "$T/out"
+run 0 config diff
+has '^reboot      needed for: vlan.mode vlan.vid $' "$T/out"
+# the boot mounts it before omci_app starts, with the new arguments
 reboot
 run 0 init
 if [ "$(evorder)" = "bind,omci_restart," ]; then ok; else bad "pvid boot: $(evorder)"; fi
+has "^bind $EVP on $EV\$" "$T/log"
 has "odi init:   vlan.mode pvid: $EVP mounted over $EV" "$T/out"
+has '^omci_restart .* -iot_vid 66 ' "$T/log"
 has 'done, 0 failures' "$T/out"
-# an apply that keeps pvid mounts nothing again
-run 0 set vlan.vid 67
+run 0 show status
+has '^ext-vlan    attach: off (2C3 behaviour, pvid mode)$' "$T/out"
+lacks '^reboot ' "$T/out"
+run 0 probe
+has '^omci ext-vlan attach: off (2C3 behaviour, pvid mode)$' "$T/out"
+# omci.debug too waits for the next boot: no live restart
 : >"$T/log"
-run 0 config apply --yes
-if [ "$(evorder)" = "omci_restart," ]; then ok; else bad "pvid re-apply: $(evorder)"; fi
-# back to auto: unmounted before omci_app restarts
+run 0 set omci.debug dbg
+run 0 config apply
+lacks '^omci_restart ' "$T/log"
+lacks 'omci_app restarted' "$T/out"
+run 0 show status
+has '^reboot      needed for: omci.debug $' "$T/out"
+reboot
+run 0 init
+has '^omci_restart .* -d dbg ' "$T/log"
+run 0 unset omci.debug
+run 0 config apply
+# back to auto: the apply unmounts nothing; the boot has no mount
 run 0 set vlan.mode auto
 run 0 unset vlan.vid
 : >"$T/log"
-run 0 config apply --yes
-if [ "$(evorder)" = "umount,omci_restart," ]; then ok; else bad "auto apply: $(evorder)"; fi
-has "  vlan.mode auto: $EV unmounted: omci ext-vlan attach on (stock)$" "$T/out"
+run 0 config apply
+lacks '^bind \|^umount \|^omci_restart ' "$T/log"
+reboot
+run 0 init
+if [ "$(evorder)" = "omci_restart," ]; then ok; else bad "auto boot: $(evorder)"; fi
 run 0 show status
 has '^ext-vlan    attach: on (stock)$' "$T/out"
-# the mount fails: said, the apply fails, omci_app still restarts
-run 0 set vlan.mode pvid
-run 0 set vlan.vid 66
-FAKE_BIND_FAIL=1 run 1 config apply --yes
-has "  vlan.mode pvid: mounting $EVP over $EV: " "$T/out"
-has 'omci_app restarted' "$T/out"
 # at boot: a failure; status says what pvid mode wants
 run 0 set vlan.mode pvid
 run 0 set vlan.vid 66
-run 0 config apply --yes
-run 0 config save
+run 0 config apply
 reboot
 FAKE_BIND_FAIL=1 run 1 init
 has "odi init:   vlan.mode pvid: mounting $EVP over $EV: " "$T/out"
@@ -602,7 +618,7 @@ lacks '^bind ' "$T/log"
 mv "$T/evp" "$R$EVP"
 run 0 set vlan.mode auto
 run 0 unset vlan.vid
-run 0 config apply --yes
+run 0 config apply
 run 0 config save
 reboot
 run 0 init
@@ -785,7 +801,7 @@ FAKE_OMCI=0 run 0 daemon --passes 9
 lacks 'omci_restart' "$T/log"
 FAKE_OMCI=0 run 0 daemon --passes 10
 has 'omci_app is not running' "$T/out"
-has 'omci_restart /bin/omci_app -s WXYZ00000001 ' "$T/log"
+has 'omci_restart /bin/omci_app -s ABCD12345678 ' "$T/log"
 if [ "$(grep -c omci_restart "$T/log")" = 1 ]; then ok; else bad "want one restart"; fi
 # at most once a minute
 : >"$T/log"
@@ -925,7 +941,7 @@ absent "$T/run/confirm"
 # a MAC trial: omci_app's exit is the confirm's business, not a restart
 run 0 set identity.mac 02:11:22:33:44:55
 run 0 set identity.mac_key 0123456789abcdef
-run 0 config apply --yes --confirm 5m
+run 0 config apply --confirm 5m
 reboot
 run 0 init
 has 'trial boot' "$T/out"

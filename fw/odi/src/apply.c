@@ -23,8 +23,6 @@ void plan_build(const struct cfg *from, const struct cfg *to, struct plan *p)
 			continue;
 		p->keys[p->n++] = k;
 		p->backends |= 1u << kd->backend;
-		if (kd->aclass == AC_OMCI)
-			p->omci = 1;
 		if (kd->aclass == AC_REBOOT)
 			p->reboot = 1;
 		if (kd->flags & KF_CONFIRM)
@@ -592,6 +590,21 @@ int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
 	return bad ? -1 : 0;
 }
 
+int apply_omci_next_boot(const struct cfg *c, const struct hw *hw, FILE *out)
+{
+	struct omci_argv a;
+	char err[160];
+
+	if (apply_omci_files(c, hw, out))
+		return -1;
+	if (omci_build_argv(c, &a, err, sizeof(err))) {
+		fprintf(out, "  omci_app: %s\n", err);
+		return -1;
+	}
+	fprintf(out, "  omci_app: takes effect at the next boot\n");
+	return 0;
+}
+
 int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to,
 	      const struct hw *hw, FILE *out)
 {
@@ -626,8 +639,10 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		}
 		bad += apply_mgmt(from, to, hw, out) != 0;
 	}
+	/* omci_app's files only: stock never restarts omci_app and reads
+	 * its settings at boot */
 	if (HAS(BK_OMCI))
-		bad += apply_omci(to, hw, out) != 0;
+		bad += apply_omci_next_boot(to, hw, out) != 0;
 	if (HAS(BK_DAEMON))
 		fprintf(out, "  odi daemon picks up the change on its next pass\n");
 	if (HAS(BK_BOOT))
