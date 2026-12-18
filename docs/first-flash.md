@@ -653,7 +653,8 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   (...)`, `daemon: check: the ARP copy RG ACL is there`, `daemon: the ARP
   copy RG ACL was gone; added again`, `daemon: the ARP copy RG ACL is gone
   and could not be added (<n> failed adds)`, `daemon: the LAN port's PVID changed 1 -> 66:
-  pinning br0's MAC there`). A result is noted when it changes; the same
+  pinning br0's MAC there`, `daemon: eth0.2 had left br0; added it back (<n>
+  since boot)`). A result is noted when it changes; the same
   result again at most every 5 minutes, the same action at most every
   minute.
 - Outside fast windows it appends a snapshot to
@@ -711,8 +712,10 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   VLAN ingress and ACL state (`port lan accept=0 igr-filter=1 acl=1`: which
   frames it accepts, 0 being all; whether it drops frames of VLANs it isn't
   a member of; whether its switch ACLs apply); and odi's
-  [management pins](custom-firmware.md#management-pins) (`pin l2 vlan 4009
-  ivl 4009: ok (port=3 flags=0x44 index=...)`, `pin arp rg-acl 12: ok (...)`).
+  [management pins](custom-firmware.md#management-pins) (`pin br0 port
+  eth0.2: ok (flags 0x1103, re-added 0 times)`, `pin hybrid_pptp_portmask:
+  5`, `pin l2 vlan 4009 ivl 4009: ok (port=3 flags=0x44 index=...)`, `pin
+  arp rg-acl 12: ok (...)`).
 - With the fibre in, `odi daemon` runs the [management
   ladder](#the-management-ladder) when management is lost after O5.
 - `<n>` counts boots of the debug image (`/var/config/odi-debug/seq`). The
@@ -994,8 +997,15 @@ time with the owner: it drops their internet.
    time you plugged it.
 5. Watch the ping for 3 minutes (the [management
    ladder](#the-management-ladder) takes about 2). Note when it stopped and
-   when, if ever, it came back. If management stays or comes back, record
-   `new 'odi show pon; odi log | grep ladder'`.
+   when, if ever, it came back. A gap of a second or two a few seconds
+   after O5 is expected: OMCI takes `eth0.2` out of `br0` and `odi daemon`
+   puts it back within a second ([management
+   pins](custom-firmware.md#management-pins)). If management stays or
+   comes back, record `new 'odi show pon; odi show status; odi log | grep
+   "ladder\|br0"'`: the `mgmt pins` line says `br0 port eth0.2 ok
+   (re-added <n> times)`, and `odi log` has `odi daemon: uptime <s> s:
+   eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back`
+   with the time it happened.
 6. Then, whether it stayed or not: unplug the fibre and power-cycle the
    stick (it is not committed, so it comes back on the old firmware), and
    [read the logs](#read-the-logs-after-a-fallback). Send `ping.txt` and
