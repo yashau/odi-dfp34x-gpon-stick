@@ -2,7 +2,10 @@
  * image"): when management is lost after the PON reaches O5, odi daemon
  * tries one change to the LAN side of the switch at a time and logs
  * which one brings it back. Only in a debug build (make DEBUG=1), like
- * dbg.h; the daemon calls it every pass.
+ * dbg.h; the daemon calls it every pass. Off unless <config
+ * dir>/odi-debug/ladder exists: the loss it was made for turned out to
+ * be stock's mib_EthUni.so taking eth0.2 out of br0, which none of its
+ * steps touches, so it is kept only for a loss of another kind.
  *
  * Armed once the PON reached O5 and br0 has received unicast to
  * its own MAC since the daemon started (management worked once). It
@@ -36,8 +39,9 @@
  * throughout: no step and no undo removes them.
  *
  * Every line goes to odi's log, to pon-<n>.log once the O5 capture
- * started it, and, rate-limited, to boot-<n>.log. <config dir>/odi-debug/no-ladder turns it off (a step in place is
- * undone first). */
+ * started it, and, rate-limited, to boot-<n>.log. Without
+ * odi-debug/ladder it says "off" once and does nothing more; removing the
+ * file turns a running ladder off (a step in place is undone first). */
 #ifndef ODI_LADDER_H
 #define ODI_LADDER_H
 

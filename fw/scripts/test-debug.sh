@@ -106,6 +106,10 @@ for d in eth0 eth0.2 br0; do
 done
 echo 00:00:00:01:00:02 > "$T/sys/class/net/eth0.2/address"
 echo 70 > "$T/sys/class/net/eth0.2/statistics/rx_packets"
+# eth0.2 br0's port (PROMISC, 0x100) until it leaves at 255 s (the sleep stub)
+mkdir -p "$T/sys/class/net/br0/brif/eth0.2" "$T/sys/class/net/eth0.2/brport"
+echo 0x1103 > "$T/sys/class/net/eth0.2/flags"
+echo 255 > "$T/delif-at"
 cat > "$P/net/snmp" <<'EOF'
 Ip: Forwarding DefaultTTL InReceives InHdrErrors InAddrErrors ForwDatagrams InUnknownProtos InDiscards InDelivers OutRequests
 Ip: 2 64 34 0 0 0 0 0 34 6
@@ -138,14 +142,32 @@ if [ -f "$T/pon-seq" ]; then
 elif [ "\$now" -ge 250 ]; then
 	echo 5 > "$R/fake/pon_state"
 fi
+# with delif-at: eth0.2 leaves br0 then (stock's mib_EthUni.so at O5)
+if [ -f "$T/delif-at" ] && [ "\$now" -ge "\$(cat "$T/delif-at")" ]; then
+	rm -rf "$T/sys/class/net/br0/brif/eth0.2" "$T/sys/class/net/eth0.2/brport"
+	echo 0x1003 > "$T/sys/class/net/eth0.2/flags"
+fi
 EOF
-# dmesg: a line that looks like trouble, then one more line per call
+# dmesg: a line that looks like trouble, the bridge's line among OMCI's
+# floods, then one more line per call; with dmesg.full, a full kernel
+# ring: only the last 6 lines, the count never moving
 cat > "$T/stub/dmesg" <<EOF
 #!/bin/sh
-echo "[0.5] eth0: link up 1000"
 echo x >> "$T/dmesg.n"
-i=0
-for l in \$(cat "$T/dmesg.n"); do i=\$((i + 1)); echo "[\$i.000000] kernel line \$i"; done
+n=\$(wc -l < "$T/dmesg.n")
+if [ -f "$T/dmesg.full" ]; then
+	i=\$((n - 5))
+	while [ "\$i" -le "\$n" ]; do echo "[\$i.000000] kernel line \$i"; i=\$((i + 1)); done
+	exit 0
+fi
+echo "[0.5] eth0: link up 1000"
+echo "[0.6] br0: port 1(eth0.2) entering disabled state"
+echo "[0.7] wanif[0]: vid=66, pri=0, type=1, service=1, isBinding=0, netIfIdx=0, isRuleCfg=1"
+echo "[0.8] UNI ports: 0 3"
+echo "[0.8]          TagVID: 0x42"
+echo "[0.9] rg: a line from RG that is $(head -c 200 /dev/zero | tr '\0' 'x')"
+i=1
+while [ "\$i" -le "\$n" ]; do echo "[\$i.000000] kernel line \$i"; i=\$((i + 1)); done
 EOF
 printf '#!/bin/sh\necho "ip $*"\n' > "$T/stub/ip"
 cat > "$T/stub/brctl" <<'EOF'
@@ -323,8 +345,11 @@ lacks '^mib pon ' "$F2"
 c=$(grep -c '^mib pon ' "$S2") r=$(grep -c '^rss kB ' "$S2")
 if [ "$c" = "$r" ]; then ok; else bad "port counters in $c regular snapshots, RSS in $r"; fi
 c=$(grep -c '^-- omci devMode:$' "$F2")
-# (+0 to +10 s; the cap comes before +20 s)
-if [ "$c" = 11 ]; then ok; else bad "/proc/omci read $c times, want 11"; fi
+# (every snapshot from +0 to +10 s, as many as the window kept; the cap
+# comes before +20 s)
+want=$nf
+[ "$want" -le 11 ] || want=11
+if [ "$c" = "$want" ]; then ok; else bad "/proc/omci read $c times, want $want"; fi
 has '^devMode: bridge$' "$F2"
 has '^veip: 1$' "$F2"
 lacks '^-- omci wanInfo:$' "$F2"
@@ -333,15 +358,39 @@ for f in snap-2.log snap-2.log.1 fast-2.log link-2.log; do
 	size=$(wc -c < "$D/$f")
 	if [ "$size" -le 8192 ]; then ok; else bad "$f is $size bytes, half the ring 8192"; fi
 done
-# the O5 capture: noted; the whole state at +0, +10 and +30 s, the
-# counters every 1 s for 20 s, into pon-2.log under its own cap
+# the O5 capture: noted; the whole state at +0 s, what changed at +10 and
+# +30 s, the filtered kernel log at +0 and +10 s, the counters every 1 s
+# for 20 s, into pon-2.log under its own cap
 O2=$D/pon-2.log
-has '\] debug.sh: O5: the whole state into pon-2.log now, 10 s and 30 s later, counters every 1 s for 20 s$' "$D/boot-2.log"
+has '\] debug.sh: O5: the whole state into pon-2.log now and what changed 10 s and 30 s later, the kernel log now and 10 s later, counters every 1 s for 20 s$' "$D/boot-2.log"
 has '^== \[250.00\] pon dump +0 s$' "$O2"
 has '^== \[260.00\] pon dump +10 s$' "$O2"
 has '^== \[280.00\] pon dump +30 s$' "$O2"
 c=$(grep -c '^== \[' "$O2")
 if [ "$c" = 3 ]; then ok; else bad "$c pon dumps, want 3"; fi
+# the later two as what changed: eth0.2 out of br0 at 255 s
+c=$(grep -c '^-- changed since the first dump:$' "$O2")
+if [ "$c" = 2 ]; then ok; else bad "$c pon dumps as changes, want 2"; fi
+c=$(grep -c '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$O2")
+if [ "$c" = 1 ]; then ok; else bad "the VLAN table in $c dumps, want the first only"; fi
+has '^- path eth0.2 mac=00:00:00:01:00:02 flags=0x1103 ' "$O2"
+has '^+ path eth0.2 mac=00:00:00:01:00:02 flags=0x1003 ' "$O2"
+c=$(grep -c '^+ path eth0.2 ' "$O2")
+if [ "$c" = 2 ]; then ok; else bad "eth0.2's change in $c dumps, want 2 (+10 and +30 s)"; fi
+lacks '^[-+] vlan ' "$O2"
+# the kernel log at +0 and +10 s: the bridge's lines, not OMCI's floods,
+# each cut at 120 bytes
+c=$(grep -c '^-- kmsg (bridge, eth0, ports, rg; last 12):$' "$O2")
+if [ "$c" = 2 ]; then ok; else bad "kernel log in $c dumps, want 2"; fi
+has '^kmsg \[0.6\] br0: port 1(eth0.2) entering disabled state$' "$O2"
+has '^kmsg \[0.5\] eth0: link up 1000$' "$O2"
+has '^kmsg \[0.9\] rg: a line from RG' "$O2"
+lacks 'wanif\[' "$O2"
+lacks 'UNI ports' "$O2"
+lacks 'TagVID' "$O2"
+lacks 'kernel line' "$O2"
+w=$(awk '/^kmsg / && length($0) > 125 { n++ } END { print n + 0 }' "$O2")
+if [ "$w" = 0 ]; then ok; else bad "$w kernel log lines over 120 bytes"; fi
 has '^pon O5 operation ' "$O2"
 has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$O2"
 has '^port lan accept=0 igr-filter=1 acl=1$' "$O2"
@@ -359,8 +408,8 @@ has '^mib cpu inU=' "$O2"
 has '^-- brctl showmacs br0:$' "$O2"
 has '^path br0 mac=02:aa:bb:cc:dd:01 flags=0x1003 ' "$O2"
 has '^arp 192.168.1.2 ' "$O2"
-has '^\[250.00\] +0 eth0.2 rx=70 tx=5 br0 rx=5 tx=5 lan in=6 out=24 drop=26 tpD=11 cpu in=[0-9]* out=[0-9]* icmp echo=0 reply=0$' "$O2"
-has '^\[270.00\] +20 eth0.2 ' "$O2"
+has '^\[250.00\] +0 eth0.2 rx=70 tx=5 br0 rx=5 tx=5 lan in=6 out=24 drop=26 tpD=11 cpu in=[0-9]* out=[0-9]* icmp echo=0 reply=0 br0 ports=1 eth0.2 brport=yes promisc=yes$' "$O2"
+has '^\[270.00\] +20 eth0.2 .* br0 ports=0 eth0.2 brport=no promisc=no$' "$O2"
 lacks '^\[271.00\] +21 ' "$O2"
 c=$(grep -c '^\[[0-9.]*\] +[0-9]* eth0.2 ' "$O2")
 if [ "$c" = 21 ]; then ok; else bad "$c counter lines, want 21"; fi
@@ -426,8 +475,18 @@ absent "$T/run/debug-pending"
 boot
 init
 printf '20 2\n25 3\n120 1\n' > "$T/pon-seq"
+# and the kernel's ring full (its line count never moves)
+: > "$T/dmesg.full"
 if DEBUG_END=200 timeout 300 sh "$DBG" snap; then ok; else bad "snap (boot 4) failed"; fi
-rm -f "$T/pon-seq"
+rm -f "$T/pon-seq" "$T/dmesg.full"
+# a full kernel ring: each new line still logged, once
+cat "$D/snap-4.log.1" "$D/snap-4.log" "$D/fast-4.log.1" "$D/fast-4.log" 2> /dev/null |
+	sed -n 's/^kmsg \(\[[0-9]*\.000000\] kernel line [0-9]*\)$/\1/p' > "$T/kmsg-4"
+c=$(sort -u "$T/kmsg-4" | wc -l) d=$(sort "$T/kmsg-4" | uniq -d | wc -l)
+if [ "$c" -ge 20 ] && [ "$d" = 0 ]; then ok; else
+	bad "a full kernel ring: $c kernel lines logged (want 20 or more), $d of them twice"
+fi
+lacks 'ring wrapped' "$D/snap-4.log"
 B4=$D/boot-4.log
 has '\] pon: O1 -> O2: ' "$B4"
 has '\] pon: O2 -> O3: ' "$B4"
