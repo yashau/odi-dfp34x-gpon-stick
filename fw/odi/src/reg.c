@@ -579,7 +579,7 @@ const struct key reg_keys[] = {
 	E("log.level", AC_LIVE, BK_DAEMON, 0, en_log_level, "\"info\"",
 	  "the least severe level sent to log.targets (the ring keeps all)"),
 	S("log.hostname", AC_LIVE, BK_DAEMON, 0, 63, chk_hostname_or_empty, "\"\"",
-	  "HOSTNAME in remote syslog; empty = identity.gpon_sn, else \"odi\""),
+	  "HOSTNAME in remote syslog; empty = \"odi\""),
 
 	L("ntp.servers", AC_LIVE, BK_DAEMON, 0, 0, 4, 80, chk_host_port, "[]",
 	  "SNTP servers, host[:port], tried in turn; empty = no NTP"),

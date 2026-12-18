@@ -80,6 +80,9 @@ P_syslog=$(port syslog) P_trap=$(port trap) P_free=$(port free)
 boot_clock
 printf '<3>[    1.500000] eth0: link down\n<6>odi init: done, 0 failures\n' >"$T/run/proc-kmsg"
 cat >"$T/cfg/odi.toml" <<EOF
+[identity]
+gpon_sn = "ABCD12345678"
+
 [management]
 dns = ["127.0.0.1:$P_dns", "192.0.2.53"]
 
@@ -182,7 +185,14 @@ run 1 set log.targets 'bad host'
 run 0 unset log.ring_kb
 run 0 unset log.level
 run 0 unset log.format
+# log.hostname empty: "odi", never the GPON serial
+run 0 unset log.hostname
 run 0 config apply
+sleep 0.5
+devlog '<30>x[3]: default-host'
+wait_for 'default-host' "$S"
+hasE '^<30>1 20[^ ]+Z odi x 3 - - default-host$' "$S"
+lacks 'ABCD12345678' "$S"
 stop_daemon
 has 'odi daemon: stopped' "$T/dout"
 if [ -e "$T/run/dev-log" ]; then bad "dev-log left behind"; else ok; fi

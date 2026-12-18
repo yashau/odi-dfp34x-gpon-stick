@@ -129,8 +129,7 @@ void logd_config(struct logd *l, const struct cfg *c)
 	}
 	l->fmt = enum_index(en_log_format, cfg_str(c, K("log.format")));
 	l->level = enum_index(en_log_level, cfg_str(c, K("log.level")));
-	if (!*hn)
-		hn = cfg_str(c, K("identity.gpon_sn"));
+	/* never the GPON serial: it would go to every collector */
 	snprintf(l->host, sizeof(l->host), "%s", *hn ? hn : "odi");
 	n = cfg_list_n(c, K("log.targets"));
 	memset(nt, 0, sizeof(nt));

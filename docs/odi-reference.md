@@ -201,7 +201,7 @@ Defaults are TOML values, as in `odi.toml`.
 | `log.targets` | list | 0 to 4 items of up to 80 bytes | `[]` | live | remote syslog over UDP: host[:port], port 514 if not given |
 | `log.format` | enum | `rfc5424`, `rfc3164` | `"rfc5424"` | live | remote syslog format |
 | `log.level` | enum | `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug` | `"info"` | live | the least severe level sent to log.targets (the ring keeps all) |
-| `log.hostname` | string | up to 63 bytes | `""` | live | HOSTNAME in remote syslog; empty = identity.gpon_sn, else "odi" |
+| `log.hostname` | string | up to 63 bytes | `""` | live | HOSTNAME in remote syslog; empty = "odi" |
 
 ### [ntp]
 

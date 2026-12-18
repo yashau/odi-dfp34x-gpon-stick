@@ -1087,13 +1087,13 @@ synced, UTC.
 not given; a host name goes through [DNS](#dns)). `log.format` is `rfc5424`
 (the default; RFC 5424 over UDP as RFC 5426 has it) or `rfc3164`. `log.level`
 is the least severe level sent (default `info`; the ring keeps everything).
-`log.hostname` is the HOSTNAME field (default: `identity.gpon_sn`, else
-`odi`). All are live.
+`log.hostname` is the HOSTNAME field (default `odi`; never the GPON
+serial, which would reach every collector). All are live.
 
 ```
-<29>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gpon [gpon@1187710599 state="O2" prev="O5"] PON state O5 operation -> O2 standby
-<3>1 - ODI01234567 kernel - - [timeQuality tzKnown="1" isSynced="0"][meta sysUpTime="150"] eth0: link down
-<29>Dec 16 10:00:00 ODI01234567 odi[412]: PON state O5 operation -> O2 standby [gpon@1187710599 state="O2" prev="O5"]
+<29>1 2026-12-16T10:00:00.004211Z odi odi 412 gpon [gpon@1187710599 state="O2" prev="O5"] PON state O5 operation -> O2 standby
+<3>1 - odi kernel - - [timeQuality tzKnown="1" isSynced="0"][meta sysUpTime="150"] eth0: link down
+<29>Dec 16 10:00:00 odi odi[412]: PON state O5 operation -> O2 standby [gpon@1187710599 state="O2" prev="O5"]
 ```
 
 - **Before the first sync** an RFC 5424 line has the nil TIMESTAMP `-` and
@@ -1311,7 +1311,7 @@ ring_kb = 16               # the log ring in RAM: 4, 8, 16, 32 or 64 KiB
 targets = []               # remote syslog over UDP: host[:port], 514 if not given
 format = "rfc5424"         # rfc5424|rfc3164
 level = "info"             # the least severe level sent
-hostname = ""              # HOSTNAME; empty = identity.gpon_sn, else "odi"
+hostname = ""              # HOSTNAME; empty = "odi"
 
 [ntp]                      # live; odi daemon
 servers = []               # host[:port]; empty = no NTP
@@ -1553,7 +1553,7 @@ facility daemon, severity crit for a failure, err for an alarm, notice for
 a recovery) through `odi_log`: in the log ring and sent to `log.targets`,
 with the event's name as MSGID, `<name>@1187710599` as SD-ID and its data
 as SD parameters,
-e.g. `<26>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gponDown
+e.g. `<26>1 2026-12-16T10:00:00.004211Z odi odi 412 gponDown
 [gponDown@1187710599 state="1" since="0"] GPON down: the ONU is in O1, not O5`.
 
 **Todo**: a trial boot the [trial guard](#the-trial-guard) rolls back reboots
@@ -1589,7 +1589,8 @@ the daemon's uptime, `sysContact`, `sysName`, `sysLocation`) and
 
 Requests are answered from the snapshot the daemon takes every pass, so a
 walk costs no hardware access except the two octet counters, read when
-asked; a value that couldn't be read has no instance (GetNext skips it).
+asked. `odiGponSerial` hands the GPON serial to anyone with the community;
+`sysName` and the metrics labels never carry it; a value that couldn't be read has no instance (GetNext skips it).
 The committed bank comes from the U-Boot environment, mapped for the read
 at start and every 5 minutes and unmapped again. The parser is strict:
 definite lengths of at most 2 bytes, integers that fit their type, OIDs of
