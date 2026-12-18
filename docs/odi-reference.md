@@ -20,7 +20,7 @@ odi show counters [lan|pon] [--all] [--clear]
 odi set <key> <value>...      change the pending config
 odi unset <key>               back to the default
 odi config diff [applied|startup]
-odi config apply [--confirm <time>] [--yes]
+odi config apply [--confirm <time>]
 odi config confirm | rollback | save
 odi config show [pending|applied|startup] [--all] [--reveal]
 odi config keys
@@ -44,9 +44,8 @@ odi clock save                (at shutdown: the fake-hwclock)
 **Applies** says what a change takes:
 
 - `live`: applied to the running stick at once;
-- `omci-restart`: `omci_app` restarts, which drops the PON session (`apply` asks,
-  or takes `--yes`);
-- `reboot`: written to the startup config, used from the next boot;
+- `reboot`: written to the startup config (and `omci_app`'s files), used from the
+  next boot; `odi show status` and `odi config diff` list it until then;
 - `+ confirm`: the change could cut off management, so it needs
   `odi config apply --confirm <time>` and rolls back unless confirmed.
 
@@ -57,16 +56,16 @@ Defaults are TOML values, as in `odi.toml`.
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `identity.gpon_sn` | string | up to 12 bytes | `""` | omci-restart | GPON serial (GPON_SN), omci_app -s |
-| `identity.ploam_password` | string | up to 36 bytes | `""` | omci-restart | PLOAM password (GPON_PLOAM_PASSWD), omci_app -p (secret) |
-| `identity.loid` | string | up to 24 bytes | `""` | omci-restart | LOID, omci_app -l |
-| `identity.loid_password` | string | up to 12 bytes | `""` | omci-restart | LOID password, omci_app -w (secret) |
-| `identity.vendor_id` | string | up to 4 bytes | `""` | omci-restart | PON_VENDOR_ID; empty = the first 4 characters of gpon_sn |
-| `identity.hw_serial` | string | up to 32 bytes | `""` | omci-restart | HW_SERIAL_NO |
-| `identity.onu_model` | string | up to 63 bytes | `"IGD"` | omci-restart | GPON_ONU_MODEL (stock default IGD) |
-| `identity.hw_version` | string | up to 31 bytes | `"RTL960x"` | omci-restart | HW_HWVER (stock default RTL960x) |
-| `identity.vendor_product_code` | integer | 0 to 65535 | `15` | omci-restart | OMCI_VENDOR_PRODUCT_CODE (stock default 15) |
-| `identity.manufacturer` | string | up to 63 bytes | `"Realtek"` | omci-restart | HW_CWMP_MANUFACTURER (stock default Realtek) |
+| `identity.gpon_sn` | string | up to 12 bytes | `""` | reboot | GPON serial (GPON_SN), omci_app -s |
+| `identity.ploam_password` | string | up to 36 bytes | `""` | reboot | PLOAM password (GPON_PLOAM_PASSWD), omci_app -p (secret) |
+| `identity.loid` | string | up to 24 bytes | `""` | reboot | LOID, omci_app -l |
+| `identity.loid_password` | string | up to 12 bytes | `""` | reboot | LOID password, omci_app -w (secret) |
+| `identity.vendor_id` | string | up to 4 bytes | `""` | reboot | PON_VENDOR_ID; empty = the first 4 characters of gpon_sn |
+| `identity.hw_serial` | string | up to 32 bytes | `""` | reboot | HW_SERIAL_NO |
+| `identity.onu_model` | string | up to 63 bytes | `"IGD"` | reboot | GPON_ONU_MODEL (stock default IGD) |
+| `identity.hw_version` | string | up to 31 bytes | `"RTL960x"` | reboot | HW_HWVER (stock default RTL960x) |
+| `identity.vendor_product_code` | integer | 0 to 65535 | `15` | reboot | OMCI_VENDOR_PRODUCT_CODE (stock default 15) |
+| `identity.manufacturer` | string | up to 63 bytes | `"Realtek"` | reboot | HW_CWMP_MANUFACTURER (stock default Realtek) |
 | `identity.mac` | string | up to 17 bytes | `"auto"` | reboot + confirm | ELAN_MAC_ADDR; "auto" = the stick's own. Change with mac_key, under --confirm |
 | `identity.mac_key` | string | up to 64 bytes | `"auto"` | reboot + confirm | MAC_KEY matching identity.mac; omci_app stops if it does not (secret) |
 
@@ -74,37 +73,37 @@ Defaults are TOML values, as in `odi.toml`.
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `omci.olt_mode` | enum | `generic`, `huawei`, `zte`, `custom` | `"generic"` | omci-restart | OMCI_OLT_MODE: software version and OMCC tables |
-| `omci.sw_version` | list | 2 items of up to 14 bytes | `["", ""]` | omci-restart | OMCI_SW_VER1/2; empty = from olt_mode |
-| `omci.omcc_version` | integer | 0 to 255 | `0` | omci-restart | OMCC_VER; 0 = from olt_mode |
-| `omci.tm_option` | integer | 0 to 2 | `2` | omci-restart | OMCI_TM_OPT |
-| `omci.veip_slot` | integer | 0 to 255 | `255` | omci-restart | omci_app -slot_veip (OMCI_VEIP_SLOT_ID, stock default 255) |
-| `omci.mac_filter_mc` | bool | `true`, `false` | `false` | omci-restart | omci_app -pon_mac_filter_mc |
-| `omci.log` | enum | `off`, `raw`, `parsed`, `both`, `time`, `console` | `"off"` | omci-restart | omci_app -f |
-| `omci.log_mask` | string | up to 10 bytes | `"0"` | omci-restart | omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted |
-| `omci.debug` | enum | `off`, `err`, `warn`, `info`, `dbg` | `"err"` | omci-restart | omci_app -d (stock OMCI_DBGLVL 0 = err) |
-| `omci.wan_qos_queues` | integer | 1 to 8 | `1` | omci-restart | OMCI_WAN_QOS_QUEUE_NUM: queues per T-CONT (stock default 1) |
-| `omci.port_remapping` | string | up to 11 bytes | `"00,01,00,00"` | omci-restart | PORT_REMAPPING: UNI port remapping, four hex bytes (stock default) |
-| `omci.fake_ok` | integer | 0 to 65535 | `1` | omci-restart | OMCI_FAKE_OK (stock default 1; effect unverified) |
-| `omci.feature_options` | list | 0 to 16 items of up to 21 bytes | `["bdp:00000080=3", "me:00100000=c"]` | omci-restart | omci_custom_opt.conf: <bdp\|rdp\|mc\|me>:<feature>=<option> (stock: these two) |
-| `omci.mib_cfg` | list | 0 to 32 items of up to 160 bytes | `[]` | omci-restart | lines appended to the image's omci_mib.cfg |
+| `omci.olt_mode` | enum | `generic`, `huawei`, `zte`, `custom` | `"generic"` | reboot | OMCI_OLT_MODE: software version and OMCC tables |
+| `omci.sw_version` | list | 2 items of up to 14 bytes | `["", ""]` | reboot | OMCI_SW_VER1/2; empty = from olt_mode |
+| `omci.omcc_version` | integer | 0 to 255 | `0` | reboot | OMCC_VER; 0 = from olt_mode |
+| `omci.tm_option` | integer | 0 to 2 | `2` | reboot | OMCI_TM_OPT |
+| `omci.veip_slot` | integer | 0 to 255 | `255` | reboot | omci_app -slot_veip (OMCI_VEIP_SLOT_ID, stock default 255) |
+| `omci.mac_filter_mc` | bool | `true`, `false` | `false` | reboot | omci_app -pon_mac_filter_mc |
+| `omci.log` | enum | `off`, `raw`, `parsed`, `both`, `time`, `console` | `"off"` | reboot | omci_app -f |
+| `omci.log_mask` | string | up to 10 bytes | `"0"` | reboot | omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted |
+| `omci.debug` | enum | `off`, `err`, `warn`, `info`, `dbg` | `"err"` | reboot | omci_app -d (stock OMCI_DBGLVL 0 = err) |
+| `omci.wan_qos_queues` | integer | 1 to 8 | `1` | reboot | OMCI_WAN_QOS_QUEUE_NUM: queues per T-CONT (stock default 1) |
+| `omci.port_remapping` | string | up to 11 bytes | `"00,01,00,00"` | reboot | PORT_REMAPPING: UNI port remapping, four hex bytes (stock default) |
+| `omci.fake_ok` | integer | 0 to 65535 | `1` | reboot | OMCI_FAKE_OK (stock default 1; effect unverified) |
+| `omci.feature_options` | list | 0 to 16 items of up to 21 bytes | `["bdp:00000080=3", "me:00100000=c"]` | reboot | omci_custom_opt.conf: <bdp\|rdp\|mc\|me>:<feature>=<option> (stock: these two) |
+| `omci.mib_cfg` | list | 0 to 32 items of up to 160 bytes | `[]` | reboot | lines appended to the image's omci_mib.cfg |
 
 ### [omci.custom]
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `omci.custom.bdp` | integer | 0 to 4294967295 | `136` | omci-restart | omci_app -cb |
-| `omci.custom.rdp` | integer | 0 to 4294967295 | `0` | omci-restart | omci_app -cr |
-| `omci.custom.mcast` | integer | 0 to 4294967295 | `0` | omci-restart | omci_app -cmc |
-| `omci.custom.me` | integer | 0 to 4294967295 | `36928` | omci-restart | omci_app -cme |
+| `omci.custom.bdp` | integer | 0 to 4294967295 | `136` | reboot | omci_app -cb |
+| `omci.custom.rdp` | integer | 0 to 4294967295 | `0` | reboot | omci_app -cr |
+| `omci.custom.mcast` | integer | 0 to 4294967295 | `0` | reboot | omci_app -cmc |
+| `omci.custom.me` | integer | 0 to 4294967295 | `36928` | reboot | omci_app -cme |
 
 ### [vlan]
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `vlan.mode` | enum | `auto`, `pvid` | `"auto"` | omci-restart | auto: the OLT's VLAN rules as given, the router tags what they expect; pvid: untagged router, single-VLAN service only (2IY3: the OLT's VLAN translation off) |
-| `vlan.vid` | integer | 0 to 4094 | `0` | omci-restart | vlan.mode = pvid: the PON-side VID, never the LAN-side one the OLT translates |
-| `vlan.priority` | integer | 0 to 7 | `0` | omci-restart | 802.1p priority for vlan.mode = pvid |
+| `vlan.mode` | enum | `auto`, `pvid` | `"auto"` | reboot | auto: the OLT's VLAN rules as given, the router tags what they expect; pvid: untagged router, single-VLAN service only (2IY3: the OLT's VLAN translation off) |
+| `vlan.vid` | integer | 0 to 4094 | `0` | reboot | vlan.mode = pvid: the PON-side VID, never the LAN-side one the OLT translates |
+| `vlan.priority` | integer | 0 to 7 | `0` | reboot | 802.1p priority for vlan.mode = pvid |
 
 ### [host]
 

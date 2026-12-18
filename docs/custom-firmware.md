@@ -514,7 +514,7 @@ In order:
    plus the `omci.mib_cfg` lines, only if they differ (the stock copy
    rewrites JFFS2 on every boot), and keep a copy whose `DEBUG_MODE` is
    non-zero, as `runomci.sh` does (`config apply` of an omci key rewrites
-   them the same way before it restarts `omci_app`); then
+   them the same way, for the next boot); then
    start `omci_app` with arguments rendered from the config (`-t bridge`
    always; `-m disable` unless TR-069 over OMCI is wanted). Then stock
    `startup`'s fixed writes, in its order: the PON LED spec (decision 29),
@@ -1435,7 +1435,7 @@ odi log [-f] [-n <lines>]           # the log ring
 odi set <key> <value>...            # edit pending; several values for a list
 odi unset <key>                     # back to the default, in pending
 odi config diff [applied|startup]   # what pending (or applied) changes
-odi config apply [--confirm <time>] [--yes]
+odi config apply [--confirm <time>]
 odi config confirm                  # keep what the last apply --confirm did
 odi config rollback                 # undo the last apply --confirm now
 odi config save                     # applied -> startup (odi.toml)
@@ -1469,9 +1469,10 @@ secrets masked. `optics` decodes the SFF-8472 words; see the
 through RTDRV is tagged `[unverified]` until its layout is proven.
 
 `config apply` takes pending to applied. Live keys go to the hardware
-directly, omci keys restart `omci_app` (which drops the PON session, so it
-asks, or takes `--yes`), reboot keys are written to the startup config and
-listed as needing a reboot.
+directly. Reboot keys, the omci, identity and vlan keys among them, are
+written to the startup config (and `omci_app`'s files) and listed as needing
+a reboot, as stock reads them at boot and never restarts `omci_app`. A
+rollback also puts back the list of keys waiting for a reboot.
 
 `apply --confirm <time>` (30s to 24h; `s`, `m`, `h` suffixes) saves the
 applied config, and the startup config if reboot keys change, as the rollback
@@ -2002,7 +2003,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | `sfpapp` isn't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `rtk_port_adminEnable_set(0, 0)` takes the SFP host link down as the host sees it | [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `omci_app` reaches O5 without `rtk_tr142.ko` and with `-m disable` | on a test boot: `diag gpon get onu-state` |
-| TX too long and TX mismatch, raised when a `config apply` restarts `omci_app` in O5, are real bursts out of their grant or only a state the driver keeps until the PON is deactivated ([Events](#events)) | `diag gpon get alarm-status` and `diag gpon get rogue-sd-cnt` (are the counts still climbing?) before and after such an apply; the same after a clean boot with that config |
+| TX too long and TX mismatch, raised when `omci_app` restarts in O5, are real bursts out of their grant or only a state the driver keeps until the PON is deactivated ([Events](#events)) | `diag gpon get alarm-status` and `diag gpon get rogue-sd-cnt` (are the counts still climbing?) before and after such an apply; the same after a clean boot with that config |
 | What `omci_app` runs through `flash` | `flash` replaced by a logging wrapper on a test image, then a full OMCI provisioning |
 | `/proc/power_flag` and `port_range_used_by_ps` semantics | `cat /proc/power_flag /proc/rg/port_range_used_by_ps` |
 | `/proc/rg` rate-limit knobs | `ls /proc/rg; cat /proc/rg/<name>` for the BC/unknown-DA/unlearned-SA entries |
@@ -2127,8 +2128,8 @@ deviceInfo 0x160. What only a stick shows:
 
 ### OMCI options
 
-On the custom firmware, with the PON in O5. Each step restarts `omci_app`,
-which drops the PON session for a few seconds: ask the owner first.
+On the custom firmware, with the PON in O5. Each step applies at a reboot,
+which drops the PON session: ask the owner first.
 
 1. `odi show omci` lists the feature options, the `omci_mib.cfg` line count
    and the flash answers; `flash all` prints the same `PORT_REMAPPING`,
@@ -2138,8 +2139,9 @@ which drops the PON session for a few seconds: ask the owner first.
    shows `me_00100000` loaded, as on stock.
 3. `odi set omci.mib_cfg '! 277 65280 0x01 0x0ccc 0x0ccc 0x0000 0x0000
    0x8000000f 0x8000 0x01 0x0000 0x00000000 0x0000 0x0000 0x0 0x00ff 0x09
-   0x00'` (the first line of the stock file), `odi config apply --yes`: the
-   line is at the end of `/var/config/omci_mib.cfg`, the PON returns to O5,
+   0x00'` (the first line of the stock file), `odi config apply`: the
+   line is at the end of `/var/config/omci_mib.cfg`; after a reboot the PON
+   reaches O5
    and the kernel log has no `fail to parse mib cfg`. `odi unset
    omci.mib_cfg` and apply again.
 4. **`omci.fake_ok` is unverified**: with the OMCI log on (`omci.log =
