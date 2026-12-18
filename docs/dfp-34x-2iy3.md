@@ -3,8 +3,10 @@
 The 2IY3 is the DFP-34X variant currently sold, labelled `XPON ONU STICK`,
 `1.25/2.5G`. It runs a newer home-gateway style firmware than the 2C3 the rest
 of this guide was written on, ships in **router** mode and has **no SSH
-server**. This page covers what differs and how to set it up; everything else in
-the main guide applies.
+server**. This page covers the 2IY3 on its stock firmware (the stock base
+yMod is built on): what differs and how to set it up. Everything else in
+[stock-firmware.md](stock-firmware.md) applies. To replace the firmware with
+yMod, see the [README](../README.md).
 
 | | |
 |---|---|
@@ -68,7 +70,7 @@ All of it is `flash set` from the shell, then `mib commit`, a few seconds'
 wait and a reboot. Values are placeholders; take them from the ONT label.
 
 ```sh
-# identity (see the main guide)
+# identity (see stock-firmware.md)
 flash set GPON_SN HWTCxxxxxxxx
 flash set PON_VENDOR_ID HWTC
 flash set HW_SERIAL_NO 48575443xxxxxxxx
@@ -97,7 +99,7 @@ The router runs its WAN client untagged on the SFP port. The stick answers on
 its management IP untagged as well.
 
 For a Calix AXOS OLT, see the untested notes in
-[calix-axos.md](calix-axos.md#dfp-34x-2iy3-untested).
+[calix-axos.md](calix-axos.md#dfp-34x-2iy3).
 
 ### Why bridge mode
 

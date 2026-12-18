@@ -20,12 +20,12 @@ flash set GPON_PLOAM_PASSWD 00000000000000000000
 mib commit
 ```
 
-Set bridge mode as in the main guide (`flash set DEVICE_TYPE 0`); the OLT's
+Set bridge mode as in [stock-firmware.md](stock-firmware.md#bridge-mode) (`flash set DEVICE_TYPE 0`); the OLT's
 service only reaches the SFP side in bridge mode.
 
 An all-zero PLOAM password was accepted. Calix's OUI is `F8:85:F9` if you want
-to set `OUI` for consistency; leave `ELAN_MAC_ADDR` / `MAC_KEY` alone (see the
-main guide).
+to set `OUI` for consistency; leave `ELAN_MAC_ADDR` / `MAC_KEY` alone (see
+[stock-firmware.md](stock-firmware.md#2-clone-the-ont-identity)).
 
 The OLT also creates a proprietary ME (class 65313) that this firmware doesn't
 know. `OMCI_FAKE_OK=1` makes the stick acknowledge it; that was left enabled.
@@ -70,7 +70,8 @@ diag storm-control set unknown-unicast port 0 state disable
 ```
 
 The OLT re-applies the rate limiter on every boot and can re-provision at any
-time, so this needs the boot hook from the main guide and a script that keeps
+time, so this needs the boot hook from
+[stock-firmware.md](stock-firmware.md#4-persistent-boot-script) and a script that keeps
 checking: [examples/calix-axos-rc.local](../examples/calix-axos-rc.local)
 checks every 10 seconds.
 
@@ -141,13 +142,14 @@ reboot
 upstream. On the router, run the WAN client (PPPoE, DHCP, ...) directly on the
 interface facing the stick, with no VLAN interface.
 
-### odi (2IY3)
+### yMod (2IY3)
 
 - `vlan.mode = "auto"`: the OLT's rules as given; the router tags VLAN 10.
 - `vlan.mode = "pvid"`, `vlan.vid = 66`: untagged router, as on the 2C3.
   `vid` is the PON-side VID (66), never 10. On the 2IY3 this needs the ME 171
   attach patch, which turns off the OLT's VLAN translation for the port
-  ([custom-firmware.md](custom-firmware.md#the-lan-ports-vlan)).
+  ([odi-toml.md](odi-toml.md#vlan); design in
+  [custom-firmware.md](custom-firmware.md#the-lan-ports-vlan)).
 
 ## DFP-34X-2IY3
 
@@ -156,7 +158,7 @@ What carries over from the 2C3, and what the 2IY3 on a Huawei OLT showed:
 - `DEVICE_TYPE 0` (bridge), as on any OLT.
 - VLAN: stock manual PVID has no effect here: the 2IY3 attaches the OLT's
   ME 171, and its rules then ignore the manual setting. On stock the router
-  tags VLAN 10; on odi see [above](#odi-2iy3).
+  tags VLAN 10; on yMod see [above](#ymod-2iy3).
 - `OMCI_FAKE_OK=1` is already the 2IY3 default.
 
 **Stock firmware loses management in bridge mode.** On a Calix line (2026-12-18),
@@ -178,7 +180,7 @@ The cause, from the stock binaries (static analysis, not yet proven on a stick):
 - The 2C3 keeps unicast because its `pf_rtk` pins br0's MAC with a static L2
   entry. Its broadcasts are dropped all the same (above).
 
-`odi` does two things about it:
+yMod does two things about it:
 
 - **The management trap.** An RG ACL sends frames from the LAN port to br0's
   MAC to the CPU, whatever the VLAN or the meter. `odi init` adds it, and
@@ -187,7 +189,7 @@ The cause, from the stock binaries (static analysis, not yet proven on a stick):
 - **`switch.enforce_storm_control = true`.** It re-asserts the configured
   storm control every 10 s when OMCI changes a port's enable, its meter
   index, or the meter's rate (the 0-kbps meter). That lets the router's
-  broadcasts through again: PPPoE PADI, DHCP and ARP. On `odi` it does the
+  broadcasts through again: PPPoE PADI, DHCP and ARP. On yMod it does the
   job of the
   [examples/calix-axos-2iy3-rc.local](../examples/calix-axos-2iy3-rc.local)
   watchdog.

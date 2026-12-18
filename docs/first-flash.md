@@ -1,6 +1,7 @@
-# First flash of the custom firmware (2IY3)
+# First flash of yMod (2IY3)
 
-A runbook for putting the custom firmware ([custom-firmware.md](custom-firmware.md))
+A runbook for putting yMod ([README](../README.md), design in
+[custom-firmware.md](custom-firmware.md))
 on a DFP-34X-2IY3 for the first time, testing it, and keeping it or going
 back. It is written for someone with the stick, this repository and no other
 context. Work through it in order; each step says what you should see. When
@@ -457,7 +458,7 @@ output to a file (names in brackets). Mask identities before sending.
    LAN side. With `vlan.mode = "auto"` the router tags that VLAN. For an
    untagged router on a single-VLAN service, set `vlan.mode = "pvid"` and
    `vlan.vid` to the PON-side VID the line names (`-> PON 66`), never the
-   LAN-side one ([custom-firmware.md](custom-firmware.md#the-lan-ports-vlan)).
+   LAN-side one ([odi-toml.md](odi-toml.md#vlan)).
 
    **The PON must reach O5.** It is the check that `odi init` clears the
    laser's TX-disable and TX-power pins as stock does (decision 17). If
@@ -517,7 +518,7 @@ Expected: `committed: bank N boots from now on` and then `trial       no
 (bank N is committed)`. From now on the old firmware stays in the other bank
 untouched, and later images go in with `odi system firmware install
 --manifest <rootfs.bin.manifest>`
-([custom-firmware.md, Firmware upgrade](custom-firmware.md#firmware-upgrade)),
+([odi-cli.md, system firmware](odi-cli.md#system-firmware)),
 not with `tools/flash-inactive-bank.sh`.
 
 If the owner agrees to one more reboot, check that it comes back on the same
