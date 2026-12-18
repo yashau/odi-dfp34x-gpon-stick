@@ -1432,7 +1432,7 @@ odi show [status|system|identity|pon|optics|omci|time]
 odi show counters [lan|pon] [--all] [--clear]
 odi show dns [<name>]               # the resolvers; resolve a name once
 odi log [-f] [-n <lines>]           # the log ring
-odi set <key> <value>...            # edit pending; several values for a list
+odi set <key> <value>...            # edit pending; several values for a list; values are literal (-15), an optional -- is dropped
 odi unset <key>                     # back to the default, in pending
 odi config diff [applied|startup]   # what pending (or applied) changes
 odi config apply [--confirm <time>] [--yes]

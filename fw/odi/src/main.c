@@ -45,7 +45,7 @@ static const char usage_text[] =
     "  odi show dns [<name>]         resolvers; resolve a name once\n"
     "  odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n"
     "  odi show counters [lan|pon] [--all] [--clear]\n"
-    "  odi set <key> <value>...      change the pending config\n"
+    "  odi set <key> <value>...      change the pending config (values literal: -15)\n"
     "  odi unset <key>               back to the default\n"
     "  odi config diff [applied|startup]\n"
     "  odi config apply [--confirm <time>] [--yes]\n"
@@ -78,6 +78,18 @@ static int cmd_set(int argc, char **argv, int unset)
 	char e[256], v[256];
 	int have, k;
 
+	/* There are no options: every word after the key is a value, a
+	 * leading - too (-15). A "--" before or after the key is dropped,
+	 * for scripts that add one by habit. */
+	if (argc > 0 && !strcmp(argv[0], "--")) {
+		argc--;
+		argv++;
+	}
+	if (argc > 1 && !strcmp(argv[1], "--")) {
+		argv[1] = argv[0];
+		argc--;
+		argv++;
+	}
 	if (argc < (unset ? 1 : 2) || (unset && argc != 1))
 		return usage();
 	if ((k = reg_find(argv[0])) < 0)

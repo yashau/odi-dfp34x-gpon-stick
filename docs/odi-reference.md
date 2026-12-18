@@ -17,7 +17,7 @@ odi show [status|system|identity|pon|optics|omci|time]
 odi show dns [<name>]         resolvers; resolve a name once
 odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)
 odi show counters [lan|pon] [--all] [--clear]
-odi set <key> <value>...      change the pending config
+odi set <key> <value>...      change the pending config (values literal: -15)
 odi unset <key>               back to the default
 odi config diff [applied|startup]
 odi config apply [--confirm <time>] [--yes]

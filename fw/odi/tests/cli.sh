@@ -45,6 +45,17 @@ has 'pending; omci-restart' "$T/out"
 run 1 set identity.gpon_sn bad
 run 1 set no.such.key 1
 has 'unknown key' "$T/out"
+# a value is taken literally, a leading - too; -- may come first
+run 0 set snmp.rx_power_low -15
+has 'snmp.rx_power_low = "-15"' "$T/out"
+run 0 set snmp.rx_power_low -- -16
+has 'snmp.rx_power_low = "-16"' "$T/out"
+run 0 set -- snmp.rx_power_low -17
+has 'snmp.rx_power_low = "-17"' "$T/out"
+run 0 set snmp.trap_receivers -- 192.0.2.1 192.0.2.2
+has 'snmp.trap_receivers = \["192.0.2.1", "192.0.2.2"\]' "$T/out"
+run 0 unset -- snmp.rx_power_low
+run 0 unset snmp.trap_receivers
 run 0 config diff
 has 'identity.gpon_sn *"" -> "ABCD12345678"' "$T/out"
 run 1 config apply
