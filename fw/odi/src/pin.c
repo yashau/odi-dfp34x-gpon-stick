@@ -1,6 +1,7 @@
 /* The management pins; see pin.h. */
 #include "pin.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -385,7 +386,13 @@ void pin_port_status(const struct hw_ro *h, FILE *out)
 	if (!port_flags(h->read_file, h->ctx, &fl))
 		fprintf(out, " flags=0x%lx", fl);
 	fprintf(out, ", re-added %d times)\n", pin_port_readds());
+	/* omci_app's mib_EthUni.so echoes the mask there and ignores the
+	 * result; the 2IY3's kernel RG has no such entry (absent) */
 	n = h->read_file(h->ctx, "/proc/rg/hybrid_pptp_portmask", b, sizeof(b) - 1);
+	if (n == -ENOENT) {
+		fprintf(out, "pin hybrid_pptp_portmask: absent\n");
+		return;
+	}
 	if (n < 0) {
 		fprintf(out, "pin hybrid_pptp_portmask: unreadable (%s)\n", strerror((int)-n));
 		return;
