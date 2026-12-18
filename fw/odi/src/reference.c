@@ -52,10 +52,8 @@ int odi_reference(const char *usage, FILE *o)
 	      "     text in fw/odi/src/main.c or the registry in fw/odi/src/reg.c, then run\n"
 	      "     `sh tools/odi-reference.sh --write`. CI fails when this file is stale. -->\n\n"
 	      "Every command and config key of the stick's `odi`, straight from its source.\n"
-	      "[custom-firmware.md](custom-firmware.md) explains them: the\n"
-	      "[config model](custom-firmware.md#config-model), the\n"
-	      "[CLI](custom-firmware.md#cli) and\n"
-	      "[firmware upgrade](custom-firmware.md#firmware-upgrade).\n\n"
+	      "[odi-cli.md](odi-cli.md) explains the commands, [odi-toml.md](odi-toml.md)\n"
+	      "the config file and [custom-firmware.md](custom-firmware.md) the design.\n\n"
 	      "## Commands\n\n```\n",
 	      o);
 	if (!strncmp(p, "usage:\n", 7))

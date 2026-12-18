@@ -7,7 +7,8 @@ adjust to your setup.
 ## SFP port
 
 The hEX S `sfp1` is a 1.25 Gbps cage, so the stick must be in a 1G mode
-(`LAN_SDS_MODE=1`, see the main guide).
+(`LAN_SDS_MODE=1`, see [stock-firmware.md](stock-firmware.md#5-sfp-host-interface);
+on yMod, `host.sds_mode`: [odi-toml.md](odi-toml.md#host)).
 
 ```
 /interface ethernet set sfp1 auto-negotiation=no speed=1G-baseT-full

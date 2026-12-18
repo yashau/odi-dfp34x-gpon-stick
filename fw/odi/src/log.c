@@ -152,6 +152,33 @@ uint32_t ring_tail(const struct ring *r)
 	return HDR(r)->tail;
 }
 
+/* pos is before end, positions counting mod 2^32 */
+static int pos_before(uint32_t pos, uint32_t end)
+{
+	return ((pos - end) & 0x80000000u) != 0;
+}
+
+int ring_get_until(const struct ring *r, uint32_t *pos, uint32_t end, struct lrec *rec, int *lost)
+{
+	if (!pos_before(*pos, end))
+		return 0;
+	return ring_get(r, pos, rec, lost);
+}
+
+uint32_t ring_last(const struct ring *r, uint32_t end, long n)
+{
+	static struct lrec x;
+	uint32_t pos = ring_tail(r);
+	long total = 0;
+
+	while (ring_get_until(r, &pos, end, &x, NULL))
+		total++;
+	pos = ring_tail(r);
+	for (; total > n && ring_get_until(r, &pos, end, &x, NULL); total--)
+		;
+	return pos;
+}
+
 void ring_put(struct ring *r, const struct lrec *rec)
 {
 	unsigned char b[LOG_REC_MAX];

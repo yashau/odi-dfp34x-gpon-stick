@@ -894,7 +894,7 @@ then builds the rules from ME 171 alone and never calls
 0. `fw/image/patches/ext-vlan-off.patch` makes a copy of the 2IY3's do the same
 (`jr ra; move v0,zero` at 0x2bb0). `fw/scripts/patch-bin.py` applies it when
 the image is assembled, and the build fails if the stock file's md5 or the 8
-bytes differ. In pvid mode `odi init` and `odi config apply` bind-mount
+bytes differ. In pvid mode `odi init` bind-mounts
 `/lib/odi/mib_ExtVlanTagOperCfgData.so` over the stock one before `omci_app`
 starts; other modes unmount it. This turns off the OLT's VLAN translation for
 the port. `odi show status`: `ext-vlan    attach: off (2C3 behaviour, pvid
@@ -1219,145 +1219,24 @@ A-record client (IPv4 only).
 ## Config model
 
 One file, `/var/config/odi.toml` (the config partition is shared by both
-banks). `odi` keeps three copies, like Cumulus `nv`:
+banks), with three copies like Cumulus `nv`: startup (`odi.toml`), applied
+(`/var/run/odi/applied.toml`) and pending (`/var/run/odi/pending.toml`). Each
+key is `live` or `reboot`, with a `confirm` flag for keys that can cut off
+management and a `secret` flag for masked ones. Reboot keys include every
+OMCI-facing key (`[identity]`, `[omci]`, `[vlan]`): `config apply` writes them
+to `odi.toml` and never restarts `omci_app`, as stock reads its settings at
+boot and never restarts it.
 
-- **startup**: `/var/config/odi.toml`, read at boot;
-- **applied**: `/var/run/odi/applied.toml`, what's running now;
-- **pending**: `/var/run/odi/pending.toml`, edits made with `odi set`.
-
-Each knob has an apply class:
-
-- **live**: applied by a direct call or `/proc` write, no traffic loss;
-- **omci**: `omci_app` must restart (it drops the PON session for a few
-  seconds; `odi` asks for confirmation);
-- **reboot**: read only during boot. `config apply` writes these to the
-  startup config at once (the running system can't change them) and lists
-  them in `/var/run/odi/reboot-required`, which `odi show status` prints.
-
-Two flags sit on top of the class: **confirm** keys can cut off management, so
-`config apply` refuses them without `--confirm <time>`; **secret** keys are
-masked in `config show` (unless `--reveal`) and `show omci`.
-
-`odi config keys` prints the authoritative list with types, defaults and
-classes; the example below is the v1 set.
-
-```toml
-[identity]                 # omci restart unless noted
-gpon_sn = "VVVVxxxxxxxx"   # GPON_SN -> omci_app -s
-ploam_password = ""        # GPON_PLOAM_PASSWD -> -p
-loid = ""                  # LOID -> -l
-loid_password = ""         # LOID_PASSWD -> -w
-vendor_id = ""             # PON_VENDOR_ID (flash get); empty = gpon_sn's first 4
-hw_serial = ""             # HW_SERIAL_NO (flash get)
-onu_model = "IGD"          # GPON_ONU_MODEL
-hw_version = "RTL960x"     # HW_HWVER
-vendor_product_code = 15   # OMCI_VENDOR_PRODUCT_CODE
-manufacturer = "Realtek"   # HW_CWMP_MANUFACTURER (flash get)
-mac = "auto"               # ELAN_MAC_ADDR; "auto" = the stick's own (reboot + confirm)
-mac_key = "auto"           # MAC_KEY; changes with mac, under --confirm only (secret)
-
-[omci]
-olt_mode = "generic"       # generic|huawei|zte|custom -> sw versions, OMCC version
-sw_version = ["", ""]      # OMCI_SW_VER1/2; empty = from olt_mode
-omcc_version = 0           # OMCC_VER; 0 = from olt_mode (0x80, 0x86, 0xa0)
-tm_option = 2              # OMCI_TM_OPT
-veip_slot = 255            # -slot_veip (always passed, as runomci.sh does)
-mac_filter_mc = false      # -pon_mac_filter_mc
-log = "off"                # off|raw|parsed|both|time|console -> -f
-log_mask = "0"             # -f's mask
-debug = "err"              # -d (stock OMCI_DBGLVL 0 = err)
-wan_qos_queues = 1         # OMCI_WAN_QOS_QUEUE_NUM (flash get), 1-8
-port_remapping = "00,01,00,00"  # PORT_REMAPPING (flash get)
-fake_ok = 1                # OMCI_FAKE_OK (flash get); effect unverified
-feature_options = ["bdp:00000080=3", "me:00100000=c"]  # omci_custom_opt.conf, 0-16
-mib_cfg = []               # lines appended to omci_mib.cfg, 0-32
-custom = { bdp = 136, rdp = 0, mcast = 0, me = 36928 }   # -cb -cr -cmc -cme
-
-[vlan]                     # omci restart
-mode = "auto"              # auto|pvid -> -iot_vt/-iot_vm
-vid = 0                    # -iot_vid (pvid mode): the PON-side VID
-priority = 0               # -iot_pri
-
-[host]
-sds_mode = "auto"          # stock boa's search: 1, 3, 4, 7 every 21 s without host link (boots in 0); reboot + confirm; auto|1000base-x|sgmii-mac|sgmii-force|mode2|mode5|mode6 (1, 3, 7, 2, 5, 6)
-speed = "auto"             # live + confirm; auto|1000|100|10; auto = the MAC is not forced (stock)
-duplex = "auto"            # auto|full|half; when another host key forces, auto = full
-flow_control = "auto"      # auto|on|off; when another host key forces, auto = as the MAC has it
-
-[management]               # live + confirm
-address = "192.168.1.1/24"
-vlan = 0                   # 0 = untagged on br0
-gateway = ""               # optional; the DNS resolver if dns is empty
-dns = []                   # live; resolvers for odi's host names, IPv4[:port]
-
-[ssh]
-port = 22                  # reboot + confirm
-authorized_keys = []       # live + confirm; added to the baked-in keys; ssh-ed25519 only
-
-[switch]                   # live
-storm_control = { broadcast = 1000, unknown_unicast = 1000, unknown_multicast = 1000, multicast = 0, unit = "pps", ports = ["lan", "pon"] }
-enforce_storm_control = false   # re-assert after OMCI changes it (Calix)
-max_frame = 1536           # rtk_switch_maxPktLenByPort_set on ports 0 and 2
-aging = 0                  # MAC ageing in seconds; 0 = the chip's own
-learning_limit = 0         # live + confirm; MACs learned on the LAN port; 0 = no limit
-learning_limit_action = "drop"   # live + confirm; forward | drop | trap, once at the limit
-flush_on_link_down = "chip"      # chip | on | off: flush the LAN port's MACs on link down
-enforce_mac_table = false  # odi daemon re-asserts the four above after OMCI changes them (2C3)
-
-[pon]
-cdr_reset = true           # live; odi daemon
-link_drop = { enable = false, grace = 10, hold_down = 30 }   # live; host link down while GPON is down
-recovery = { enable = false, stall = 300, max_backoff = 3600 }  # live; a stuck O2..O4 restarts omci_app, then resets the PON
-
-[snmp]                     # live; odi daemon
-enable = false             # needs community
-community = ""             # secret
-listen = ""                # empty = all addresses
-port = 161
-allowed_sources = []       # addresses or a.b.c.d/n; empty = any
-sys_name = ""
-sys_location = ""
-sys_contact = ""
-trap_receivers = []        # "host" or "host:port" (162), a name or IPv4, up to 4
-trap_repeat = 300          # s between repeats of a still-active trap; 0 = never
-rx_power_low = ""          # dBm, e.g. "-28"; empty = no rxPowerLow
-
-[log]                      # live; odi daemon
-ring_kb = 16               # the log ring in RAM: 4, 8, 16, 32 or 64 KiB
-targets = []               # remote syslog over UDP: host[:port], 514 if not given
-format = "rfc5424"         # rfc5424|rfc3164
-level = "info"             # the least severe level sent
-hostname = ""              # HOSTNAME; empty = "odi"
-
-[ntp]                      # live; odi daemon
-servers = []               # host[:port]; empty = no NTP
-interval = 30              # minutes between syncs
-step_ms = 128              # step above this offset, slew below
-
-[metrics]                  # live; odi daemon
-enable = false             # Prometheus /metrics, plain HTTP
-listen = ""                # empty = all addresses
-port = 9100
-allowed_sources = []       # addresses or a.b.c.d/n; empty = any
-
-[system]
-watchdog = true            # reboot
-trial_timeout = 180        # reboot; a trial boot of a new bank must be healthy within this (60-3600 s)
-trial_omci = true          # reboot; omci_app running counts towards healthy
-```
+The user-facing description is in [odi-toml.md](odi-toml.md) (files, format,
+classes, every table) and [odi-cli.md](odi-cli.md#config) (the commands);
+the per-key table is [odi-reference.md](odi-reference.md), generated by
+`odi config keys --markdown`.
 
 How `odi` implements the model (decisions taken while building it):
 
-- `odi set` and `odi unset` edit `pending.toml`, starting from a copy of the
-  applied config; `config apply` with no pending file says "nothing to apply".
 - `config save` copies applied to startup. Writes go to a temporary file,
   `fsync`, `rename`, `fsync` of the directory, and are skipped when the
   content is unchanged, so repeated saves don't wear the flash.
-- Keys `odi` doesn't know are kept and written back (`config show` lists them
-  as comments), so an older bank never drops a newer bank's settings.
-- A bad file fails with its path and line (`pending.toml:1: floats are not
-  supported`); the TOML subset is tables, dotted keys, strings, integers,
-  booleans, string arrays and inline tables.
 - Storm control uses one shared meter per distinct rate, counted down from the
   last meter (`deviceInfo_get`'s count − 1), sets the global
   `stormControlEnable` bytes with a read-modify-write, then each port's meter
@@ -1376,31 +1255,31 @@ calls above. v1 = exposed in the first release.
 
 | Knob | Stock key / path | Maps to | Apply | v1 |
 |---|---|---|---|---|
-| `identity.gpon_sn` | `GPON_SN` | `omci_app -s`, `flash get` | omci | yes |
-| `identity.ploam_password` | `GPON_PLOAM_PASSWD` | `-p` | omci | yes |
-| `identity.loid`, `loid_password` | `LOID`, `LOID_PASSWD` | `-l`, `-w` | omci | yes |
-| `identity.vendor_id` | `PON_VENDOR_ID` | `flash get` | omci | yes |
-| `identity.hw_serial` | `HW_SERIAL_NO` | `flash get` (hsq plugin) | omci | yes |
-| `identity.onu_model` | `GPON_ONU_MODEL` | `flash get` | omci | yes |
-| `identity.hw_version` | `HW_HWVER` | `flash get` | omci | yes |
-| `identity.vendor_product_code` | `OMCI_VENDOR_PRODUCT_CODE` | `flash get` | omci | yes |
+| `identity.gpon_sn` | `GPON_SN` | `omci_app -s`, `flash get` | reboot | yes |
+| `identity.ploam_password` | `GPON_PLOAM_PASSWD` | `-p` | reboot | yes |
+| `identity.loid`, `loid_password` | `LOID`, `LOID_PASSWD` | `-l`, `-w` | reboot | yes |
+| `identity.vendor_id` | `PON_VENDOR_ID` | `flash get` | reboot | yes |
+| `identity.hw_serial` | `HW_SERIAL_NO` | `flash get` (hsq plugin) | reboot | yes |
+| `identity.onu_model` | `GPON_ONU_MODEL` | `flash get` | reboot | yes |
+| `identity.hw_version` | `HW_HWVER` | `flash get` | reboot | yes |
+| `identity.vendor_product_code` | `OMCI_VENDOR_PRODUCT_CODE` | `flash get` | reboot | yes |
 | `identity.mac`, `mac_key` | `ELAN_MAC_ADDR`, `MAC_KEY` | `flash get`; `br0` MAC | reboot + confirm | yes, guarded |
-| `omci.olt_mode` | `OMCI_OLT_MODE` | sw version + OMCC tables | omci | yes |
-| `omci.sw_version` | `OMCI_SW_VER1/2` | `flash get` | omci | yes |
-| `omci.omcc_version` | `OMCC_VER` | `flash get` | omci | yes |
-| `omci.tm_option` | `OMCI_TM_OPT` | `flash get` | omci | yes |
-| `omci.custom.*` | `OMCI_CUSTOM_BDP/RDP/MCAST/ME` | `-cb -cr -cmc -cme` | omci | yes |
-| `omci.veip_slot` | `OMCI_VEIP_SLOT_ID` | `-slot_veip` | omci | yes |
-| `omci.mac_filter_mc` | `igmp_gpon.conf` `gponMacFilterMc` | `-pon_mac_filter_mc` | omci | yes |
-| `identity.manufacturer` | `HW_CWMP_MANUFACTURER` | `flash get` (hsq plugin) | omci | yes |
-| `omci.wan_qos_queues` | `OMCI_WAN_QOS_QUEUE_NUM` | `flash get` | omci | yes |
-| `omci.port_remapping` | `PORT_REMAPPING` | `flash get` | omci | yes |
-| `omci.fake_ok` | `OMCI_FAKE_OK` | `flash get` | omci | yes |
-| `omci.feature_options` | `omci_custom_opt.conf` | rendered to `/var/config` | omci | yes |
-| `omci.mib_cfg` | `omci_mib.cfg` | appended to the image's file in `/var/config` | omci | yes |
-| `omci.tr069` | `DUAL_MGMT_MODE` | `-m`, `rtk_tr142.ko` | omci | no |
-| `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | omci | yes |
-| `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | omci | yes |
+| `omci.olt_mode` | `OMCI_OLT_MODE` | sw version + OMCC tables | reboot | yes |
+| `omci.sw_version` | `OMCI_SW_VER1/2` | `flash get` | reboot | yes |
+| `omci.omcc_version` | `OMCC_VER` | `flash get` | reboot | yes |
+| `omci.tm_option` | `OMCI_TM_OPT` | `flash get` | reboot | yes |
+| `omci.custom.*` | `OMCI_CUSTOM_BDP/RDP/MCAST/ME` | `-cb -cr -cmc -cme` | reboot | yes |
+| `omci.veip_slot` | `OMCI_VEIP_SLOT_ID` | `-slot_veip` | reboot | yes |
+| `omci.mac_filter_mc` | `igmp_gpon.conf` `gponMacFilterMc` | `-pon_mac_filter_mc` | reboot | yes |
+| `identity.manufacturer` | `HW_CWMP_MANUFACTURER` | `flash get` (hsq plugin) | reboot | yes |
+| `omci.wan_qos_queues` | `OMCI_WAN_QOS_QUEUE_NUM` | `flash get` | reboot | yes |
+| `omci.port_remapping` | `PORT_REMAPPING` | `flash get` | reboot | yes |
+| `omci.fake_ok` | `OMCI_FAKE_OK` | `flash get` | reboot | yes |
+| `omci.feature_options` | `omci_custom_opt.conf` | rendered to `/var/config` | reboot | yes |
+| `omci.mib_cfg` | `omci_mib.cfg` | appended to the image's file in `/var/config` | reboot | yes |
+| `omci.tr069` | `DUAL_MGMT_MODE` | `-m`, `rtk_tr142.ko` | reboot | no |
+| `omci.log`, `log_mask`, `debug` | `OMCI_LOGFILE(_MASK)`, `OMCI_DBGLVL` | `-f`, `-d` | reboot | yes |
+| `vlan.mode`, `vid`, `priority` | `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID/PRI` | `-iot_*` | reboot | yes |
 | `host.sds_mode` | `LAN_SDS_MODE`; `auto` is stock `boa`'s host search | `/proc/lan_sds/lan_sds_cfg`; `auto`: `odi daemon` with `rtk_port_link_get` | reboot + confirm | yes |
 | `host.speed`, `duplex`, `flow_control` | (`SW_PORT_TBL`) | `rtk_port_macForceAbility_set`, `macForceAbilityState_set` on port 0 | live + confirm | yes |
 | `management.address` | `LAN_IP_ADDR`, `LAN_SUBNET` | `br0`; the RG LAN interface | live + confirm | yes |
@@ -1440,67 +1319,21 @@ EPON.
 
 ## CLI
 
-Every command and key, generated from `odi` itself:
-[odi-reference.md](odi-reference.md).
+Every command, with its options, output and exit codes, is in
+[odi-cli.md](odi-cli.md); the generated list is in
+[odi-reference.md](odi-reference.md). The design points:
 
-```
-odi show [status|system|identity|pon|optics|omci|time]
-odi show counters [lan|pon] [--all] [--clear]
-odi show dns [<name>]               # the resolvers; resolve a name once
-odi log [-f] [-n <lines>]           # the log ring
-odi set <key> <value>...            # edit pending; several values for a list; values are literal (-15), an optional -- is dropped
-odi unset <key>                     # back to the default, in pending
-odi config diff [applied|startup]   # what pending (or applied) changes
-odi config apply [--confirm <time>]
-odi config confirm                  # keep what the last apply --confirm did
-odi config rollback                 # undo the last apply --confirm now
-odi config save                     # applied -> startup (odi.toml)
-odi config show [pending|applied|startup] [--all] [--reveal]
-odi config keys                     # every key with type, default and class
-odi config boot                     # run by init: settles a confirm across a reboot
-odi config tick                     # one check of a pending confirm
-odi probe [-v]                      # read-only RTDRV layout check
-odi version                         # odi's version and the image's manifest
-odi import                          # lastgood*.xml -> pending config
-odi system firmware install --manifest <rootfs.bin.manifest> [<image>]   # stdin if no file
-odi system firmware install --commit
-odi system firmware status
-odi system safe-mode [off]          # the boot-loop count; off: the next boot is normal
-odi system backup [<file>]          # odi.toml, identity, host key, stock XML
-odi system restore [<file>] [--force] [--confirm <time>]
-odi init | daemon | sshd            # run by the image's init
-odi clock save                      # inittab at shutdown: the fake-hwclock
-flash get|set|all|default ...       # as /bin/flash: the shim
-```
+- `show` and `probe` never exec anything and never write (`show counters
+  --clear` is the one exception). Every value read through RTDRV is tagged
+  `[unverified]` until its layout is proven; `optics` decodes the SFF-8472
+  words (see the [temperature note](#how-the-userland-reaches-the-hardware)).
+- `config apply --confirm` is a small state machine (`fw/odi/src/confirm.h`):
+  idle, armed, and trial (an armed reboot-class change across a reboot). The
+  rollback point is the applied config, plus `odi.toml.prev` and the reboot
+  list when the apply wrote `odi.toml`. The deadline is checked by `odi
+  daemon` every 5 s, or by a detached `odi config tick` child when no daemon
+  runs. Only a reboot-class confirm writes to flash (`/var/config/odi.confirm`).
 
-`show` and `probe` never exec anything and never write: `status` is
-`ponStatus_get`, alarms, link, serial, optics, the SerDes mode, whether the
-host port's MAC is forced (and to what), the management
-address, `omci_app`'s pid, the bank variables from the U-Boot environment and
-any pending confirm or reboot. `counters` reads the port MIB with
-`rtk_stat_port_get` (`--clear` is the one exception: it resets the port's
-counters). `omci` shows `omci_app`'s argument list as `odi` would build it,
-secrets masked. `optics` decodes the SFF-8472 words; see the
-[temperature note](#how-the-userland-reaches-the-hardware). Every value read
-through RTDRV is tagged `[unverified]` until its layout is proven.
-
-`config apply` takes pending to applied. Live keys go to the hardware
-directly. Reboot keys, the omci, identity and vlan keys among them, are
-written to the startup config (and `omci_app`'s files) and listed as needing
-a reboot, as stock reads them at boot and never restarts `omci_app`. A
-rollback also puts back the list of keys waiting for a reboot.
-
-`apply --confirm <time>` (30s to 24h; `s`, `m`, `h` suffixes) saves the
-applied config, and the startup config if reboot keys change, as the rollback
-point, applies, and starts a timer: a detached child that runs
-`odi config tick` every 5 seconds, unless `odi daemon` runs, which does it.
-Without `odi config confirm` before the deadline, `odi` restores the rollback
-point through the same backends. For a reboot-class change it also writes a
-marker to `/var/config/odi.confirm`, the only flash write the confirm makes;
-the next boot (`odi config boot`) is the trial, and if that trial isn't
-confirmed in time, or the stick boots again first, `odi` restores the old
-`odi.toml` and reboots. If a backend fails during an `apply --confirm`, it
-rolls back at once. `config save` is refused while a confirm is pending.
 `odi` requires `--confirm` whenever a change could cut off management, which
 covers the lockout traps in [AGENTS.md](../AGENTS.md#lockout-traps):
 
@@ -1800,23 +1633,11 @@ before each file, and `end <md5>` over everything before it. It holds
 secrets: written mode 600, never to a terminal (`ssh root@stick odi system
 backup > stick.odibk`).
 
-`odi system restore [<file>] [--force] [--confirm <time>]`:
-
-1. Checks everything before it writes anything: format and version, names
-   from the fixed list (anything else is refused), sizes, every file's MD5
-   and the archive's, and that the `odi.toml` in it parses and validates.
-   The files are staged in `/var/run/odi/restore` and removed afterwards.
-2. Shows each file (`replaced`, `the same`, `not in the backup`) and the
-   settings that change, and asks; `--force` skips the question, and a
-   backup on stdin needs it.
-3. Writes the host key and the XML, then hands the config to `config
-   apply`: settings that can cut off management, `identity.mac` and
-   `mac_key` among them (both together), need `--confirm <time>` as in any
-   apply, and roll back if not confirmed. With nothing waiting for
-   confirmation the restored config is saved to `odi.toml`.
-
-In safe mode a restore writes `odi.toml` for the next normal boot (and
-refuses a MAC change: the confirm guard needs a normal boot).
+`odi system restore` checks the whole archive (format, version, the fixed
+list of names, sizes, every MD5, and that its `odi.toml` validates) in
+`/var/run/odi/restore` before it writes anything, then hands the config to
+`config apply`, so the `--confirm` guard applies to a restore as to any
+change. Usage: [odi-cli.md](odi-cli.md#system-backup-and-restore).
 
 ## OMCI hazards
 

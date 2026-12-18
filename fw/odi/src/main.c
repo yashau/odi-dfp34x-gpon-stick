@@ -545,8 +545,8 @@ static int cmd_log(int argc, char **argv)
 	struct ring r;
 	struct stat st, cur;
 	char line[LOG_LINE_MAX];
-	long last = -1, total = 0;
-	uint32_t pos;
+	long last = -1;
+	uint32_t pos, end;
 	int follow = 0, lost = 0, i;
 
 	for (i = 0; i < argc; i++) {
@@ -561,15 +561,13 @@ static int cmd_log(int argc, char **argv)
 	if (ring_open_ro(&r, odi_path(P_LOGRING)))
 		return err1("%s: %s (odi daemon keeps the log)", odi_path(P_LOGRING),
 			    strerror(errno));
-	if (last >= 0) {
-		for (pos = ring_tail(&r); ring_get(&r, &pos, &x, NULL);)
-			total++;
-	}
-	pos = ring_tail(&r);
-	for (; last >= 0 && total > last && ring_get(&r, &pos, &x, NULL); total--)
-		;
+	/* What the ring holds now: the daemon keeps writing while this
+	 * reads, and -n counts back from here. */
+	end = ring_head(&r);
+	pos = last >= 0 ? ring_last(&r, end, last) : ring_tail(&r);
 	for (;;) {
-		while (ring_get(&r, &pos, &x, &lost)) {
+		while (follow ? ring_get(&r, &pos, &x, &lost)
+			      : ring_get_until(&r, &pos, end, &x, &lost)) {
 			log_fmt_local(&x, line, sizeof(line));
 			puts(line);
 		}

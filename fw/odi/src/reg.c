@@ -493,7 +493,7 @@ const struct key reg_keys[] = {
 	  "host port pause frames; auto = not forced, as the MAC has them when forced"),
 
 	S("management.address", AC_LIVE, BK_MGMT, KF_CONFIRM, 18, chk_cidr, "\"192.168.1.1/24\"",
-	  "management address on br0"),
+	  "management address on br0, a.b.c.d/n"),
 	I("management.vlan", AC_LIVE, BK_MGMT, KF_CONFIRM, 0, 4094, "0",
 	  "management VLAN; 0 = untagged on br0"),
 	L("management.extra_addresses", AC_LIVE, BK_MGMT, KF_CONFIRM, 0, 4, 18, chk_cidr, "[]",
@@ -505,7 +505,7 @@ const struct key reg_keys[] = {
 
 	I("ssh.port", AC_REBOOT, BK_BOOT, KF_CONFIRM, 1, 65535, "22", "dropbear port"),
 	L("ssh.authorized_keys", AC_LIVE, BK_SSHKEYS, KF_CONFIRM, 0, 16, 1024, chk_ssh_key, "[]",
-	  "keys allowed to log in, besides the ones built into the image"),
+	  "ssh-ed25519 keys allowed to log in, besides the ones built into the image"),
 
 	I("switch.storm_control.broadcast", AC_LIVE, BK_STORM, 0, 0, 1048575, "1000",
 	  "broadcast storm limit; 0 = off"),

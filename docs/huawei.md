@@ -15,7 +15,7 @@ Not in the web UI; set it over SSH:
 
 ```sh
 flash set OMCI_OLT_MODE 1    # 1 = Huawei (0 = stock, 2 = ZTE, 3 = custom)
-flash set DEVICE_TYPE 0      # bridge (see the main guide); the 2IY3 ships with 1
+flash set DEVICE_TYPE 0      # bridge (see stock-firmware.md); the 2IY3 ships with 1
 mib commit
 ```
 
@@ -39,7 +39,8 @@ EG8245W5-6T; serials are placeholders.
 | OUI | `00259e` |
 | Device serial number | `48575443xxxxxxxx` (`HWTC` in hex + the same 8 hex digits) |
 
-Leave **MAC** and **MACKEY** as shipped (see the main guide). Apply both
+Leave **MAC** and **MACKEY** as shipped (see
+[stock-firmware.md](stock-firmware.md#2-clone-the-ont-identity)). Apply both
 sections, then reboot.
 
 ## 3. VLAN

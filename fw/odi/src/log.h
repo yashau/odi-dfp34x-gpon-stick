@@ -75,6 +75,12 @@ void ring_put(struct ring *r, const struct lrec *rec);
 int ring_get(const struct ring *r, uint32_t *pos, struct lrec *rec, int *lost);
 uint32_t ring_head(const struct ring *r);
 uint32_t ring_tail(const struct ring *r);
+/* ring_get, but 0 once *pos has reached end, a ring_head() taken
+ * earlier: what a reader prints of a ring the writer keeps adding to. */
+int ring_get_until(const struct ring *r, uint32_t *pos, uint32_t end, struct lrec *rec, int *lost);
+/* Where the last n records before end start (the tail if there are
+ * fewer): `odi log -n`. */
+uint32_t ring_last(const struct ring *r, uint32_t end, long n);
 
 /* ---- formats ----
  * Each writes one line without a newline (at most LOG_LINE_MAX - 1

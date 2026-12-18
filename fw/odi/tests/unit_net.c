@@ -160,6 +160,37 @@ static void test_ring(void)
 		ring_put(&r, &a); /* the writer evicts the damage */
 	pos = ring_tail(&r);
 	CHECK(ring_get(&r, &pos, &b, NULL) == 1);
+
+	/* `odi log -n`: the last records as of a snapshot of the head, not
+	 * what the writer adds while the reader reads (across the 2^32 wrap) */
+	ring_attach(&r, mem, 4096, 1);
+	{
+		const uint32_t w[2] = { 0xffffffc0u, 0xffffffc0u }; /* head, tail */
+
+		memcpy(mem + 8, w, sizeof(w));
+	}
+	for (n = 0; n < 5; n++) {
+		rec(&a, n, 0);
+		ring_put(&r, &a);
+	}
+	{
+		uint32_t end = ring_head(&r);
+
+		rec(&a, 5, 0);
+		ring_put(&r, &a); /* written after the snapshot */
+		pos = ring_last(&r, end, 1);
+		CHECK(ring_get_until(&r, &pos, end, &b, NULL) == 1 && num(b.procid) == 4);
+		CHECK(ring_get_until(&r, &pos, end, &b, NULL) == 0);
+		pos = ring_last(&r, end, 3);
+		for (count = 0; ring_get_until(&r, &pos, end, &b, NULL); count++)
+			CHECK(num(b.procid) == 2 + count);
+		CHECK(count == 3);
+		pos = ring_last(&r, end, 50); /* fewer than asked: all of them */
+		CHECK(pos == ring_tail(&r));
+		pos = ring_last(&r, end, 0);
+		CHECK(ring_get_until(&r, &pos, end, &b, NULL) == 0);
+		CHECK(ring_get(&r, &pos, &b, NULL) == 1 && num(b.procid) == 5);
+	}
 }
 
 static void test_ring_file(void)
