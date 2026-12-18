@@ -8,7 +8,10 @@
 #
 #   assemble-rootfs.sh <stock-rootfs-dump> <authorized_keys> <rootfs.bin>
 #
-# KEEP overrides the keep list (fw/image/keep); MIN_FREE is the least free
+# KEEP overrides the keep list (fw/image/keep), PATCHES the directory of
+# byte patches (fw/image/patches: fw/scripts/patch-bin.py writes each one's
+# patched copy of a kept file next to the stock one, and fails the build
+# when the stock file is not the one the patch is for); MIN_FREE is the least free
 # space accepted in the partition (default 64 KiB). Prints a size breakdown
 # and the padded MD5 for tools/flash-inactive-bank.sh, then checks the image
 # with check-image.sh.
@@ -32,6 +35,7 @@ umask 022
 [ $# -eq 3 ] || { echo "usage: $0 <stock-rootfs-dump> <authorized_keys> <rootfs.bin>" >&2; exit 2; }
 DUMP=$1; KEYS=$2; IMG=$3
 KEEP=${KEEP:-$FW/image/keep}
+PATCHES=${PATCHES:-$FW/image/patches}
 PART=$((0x274000))            # r0/r1 partition size (2512 KiB)
 MIN_FREE=${MIN_FREE:-65536}
 EPOCH=${SOURCE_DATE_EPOCH:-0}
@@ -72,6 +76,11 @@ while read -r p; do
 done < "$WORK/keep.list"
 [ $missing -eq 0 ] || fail "the dump lacks part of the keep set (wrong dump?)"
 mv "$R/bin/nv" "$R/bin/nv.real"
+# The patched copies; the stock files stay as they are.
+for p in "$PATCHES"/*.patch; do
+	[ -e "$p" ] || continue
+	python3 -I "$FW/scripts/patch-bin.py" "$p" "$R" || fail "patch $(basename "$p") not applied"
+done
 
 # 2. Our programs and their links.
 install -m 755 "$OUT/busybox" "$OUT/dropbearmulti" "$OUT/odi" "$R/bin/"
@@ -161,4 +170,4 @@ echo "expected padded md5: $md5"
 } > "$IMG.manifest"
 echo "manifest: $IMG.manifest"
 
-sh "$FW/scripts/check-image.sh" "$IMG"
+PATCHES=$PATCHES sh "$FW/scripts/check-image.sh" "$IMG"
