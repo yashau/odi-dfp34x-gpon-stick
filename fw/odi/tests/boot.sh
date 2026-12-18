@@ -442,7 +442,7 @@ absent "$T/run/arp-copy-fails"
 # odi show and odi probe show them (the fake's RG table has the ARP copy
 # at index 1)
 run 0 show status
-has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy RG ACL 1 ok (unverified)$' "$T/out"
+has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy RG ACL 1 ok (unverified)$' "$T/out"
 run 0 probe
 has '^pin l2 vlan 4009 ivl 4009: ok (port=3 flags=0x44 index=' "$T/out"
 has '^pin l2 vlan 1 fid 0: ok (port=3 flags=0x4 index=' "$T/out"
@@ -454,8 +454,8 @@ has '^acl entries in use: 6 of 96 read$' "$T/out"
 # the daemon: all there, nothing added
 : >"$T/log"
 run 0 daemon --passes 10
-lacks '^l2 add\|^acl \|^rg ' "$T/log"
-lacks 'management pin\|ARP copy' "$T/out"
+lacks '^l2 add\|^acl \|^rg \|^bridge ' "$T/log"
+lacks 'management pin\|ARP copy\|eth0.2' "$T/out"
 # the ARP copy's add fails in odi init: a warning, not a failure; show
 # status counts it, the daemon adds it (its count stays)
 reboot
@@ -467,7 +467,7 @@ has 'odi init:   ARP copy: warning: not added; odi daemon retries it (not counte
 has 'done, 0 failures' "$T/out"
 has '^1$' "$T/run/arp-copy-fails"
 FAKE_ARP_GONE=1 run 0 show status
-has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy missing (1 failed add) (unverified)$' "$T/out"
+has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy missing (1 failed add) (unverified)$' "$T/out"
 FAKE_ARP_GONE=1 run 0 probe
 has '^pin arp: missing (1 failed adds)$' "$T/out"
 # the daemon's add fails too: counted, said at the 2nd and 4th failure
@@ -503,7 +503,7 @@ has "odi daemon: the LAN port's PVID changed 1 -> 66 (OMCI?): pinning br0's MAC 
 has '^l2 add vid 66 fid 0 port 3 flags 0x44$' "$T/log"
 has 'management pin: 1 L2 entry for br0.s MAC added (VLAN 4009/fid 0, 66/fid 0)' "$T/out"
 run 0 show status
-has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy RG ACL 1 ok' "$T/out"
+has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy RG ACL 1 ok' "$T/out"
 # the entries and the ARP copy gone: added again within 10 s
 : >"$T/log"
 FAKE_PIN_GONE=1 FAKE_ARP_GONE=1 run 0 daemon --passes 10
@@ -512,8 +512,86 @@ has '^l2 add vid 66 fid 0 port 3 flags 0x44$' "$T/log"
 has "^$rg_arp\$" "$T/log"
 has 'the ARP copy RG ACL was gone; added again' "$T/out"
 FAKE_PIN_GONE=1 FAKE_ARP_GONE=1 run 0 show status
-has '^mgmt pins   L2 0 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy missing (unverified)$' "$T/out"
+has '^mgmt pins   br0 port eth0.2 ok, L2 0 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy missing (unverified)$' "$T/out"
 rm -f "$R/fake/lan_pvid"
+# -- br0's port (pin.h): omci_app's mib_EthUni runs `brctl delif br0
+# eth0.2` when the OLT sets the PPTP UNI to bridged, which leaves br0
+# with no port. The daemon checks every pass (1 s) and adds it back,
+# with br0's MAC, and says when (uptime) and how often (show status).
+reboot
+run 0 init
+run 0 show status
+has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 ' "$T/out"
+absent "$T/run/br0-readds"
+run 0 probe
+has '^pin br0 port eth0.2: ok (flags 0x1103, re-added 0 times)$' "$T/out"
+# what omci_app wrote to RG, when RG has the file (here it does not)
+has '^pin hybrid_pptp_portmask: unreadable (' "$T/out"
+mkdir -p "$R/proc/rg" "$R/fake"
+echo 5 >"$R/proc/rg/hybrid_pptp_portmask"
+run 0 probe
+has '^pin hybrid_pptp_portmask: 5$' "$T/out"
+rm -rf "$R/proc/rg"
+# gone before the daemon's first pass: added back at once
+: >"$R/fake/brport-gone"
+run 0 show status
+has '^mgmt pins   br0 port eth0.2 missing, L2 4 of 4 ' "$T/out"
+: >"$T/log"
+run 0 daemon --passes 1
+has '^bridge br0 eth0.2 mac 00:e0:4c:86:70:01$' "$T/log"
+lacks '^setmac ' "$T/log"
+has '^odi daemon: uptime [0-9]*\.[0-9][0-9] s: eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back (1 since boot)$' "$T/out"
+absent "$R/fake/brport-gone"
+has '^1$' "$T/run/br0-readds"
+run 0 show status
+has '^mgmt pins   br0 port eth0.2 ok (re-added 1 time), L2 4 of 4 ' "$T/out"
+# there: nothing done
+: >"$T/log"
+run 0 daemon --passes 5
+lacks '^bridge \|^setmac ' "$T/log"
+lacks 'eth0.2' "$T/out"
+# eth0.2's MAC is no longer br0's: set back before the add, or br0
+# would stop receiving unicast (boot.c)
+mkdir -p "$R/sys/class/net/eth0.2"
+echo 02:00:00:00:00:99 >"$R/sys/class/net/eth0.2/address"
+: >"$R/fake/brport-gone"
+: >"$T/log"
+run 0 daemon --passes 1
+has "^odi daemon: eth0.2's MAC 02:00:00:00:00:99 is not br0's (00:e0:4c:86:70:01): set to br0's$" "$T/out"
+has '^setmac eth0.2 00:e0:4c:86:70:01$' "$T/log"
+if grep -n '^setmac eth0.2\|^bridge br0 eth0.2' "$T/log" | head -1 | grep -q setmac; then ok; else bad "eth0.2's MAC is set before the add"; cat "$T/log" >&2; fi
+has '(2 since boot)$' "$T/out"
+rm -rf "$R/sys"
+# the add fails: said at the 1st, 2nd and 4th failure, show status says
+# the port is missing
+: >"$R/fake/brport-gone"
+: >"$T/log"
+FAKE_ADDIF_FAIL=1 run 0 daemon --passes 4
+if [ "$(grep -c '^bridge br0 eth0.2 ' "$T/log")" = 4 ]; then ok; else bad "want 4 tries"; cat "$T/log" >&2; fi
+if [ "$(grep -c 'eth0.2 is not a port of br0 and could not be added back: add the port: Invalid argument' "$T/out")" = 3 ]; then ok; else bad "want 3 failure lines"; cat "$T/out" >&2; fi
+has '(4 failed tries)$' "$T/out"
+run 0 show status
+has '^mgmt pins   br0 port eth0.2 missing (re-added 2 times), L2 4 of 4 ' "$T/out"
+# back, but not promiscuous: said
+: >"$T/log"
+FAKE_NOPROMISC=1 run 0 daemon --passes 1
+has '(3 since boot)$' "$T/out"
+has '^odi daemon: eth0.2 is back in br0 but not promiscuous (flags 0x1003)$' "$T/out"
+# omci_app's delif while the daemon runs: added back within a pass
+: >"$T/log"
+ODI_DAEMON_TICK_MS=20 "$ODI" daemon --passes 100 >"$T/out" 2>&1 </dev/null &
+dpid=$!
+i=0
+while ! grep -q 'odi daemon: started' "$T/out" 2>/dev/null && [ $i -lt 100 ]; do
+	sleep 0.05
+	i=$((i + 1))
+done
+sleep 0.3
+: >"$R/fake/brport-gone"
+wait $dpid
+has 'eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back (4 since boot)$' "$T/out"
+absent "$R/fake/brport-gone"
+if [ "$(grep -c '^bridge br0 eth0.2 ' "$T/log")" = 1 ]; then ok; else bad "want 1 re-add"; cat "$T/log" >&2; fi
 # signal without sync: CDR reset every 2 s, logged once per episode
 FAKE_NOSYNC=1 run 0 daemon --passes 4
 has 'resetting the SerDes CDR' "$T/out"
@@ -1055,7 +1133,7 @@ absent "$T/run/confirm"
 # its rollback leave the L2 entries and the ARP copy ACL as they were
 lacks '^l2 add \|^acl \|^rg rtk_rg_aclFilterAndQos_' "$T/log"
 run 0 show status
-has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy RG ACL 1 ok' "$T/out"
+has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy RG ACL 1 ok' "$T/out"
 # a delete that fails: that interface stays recorded, to be deleted next
 # time; the rollback deletes it and the ones added
 : >"$T/log"

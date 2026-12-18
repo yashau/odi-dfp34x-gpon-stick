@@ -516,7 +516,7 @@ has 'odi init:   management pins: off (odi-debug/no-l2pin)' "$T/out"
 has 'odi init:   ARP copy: ARP from the LAN port to the protocol stack (RG ACL, weight 500, action 4)$' "$T/out"
 lacks '^l2 add \|^acl add ' "$T/log"
 run 0 show status
-has '^mgmt pins   L2 off (odi-debug/no-l2pin), ARP copy RG ACL 1 ok (unverified)$' "$T/out"
+has '^mgmt pins   br0 port eth0.2 ok, L2 off (odi-debug/no-l2pin), ARP copy RG ACL 1 ok (unverified)$' "$T/out"
 run 0 probe
 has '^pin: off (odi-debug/no-l2pin)$' "$T/out"
 : >"$T/log"
@@ -533,7 +533,7 @@ has 'odi init:   ARP copy: off (odi-debug/no-arp-copy)$' "$T/out"
 has "odi init:   management pin: br0's MAC static on the CPU port" "$T/out"
 lacks '@4=00000009 @c=000001f4 ' "$T/log"
 run 0 show status
-has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy off (odi-debug/no-arp-copy) (unverified)$' "$T/out"
+has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy off (odi-debug/no-arp-copy) (unverified)$' "$T/out"
 run 0 probe
 has '^pin arp: off (odi-debug/no-arp-copy)$' "$T/out"
 : >"$T/log"
