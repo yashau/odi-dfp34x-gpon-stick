@@ -112,7 +112,11 @@ weekly workflow (`.github/workflows/fuzz-weekly.yml`, also run by hand) fuzzes
 every harness for 30 minutes (`fuzz-ci FUZZ_TIME=1800`). The
 format check runs in the lint job, with mise. The
 lint image is cached the same way as the builder image. The coverage HTML and
-the fuzz logs are uploaded as artifacts.
+the fuzz logs are uploaded as artifacts. A change that touches only docs
+(`*.md`, `LICENSE`, `.gitignore`) runs just the lint job: CI's first job,
+`changes`, skips the image, odi, firmware and SNMP jobs. A change to
+`docs/odi-reference.md` still runs the reference job, and
+`fw/odi/coverage.md` counts as code (tests/coverage.sh checks it).
 
 ## Image
 

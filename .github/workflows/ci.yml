@@ -13,6 +13,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Which areas a change touches, so a docs-only change skips the C, image
+  # and firmware jobs. Those jobs skip through `if:` (a skipped job counts as
+  # passed), never through `on: paths` (a job that never runs never passes).
+  # Docs are *.md, LICENSE, .gitignore and .git-blame-ignore-revs; anything
+  # else is code, so a new path runs everything until it is listed here.
+  # Docs that a check reads stay with that check: fw/odi/coverage.md
+  # (tests/coverage.sh compares it with coverage.tsv, in every odi job) and
+  # docs/odi-reference.md (the reference job). lint always runs: its
+  # tools/check-shell.sh reads README.md, AGENTS.md and docs/*.md.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      reference: ${{ steps.diff.outputs.reference }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out its merge commit: HEAD^1 is the base.
+          fetch-depth: 2
+      - name: Changed areas
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          all() { echo "changes: $1; running everything"; printf 'code=true\nreference=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          case $EVENT in
+          pull_request) base=HEAD^1 ;;
+          push)
+            case $BEFORE in ''|*[!0]*) ;; *) all "no previous commit" ;; esac
+            [ -n "$BEFORE" ] || all "no previous commit"
+            git fetch -q --depth=1 origin "$BEFORE" || all "cannot fetch $BEFORE"
+            base=$BEFORE ;;
+          *) all "event $EVENT" ;;
+          esac
+          git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed" || all "git diff failed"
+          echo "changed:"; sed 's/^/  /' "$RUNNER_TEMP/changed"
+          code=false reference=false
+          while IFS= read -r f; do
+            case $f in
+            docs/odi-reference.md) reference=true ;;
+            fw/odi/coverage.md) code=true ;;
+            *.md|LICENSE|.gitignore|.git-blame-ignore-revs) ;;
+            *) code=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed"
+          echo "code=$code reference=$reference"
+          printf 'code=%s\nreference=%s\n' "$code" "$reference" >> "$GITHUB_OUTPUT"
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -34,6 +84,8 @@ jobs:
   # fuzzers) is cached like the builder image, keyed on its tag: a hash of
   # fw/lint/. The odi-* jobs below restore it from this cache.
   lint-image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -70,7 +122,8 @@ jobs:
   # *-debug ones check the debug build (make DEBUG=1, docs/first-flash.md
   # "Debug image"); sanitize's make test runs its suites under ASan too.
   odi:
-    needs: lint-image
+    needs: [changes, lint-image]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -140,6 +193,8 @@ jobs:
           retention-days: 14
 
   firmware:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -187,6 +242,8 @@ jobs:
         run: ODI_DEBUG=1 sh fw/build.sh
 
   reference:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.reference == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -196,6 +253,8 @@ jobs:
         run: sh tools/odi-reference.sh
 
   snmp:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
