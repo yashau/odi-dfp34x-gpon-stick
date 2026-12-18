@@ -58,6 +58,7 @@ const char *odi_path(int which)
 		[P_ARPFAIL] = "arp-copy-fails",
 		[P_BRREADD] = "br0-readds",
 		[P_L2RULES] = "omci-l2-rules",
+		[P_SFPAPP] = "sfp-app",
 	};
 	const char *dir;
 	int n;
@@ -175,6 +176,23 @@ long long str_num(const char *s, long long lo, long long hi)
 	if (errno == ERANGE)
 		v = v < 0 ? lo : hi;
 	return v < lo ? lo : v > hi ? hi : v;
+}
+
+void stock_base(const char *version_file, char *out, size_t cap)
+{
+	const char *p = version_file + strspn(version_file, " \t\r\n");
+	size_t n = strcspn(p, " \t\r\n");
+
+	if (!cap)
+		return;
+	if (!n) {
+		p = "unknown";
+		n = strlen(p);
+	}
+	if (n > cap - 1)
+		n = cap - 1;
+	memcpy(out, p, n);
+	out[n] = 0;
 }
 
 int mtd_line(const char *line, int *idx, unsigned long *size, const char **name)

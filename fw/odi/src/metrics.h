@@ -40,7 +40,7 @@ int http_parse(const char *buf, size_t len);
 
 struct metrics_in {
 	const struct odi_stat *st;
-	const char *odi_version, *fw_version;
+	const char *odi_version, *stock_base;
 	long long uptime;          /* seconds since odi daemon started */
 	/* PON octets: dir 0 in, 1 out; 0 or -1 */
 	int (*octets)(void *ctx, int dir, uint64_t *v);

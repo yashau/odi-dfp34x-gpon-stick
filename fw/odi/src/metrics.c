@@ -232,11 +232,11 @@ size_t metrics_render(char *buf, size_t cap, const struct metrics_in *m)
 	if (!cap)
 		return 0;
 	buf[0] = 0;
-	head(&o, "odi_info", "gauge", "odi and firmware versions.");
+	head(&o, "odi_info", "gauge", "odi's version and the stock release it is built on.");
 	put(&o, "odi_info{version=\"");
 	label_value(&o, m->odi_version);
-	put(&o, "\",firmware=\"");
-	label_value(&o, m->fw_version);
+	put(&o, "\",stock_base=\"");
+	label_value(&o, m->stock_base);
 	put(&o, "\"} 1\n");
 	metric(&o, "odi_daemon_uptime_seconds", "gauge", "Seconds since odi daemon started.",
 	       m->uptime, 0);

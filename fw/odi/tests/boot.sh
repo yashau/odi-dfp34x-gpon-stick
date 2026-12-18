@@ -410,6 +410,19 @@ has 'odi daemon: started' "$T/out"
 has 'odi daemon: stopped' "$T/out"
 lacks 'omci_restart\|set \|^rg ' "$T/log"
 absent "$T/run/daemon.pid"
+# the kernel's messages for user app 5 (stock sfpapp): the daemon takes
+# them, so the kernel's send to user app (5) does not fail
+run 0 show status
+has '^sfp app     registered, nothing from the kernel yet$' "$T/out"
+printf '3 3 1\n' >"$R/fake/sfp-app"
+run 0 daemon --passes 3
+run 0 show status
+has '^sfp app     3 messages for stock sfpapp dropped (last command 1)$' "$T/out"
+echo err >"$R/fake/sfp-app"
+run 0 daemon --passes 2
+run 0 show status
+has '^sfp app     not registered: ' "$T/out"
+rm "$R/fake/sfp-app"
 # the management trap gone from RG (OMCI): added again with br0's MAC
 # (the fake kernel's); a table that never shows it: 3 tries, then quiet
 : >"$T/log"
@@ -1107,6 +1120,8 @@ lacks 'ABCD12345678' "$T/run/applied.toml"
 has '10.9.9.9' "$T/cfg/odi.toml"
 run 0 show system
 has '^mode        SAFE MODE: 3 boots' "$T/out"
+has '^stock base  V2.0.0-odi$' "$T/out"
+lacks '^firmware ' "$T/out"
 run 0 show status
 has '^SAFE MODE   3 boots' "$T/out"
 # the config commands edit odi.toml; apply is refused

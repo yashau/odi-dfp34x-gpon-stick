@@ -78,7 +78,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	c.location = "";
 	c.contact = "";
 	c.odi_version = "dev";
-	c.fw_version = "V2";
+	c.stock_base = "V2";
 	c.gpon_sn = "ABCD00000001";
 	c.olt_mode = 1;
 	c.octets = octets;

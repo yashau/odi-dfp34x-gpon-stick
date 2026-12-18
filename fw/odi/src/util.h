@@ -42,6 +42,7 @@ enum {
 	P_ARPFAIL,     /* run dir: the ARP copy adds that failed (pin.h) */
 	P_BRREADD,     /* run dir: eth0.2 added back to br0 since boot (pin.h) */
 	P_L2RULES,     /* run dir: the OLT's upstream rules for the LAN port (l2hint.h) */
+	P_SFPAPP,      /* run dir: odi daemon's count of messages for user app 5 */
 	P_NPATHS
 };
 
@@ -63,6 +64,11 @@ int ensure_dir(const char *path);
  * but defined for every input: no digits gives 0, a value outside lo..hi
  * the nearest bound. For numbers from odi's own state files and procfs. */
 long long str_num(const char *s, long long lo, long long hi);
+
+/* The stock release odi's image is built on: the first word of the
+ * stock /etc/version ("V1.1.4-250620 --  Fri Jun 20 ..."), "unknown" if
+ * there is none; cut to cap - 1 bytes. */
+void stock_base(const char *version_file, char *out, size_t cap);
 
 /* One /proc/mtd line, `mtd<n>: <size> <erasesize> "<name>"` (sizes in
  * hex): 0 with *idx, *size and *name (at the opening quote) set, or -1. */

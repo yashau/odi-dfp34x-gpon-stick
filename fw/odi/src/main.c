@@ -45,7 +45,7 @@ static const char usage_text[] =
     "  odi show dns [<name>]         resolvers; resolve a name once\n"
     "  odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)\n"
     "  odi show counters [lan|pon] [--all] [--clear]\n"
-    "  odi set <key> <value>...      change the pending config\n"
+    "  odi set <key> <value>...      change the pending config (values literal: -15)\n"
     "  odi unset <key>               back to the default\n"
     "  odi config diff [applied|startup]\n"
     "  odi config apply [--confirm <time>] [--yes]\n"
@@ -78,6 +78,18 @@ static int cmd_set(int argc, char **argv, int unset)
 	char e[256], v[256];
 	int have, k;
 
+	/* There are no options: every word after the key is a value, a
+	 * leading - too (-15). A "--" before or after the key is dropped,
+	 * for scripts that add one by habit. */
+	if (argc > 0 && !strcmp(argv[0], "--")) {
+		argc--;
+		argv++;
+	}
+	if (argc > 1 && !strcmp(argv[1], "--")) {
+		argv[1] = argv[0];
+		argc--;
+		argv++;
+	}
 	if (argc < (unset ? 1 : 2) || (unset && argc != 1))
 		return usage();
 	if ((k = reg_find(argv[0])) < 0)
@@ -575,9 +587,14 @@ static void safe_banner(void)
 
 static int show_system(const struct hw_ro *ro)
 {
-	char why[160];
+	char why[160], vf[128], base[40];
 	int n = safe_boots(), t;
+	long r = ro->read_file(ro->ctx, "/etc/version", vf, sizeof(vf) - 1);
 
+	vf[r > 0 ? r : 0] = 0;
+	stock_base(vf, base, sizeof(base));
+	/* odi is the firmware; the stock release is only what it is built on */
+	printf("odi         %s\nstock base  %s\n", ODI_VERSION, base);
 	if (safe_active(why, sizeof(why)))
 		printf(
 		    "mode        SAFE MODE: %s\n"

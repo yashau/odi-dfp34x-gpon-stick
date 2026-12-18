@@ -22,6 +22,13 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out);
 int show_identity(const struct hw_ro *h, const struct cfg *c, FILE *out);
 int show_pon(const struct hw_ro *h, FILE *out);
 int show_optics(const struct hw_ro *h, FILE *out);
+/* The host-facing SFF-8472 A0 page as /proc/lan_sds/eeprom gives it
+ * (the 2IY3's built-in lan_sds driver; no stock program reads the file,
+ * so its format is not in the dumps): raw bytes, or a hex dump with per
+ * line an optional offset ending in ':', then two-digit hex bytes (0x41
+ * too) up to the first other word (an ASCII column). Writes the bytes
+ * found to a0 (at most cap) and returns their count. */
+size_t sfp_a0_parse(const char *s, size_t n, uint8_t *a0, size_t cap);
 /* ports: bit 0 lan, bit 1 pon. */
 int show_counters(const struct hw_ro *h, unsigned ports, int all, FILE *out);
 int show_omci(const struct hw_ro *h, const struct cfg *c, FILE *out);

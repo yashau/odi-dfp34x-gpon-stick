@@ -17,7 +17,7 @@ odi show [status|system|identity|pon|optics|omci|time]
 odi show dns [<name>]         resolvers; resolve a name once
 odi log [-f] [-n <lines>]     the log ring (odi daemon keeps it in RAM)
 odi show counters [lan|pon] [--all] [--clear]
-odi set <key> <value>...      change the pending config
+odi set <key> <value>...      change the pending config (values literal: -15)
 odi unset <key>               back to the default
 odi config diff [applied|startup]
 odi config apply [--confirm <time>] [--yes]
@@ -201,7 +201,7 @@ Defaults are TOML values, as in `odi.toml`.
 | `log.targets` | list | 0 to 4 items of up to 80 bytes | `[]` | live | remote syslog over UDP: host[:port], port 514 if not given |
 | `log.format` | enum | `rfc5424`, `rfc3164` | `"rfc5424"` | live | remote syslog format |
 | `log.level` | enum | `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug` | `"info"` | live | the least severe level sent to log.targets (the ring keeps all) |
-| `log.hostname` | string | up to 63 bytes | `""` | live | HOSTNAME in remote syslog; empty = identity.gpon_sn, else "odi" |
+| `log.hostname` | string | up to 63 bytes | `""` | live | HOSTNAME in remote syslog; empty = "odi" |
 
 ### [ntp]
 

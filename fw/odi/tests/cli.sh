@@ -45,6 +45,17 @@ has 'pending; omci-restart' "$T/out"
 run 1 set identity.gpon_sn bad
 run 1 set no.such.key 1
 has 'unknown key' "$T/out"
+# a value is taken literally, a leading - too; -- may come first
+run 0 set snmp.rx_power_low -15
+has 'snmp.rx_power_low = "-15"' "$T/out"
+run 0 set snmp.rx_power_low -- -16
+has 'snmp.rx_power_low = "-16"' "$T/out"
+run 0 set -- snmp.rx_power_low -17
+has 'snmp.rx_power_low = "-17"' "$T/out"
+run 0 set snmp.trap_receivers -- 192.0.2.1 192.0.2.2
+has 'snmp.trap_receivers = \["192.0.2.1", "192.0.2.2"\]' "$T/out"
+run 0 unset -- snmp.rx_power_low
+run 0 unset snmp.trap_receivers
 run 0 config diff
 has 'identity.gpon_sn *"" -> "ABCD12345678"' "$T/out"
 run 1 config apply
@@ -324,13 +335,52 @@ has 'cfg$' "$T/run/authorized_keys"
 run 0 show
 run 0 show pon
 run 0 show optics
-has 'rx power    -20.00 dBm' "$T/out"
+has 'rx power      -20.00 dBm' "$T/out"
+has '^optics-part   DFP-34X-2C2 ' "$T/out"
+has '^part          (/proc/lan_sds/eeprom ' "$T/out"
+# vendor and part: the host's A0 page (/proc/lan_sds/eeprom), as a hex
+# dump or raw; the optics' own (the driver's transceiver) apart
+mkdir -p "$T/root/proc/lan_sds"
+a0() { # <format: hex|raw>
+	python3 -I -c '
+import sys
+a = bytearray(96)
+a[0] = 3
+a[20:36] = b"ODI".ljust(16)
+a[40:56] = b"DFP-34X-2IY3".ljust(16)
+if sys.argv[1] == "raw":
+    sys.stdout.buffer.write(bytes(a))
+else:
+    for o in range(0, 96, 16):
+        print("%04x: %s" % (o, " ".join("%02x" % b for b in a[o:o + 16])))
+' "$1" >"$T/root/proc/lan_sds/eeprom"
+}
+export ODI_FAKE_ROOT="$T/root"
+for f in hex raw; do
+	a0 $f
+	run 0 show optics
+	has '^vendor        ODI$' "$T/out"
+	has '^part          DFP-34X-2IY3$' "$T/out"
+	has '^optics-vendor VENDOR NAME ' "$T/out"
+	has '^optics-part   DFP-34X-2C2 ' "$T/out"
+done
+printf 'garbage\n' >"$T/root/proc/lan_sds/eeprom"
+run 0 show optics
+has '^part          (/proc/lan_sds/eeprom: format not recognised)$' "$T/out"
+unset ODI_FAKE_ROOT
 run 0 show identity
 run 0 show status
 has 'mac table   ageing 300.0 s, learning limit none, flush on link down on$' "$T/out"
 FAKE_L2_LIMIT=64 "$ODI" show status >"$T/out" 2>&1
 has 'learning limit 64 then drop' "$T/out"
 run 0 show counters lan
+# only counters the chip has (stock librtk's RTL9602C table)
+lacks 'RT_ERR' "$T/out"
+has '^etherStatsCRCAlignErrors ' "$T/out"
+has '^etherStatsRxOversizePkts ' "$T/out"
+run 0 show counters --all
+lacks 'RT_ERR' "$T/out"
+lacks '^dot3StatsFcsErrors' "$T/out"
 run 0 probe
 has 'value state=5' "$T/out"
 has 'pvid=1' "$T/out"

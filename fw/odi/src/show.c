@@ -126,7 +126,8 @@ static void pon_lines(const struct hw_ro *h, FILE *out)
 		fprintf(out, "%-12s%s%s\n", "serial", sn, UNV(RT_SERIAL));
 }
 
-static void optic_value(const struct hw_ro *h, int type, const char *label, FILE *out)
+/* w: the label column's width */
+static void optic_value(const struct hw_ro *h, int type, const char *label, int w, FILE *out)
 {
 	static const char *const unit[RT_TRCV_NTYPES] = { "", "", "C", "V", "mA", "dBm", "dBm" };
 	uint8_t raw[24];
@@ -134,7 +135,7 @@ static void optic_value(const struct hw_ro *h, int type, const char *label, FILE
 	int rc;
 
 	if ((rc = rt_trcv(&h->rt, type, raw))) {
-		fprintf(out, "%-12s(%s)\n", label, rterr(rc));
+		fprintf(out, "%-*s(%s)\n", w, label, rterr(rc));
 		return;
 	}
 	if (type <= RT_TRCV_PART) {
@@ -146,15 +147,136 @@ static void optic_value(const struct hw_ro *h, int type, const char *label, FILE
 		s[24] = 0;
 		for (k = (int)strlen(s); k > 0 && s[k - 1] == ' '; k--)
 			s[k - 1] = 0;
-		fprintf(out, "%-12s%s%s\n", label, s, UNV(RT_TRCV));
+		fprintf(out, "%-*s%s%s\n", w, label, s, UNV(RT_TRCV));
 		return;
 	}
 	if (type >= RT_TRCV_NTYPES || rt_trcv_value(type, raw, &v)) {
-		fprintf(out, "%-12s(no scaling for type %d)\n", label, type);
+		fprintf(out, "%-*s(no scaling for type %d)\n", w, label, type);
 		return;
 	}
-	fprintf(out, "%-12s%.2f %s  (raw %02x%02x)%s\n", label, v, unit[type], raw[0], raw[1],
+	fprintf(out, "%-*s%.2f %s  (raw %02x%02x)%s\n", w, label, v, unit[type], raw[0], raw[1],
 		UNV(RT_TRCV));
+}
+
+static int hexval(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+size_t sfp_a0_parse(const char *s, size_t n, uint8_t *a0, size_t cap)
+{
+	size_t i, got = 0;
+
+	for (i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+
+		if ((c < 0x20 && c != '\t' && c != '\r' && c != '\n') || c >= 0x7f) {
+			got = n < cap ? n : cap; /* not text: the bytes themselves */
+			memcpy(a0, s, got);
+			return got;
+		}
+	}
+	for (i = 0; i < n && got < cap;) {
+		size_t e = i, w;
+		const char *c;
+
+		while (e < n && s[e] != '\n')
+			e++;
+		if ((c = memchr(s + i, ':', e - i)))
+			i = (size_t)(c - s) + 1;
+		while (i < e && got < cap) {
+			while (i < e && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r'))
+				i++;
+			for (w = i; w < e && s[w] != ' ' && s[w] != '\t' && s[w] != '\r'; w++)
+				;
+			if (w - i == 4 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X'))
+				i += 2;
+			if (w - i != 2 || hexval(s[i]) < 0 || hexval(s[i + 1]) < 0)
+				break;
+			a0[got++] = (uint8_t)(hexval(s[i]) << 4 | hexval(s[i + 1]));
+			i = w;
+		}
+		i = e + 1;
+	}
+	return got;
+}
+
+/* The vendor name (A0 bytes 20..35) and part number (40..55) the host
+ * reads from the stick. */
+static void host_a0_lines(const struct hw_ro *h, int w, FILE *out)
+{
+	static char buf[4096];
+	static const struct {
+		const char *label;
+		int off;
+	} f[] = { { "vendor", 20 }, { "part", 40 } };
+	static const char unknown[] = "(/proc/lan_sds/eeprom: format not recognised)";
+	uint8_t a0[96];
+	char why[96], v[2][17];
+	long n = h->read_file(h->ctx, "/proc/lan_sds/eeprom", buf, sizeof(buf));
+	int k, i, bad = 1;
+
+	snprintf(why, sizeof(why), "%s", unknown);
+	if (n < 0) {
+		snprintf(why, sizeof(why), "(/proc/lan_sds/eeprom not readable: %s)",
+			 strerror((int)-n));
+	} else if (sfp_a0_parse(buf, (size_t)n, a0, sizeof(a0)) >= 56) {
+		/* both fields printable ASCII, else the format is not this */
+		bad = 0;
+		for (k = 0; k < 2; k++) {
+			for (i = 0; i < 16; i++) {
+				uint8_t c = a0[f[k].off + i];
+
+				if (c < 0x20 || c >= 0x7f)
+					bad = 1;
+				v[k][i] = (char)c;
+			}
+			v[k][16] = 0;
+			for (i = 16; i > 0 && v[k][i - 1] == ' '; i--)
+				v[k][i - 1] = 0;
+		}
+	}
+	for (k = 0; k < 2; k++)
+		fprintf(out, "%-*s%s\n", w, f[k].label, bad ? why : v[k]);
+}
+
+/* odi daemon's hold on the kernel's user app 5 (daemon.c pass_sfp_app);
+ * nothing while the daemon has not run. */
+static void sfp_app_line(FILE *out)
+{
+	FILE *f = fopen(odi_path(P_SFPAPP), "r");
+	char line[64], *e;
+	const char *p;
+	long long count = 0, last = -1, err = 0;
+	int ok = 0;
+
+	if (!f)
+		return;
+	if (fgets(line, sizeof(line), f)) { /* "<count> <last> <errno>" */
+		errno = 0;
+		count = strtoll(line, &e, 10);
+		ok = e != line;
+		last = strtoll(p = e, &e, 10);
+		ok = ok && e != p;
+		err = strtoll(p = e, &e, 10);
+		ok = ok && e != p && !errno && count >= 0 && err >= 0 && err < 4096;
+	}
+	fclose(f);
+	if (!ok)
+		fprintf(out, "%-12s(%s unreadable)\n", "sfp app", odi_path(P_SFPAPP));
+	else if (err)
+		fprintf(out, "%-12snot registered: %s\n", "sfp app", strerror((int)err));
+	else if (!count)
+		fprintf(out, "%-12sregistered, nothing from the kernel yet\n", "sfp app");
+	else
+		fprintf(out, "%-12s%lld message%s for stock sfpapp dropped (last command %lld)\n",
+			"sfp app", count, count == 1 ? "" : "s", last);
 }
 
 static void banks_line(const struct hw_ro *h, FILE *out)
@@ -293,8 +415,8 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 	int pid;
 
 	pon_lines(h, out);
-	optic_value(h, RT_TRCV_RXPWR, "rx power", out);
-	optic_value(h, RT_TRCV_TXPWR, "tx power", out);
+	optic_value(h, RT_TRCV_RXPWR, "rx power", 12, out);
+	optic_value(h, RT_TRCV_TXPWR, "tx power", 12, out);
 	if (read_text(h, "/proc/lan_sds/lan_sds_cfg", buf, sizeof(buf)) < 0)
 		snprintf(buf, sizeof(buf), "(not readable)");
 	fprintf(out, "%-12s%s (configured %s)\n", "host serdes", buf,
@@ -311,6 +433,7 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 	l2_hint(buf, out);
 	fprintf(out, "%-12sattach: ", "ext-vlan");
 	ev_state(h, applied, out);
+	sfp_app_line(out);
 	pid = h->find_pid(h->ctx, "omci_app");
 	if (pid)
 		fprintf(out, "%-12srunning (pid %d)\n", "omci_app", pid);
@@ -431,18 +554,25 @@ int show_pon(const struct hw_ro *h, FILE *out)
 
 int show_optics(const struct hw_ro *h, FILE *out)
 {
-	static const char *const label[] = { "vendor", "part",     "temperature", "voltage",
-					     "bias",   "tx power", "rx power" };
+	/* vendor and part: what the host reads; optics-*: the optics' own
+	 * EEPROM through the driver (DFP-34X-2C2 on a 2IY3) */
+	static const char *const label[] = { "optics-vendor", "optics-part", "temperature",
+					     "voltage",       "bias",        "tx power",
+					     "rx power" };
 	int t;
 
+	host_a0_lines(h, 14, out);
 	for (t = 0; t < RT_TRCV_NTYPES; t++)
-		optic_value(h, t, label[t], out);
+		optic_value(h, t, label[t], 14, out);
 	return 0;
 }
 
 int show_counters(const struct hw_ro *h, unsigned ports, int all, FILE *out)
 {
-	static const int brief[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 23, 26, 30, 31, -1 };
+	/* in-discards, FCS, too long, undersize: the counters the chip
+	 * keeps for them (dot1dTpPortInDiscards, etherStatsCRCAlignErrors,
+	 * etherStatsRx{Oversize,Undersize}Pkts; rt_mib_supported) */
+	static const int brief[] = { 0, 1, 2, 3, 11, 5, 6, 7, 8, 9, 35, 26, 57, 59, -1 };
 	static const struct {
 		int port;
 		const char *name;
@@ -460,6 +590,8 @@ int show_counters(const struct hw_ro *h, unsigned ports, int all, FILE *out)
 	for (i = 0; all ? i < RT_MIB_NCOUNTERS : brief[i] >= 0; i++) {
 		int idx = all ? i : brief[i];
 
+		if (!rt_mib_supported(idx))
+			continue;
 		fprintf(out, "%-34s", rt_mib_names[idx]);
 		for (p = 0; p < 2; p++) {
 			uint64_t v;

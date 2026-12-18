@@ -393,6 +393,8 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_TRCV:
 		switch (rt_be32(b + 0x24)) {
 		case RT_TRCV_VENDOR: memcpy(b + 0x28, "VENDOR NAME     ", 16); break;
+		/* what the 2IY3's driver answers (the host sees DFP-34X-2IY3) */
+		case RT_TRCV_PART: memcpy(b + 0x28, "DFP-34X-2C2     ", 16); break;
 		case RT_TRCV_TEMP:
 			b[0x28] = 0x2d;
 			b[0x29] = 0x80;
@@ -417,9 +419,18 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		}
 		break;
 	case RT_STAT_GET: {
+		/* the counters stock librtk's dal_rtl9602c_stat_port_get
+		 * answers RT_ERR_FAILED (1) for: the chip has none */
+		static const unsigned char none[] = { 4,  10, 12, 15, 16, 17, 23, 27,
+						      28, 29, 30, 31, 36, 37, 38, 39,
+						      40, 41, 42, 54, 55, 56, 58 };
 		uint64_t v = ((uint64_t)rt_be32(b) << 32) + 1000 * (uint64_t)rt_be32(b) +
 			     rt_be32(b + 0x20);
+		unsigned i;
 
+		for (i = 0; i < sizeof(none); i++)
+			if (rt_be32(b + 0x20) == none[i])
+				return 1;
 		rt_put32(b + 0x10, (uint32_t)(v >> 32));
 		rt_put32(b + 0x14, (uint32_t)v);
 		break;
@@ -1312,6 +1323,37 @@ static int fake_mgmt(void)
 	return 0;
 }
 
+/* The kernel's messages for user app 5: ODI_FAKE_ROOT/fake/sfp-app holds
+ * their first bytes as decimal words, each served once per process;
+ * "err" fails the registration. */
+static long fk_sfp_app_recv(void *ctx, unsigned char *buf, unsigned long cap)
+{
+	static unsigned served;
+	char b[256], *e;
+	const char *p;
+	long n = root_file("/fake/sfp-app", b, sizeof(b) - 1);
+	unsigned k = 0;
+
+	(void)ctx;
+	if (n <= 0)
+		return 0;
+	b[n] = 0;
+	if (!strncmp(b, "err", 3))
+		return -EPROTONOSUPPORT;
+	for (p = b;; p = e) {
+		unsigned long v = strtoul(p, &e, 10);
+
+		if (e == p)
+			return 0;
+		if (k++ == served) {
+			served++;
+			if (cap)
+				buf[0] = (unsigned char)v;
+			return 1;
+		}
+	}
+}
+
 static long fk_frame_recv(void *ctx, const char *ifname, unsigned char *buf, unsigned long cap,
 			  int *host)
 {
@@ -1391,6 +1433,7 @@ struct hw *fake_hw(void)
 	h.clock_step = fk_clock_step;
 	h.clock_slew = fk_clock_slew;
 	h.frame_recv = fk_frame_recv;
+	h.sfp_app_recv = fk_sfp_app_recv;
 	return &h;
 }
 

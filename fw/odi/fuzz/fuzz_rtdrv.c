@@ -1,11 +1,12 @@
 /* Fuzz everything that decodes what the kernel hands back: the RTDRV
  * struct decoders (rtdrv.c) through their users (`odi show`, `odi probe`,
- * show.c), /proc/mtd and the U-Boot environment partitions behind the
- * bank lines (show.c env_load(), fw.c fw_banks()). The input is the
- * kernel's side of the conversation, consumed in call order: per RTDRV
- * get one byte choosing the result (0 ok, 1 -errno, 2 RT_ERR) and on
- * success the struct's bytes; per file read a 16-bit length and the
- * bytes. */
+ * show.c), /proc/mtd, the host-facing EEPROM (/proc/lan_sds/eeprom,
+ * sfp_a0_parse(), also on the whole input) and the U-Boot environment
+ * partitions behind the bank lines (show.c env_load(), fw.c
+ * fw_banks()). The input is the kernel's side of the conversation,
+ * consumed in call order: per RTDRV get one byte choosing the result
+ * (0 ok, 1 -errno, 2 RT_ERR) and on success the struct's bytes; per
+ * file read a 16-bit length and the bytes. */
 #include "fuzz.h"
 
 #include <errno.h>
@@ -73,6 +74,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	FILE *out = fuzz_devnull();
 	char err[160];
 
+	{
+		uint8_t a0[96];
+
+		FUZZ_ASSERT(sfp_a0_parse((const char *)data, size, a0, sizeof(a0)) <= sizeof(a0));
+	}
 	in.p = data;
 	in.n = size;
 	memset(&h, 0, sizeof(h));

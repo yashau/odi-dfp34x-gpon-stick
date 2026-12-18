@@ -192,7 +192,9 @@ Enumerations read from `diag`'s parser:
 - Storm-control type: 0 unknown unicast, 1 unknown multicast, 2 multicast,
   3 broadcast, 4 DHCP, 5 ARP, 6 IGMP/MLD.
 - Transceiver data type: 0 vendor name, 1 part number, 2 temperature,
-  3 voltage, 4 bias current, 5 TX power, 6 RX power. The 24 bytes are raw
+  3 voltage, 4 bias current, 5 TX power, 6 RX power. Vendor and part are
+  the optics' own (`DFP-34X-2C2` on a 2IY3), not what the host reads:
+  `odi show optics` has them as `optics-vendor` and `optics-part`. The 24 bytes are raw
   SFF-8472 words (`_get_data_by_type` turns the first two bytes into °C, V, mA,
   dBm). The vendor code returns a **made-up temperature** built with `rand()`
   rather than the module's reading; `odi` decodes the SFF-8472 word as it is,
@@ -202,7 +204,13 @@ Enumerations read from `diag`'s parser:
   `ifInBroadcastPkts`, `ifInDiscards`, `ifOutOctets`, `ifOutDiscards`,
   `ifOutUcastPkts`, `ifOutMulticastPkts`, `ifOutBroadcastPkts`,
   `dot1dPortDelayExceedDiscards`, `dot1dTpPortInDiscards`, … in the order of
-  `diag`'s `diagStr_mibName` table.
+  `diag`'s `diagStr_mibName` table. The chip keeps 46 of them: librtk's
+  `dal_rtl9602c_stat_port_get` answers `RT_ERR_FAILED` for indices 4, 10,
+  12, 15–17, 23, 27–31, 36–42, 54–56 and 58 (no `ifInDiscards`, FCS,
+  too-long, undersize or oversize counters). `odi show counters` lists only
+  the rest; its short list shows `dot1dTpPortInDiscards`,
+  `etherStatsCRCAlignErrors` and `etherStatsRx{Undersize,Oversize}Pkts` for
+  those.
 
 The offsets come from tracing which stack slots each wrapper fills before the
 call and reads after it. They're the same for every caller, but they are only
@@ -216,7 +224,7 @@ Cheap `/proc` interfaces already exposing state (one `open`/`read` each):
 | Path | Use |
 |---|---|
 | `/proc/lan_sds/lan_sds_cfg` | host SerDes mode (read and write) |
-| `/proc/lan_sds/eeprom`, `dump_eeprom` | the SFP EEPROM/DDM the stick presents to the host; candidate source for optics readings |
+| `/proc/lan_sds/eeprom`, `dump_eeprom` | the SFP EEPROM/DDM the stick presents to the host; `odi show optics` reads `vendor` and `part` (A0 bytes 20–35, 40–55) from `eeprom`, raw or as a hex dump; the format is not in the dumps |
 | `/proc/rg/*` (~150 entries) | RG knobs, including broadcast, unknown-DA, unlearned-SA, ARP-request and IPv4-multicast rate limits with port masks |
 | `/proc/omci/*` | OMCI driver state (`wanInfo`, `devMode`, `l2`, `veip` …); several print to the kernel log instead of `read()` |
 | `/proc/watchdog/{watchdog_flag,kick_wdg_time,wdg_timeout}` | watchdog |
@@ -476,10 +484,13 @@ In order:
    for `auto` that is 0, what stock `runlansds.sh` writes on the 2IY3 (its
    `LAN_SDS_MODE`), before `boa`'s search takes over (`odi daemon`). Then
    write 1 to `/proc/lan_sds/sfp_app`, as stock `runlansds.sh` does next;
-   don't start `sfpapp` (in-band LOID and factory-reset commands only). The
-   kernel's `send to user app (5) fail (-1)` lines come from this: user app 5
-   is `sfpapp` (`ptk_redirect_userApp_reg(sock, 5)`), so whatever the kernel
-   redirects to it is dropped; nothing else listens for it.
+   don't start `sfpapp` (in-band LOID and factory-reset commands only).
+   The kernel then redirects host commands to user app 5, which is `sfpapp`
+   (libpr `ptk_redirect_userApp_reg(sock, 5, 1600)` on a NETLINK protocol 2
+   socket; commands 1 set LOID, 2 `flash default cs`, 3 LOID auth status),
+   and with no one registered says `send to user app (5) fail (-1)` every
+   1.2 s. `odi daemon` registers as app 5 the same way and drops what
+   comes; `odi show status`'s `sfp app` line counts it.
 7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers stock 2IY3's version, `V1.1.4-250620`, a constant in `odi`,
@@ -922,7 +933,7 @@ ttyS0::respawn:-/bin/sh
 | `/bin/dropbear`, `/bin/dropbearkey` | what `odi sshd` and `odi init` run |
 | `/lib/modules/omcidrv.ko`, `pf_rg.ko` | loaded by `odi init` |
 | `/etc/omci_mib.cfg`, `/etc/omci_custom_opt.conf` | copied to `/var/config` by `odi init` |
-| `/etc/version` | the stock image version (`odi show`, SNMP, metrics) |
+| `/etc/version` | the stock release odi is built on; its first word is the "stock base" in sysDescr, `odiStockBase` and the `stock_base` metrics label |
 | `/etc/odi/authorized_keys` | baked-in keys |
 | `/.ssh/authorized_keys` | link to `/var/run/odi/authorized_keys` (root's home is `/`) |
 | `/etc/resolv.conf` | link to `/var/run/odi/resolv.conf`, which `odi daemon` writes ([DNS](#dns)) |
@@ -1087,13 +1098,15 @@ synced, UTC.
 not given; a host name goes through [DNS](#dns)). `log.format` is `rfc5424`
 (the default; RFC 5424 over UDP as RFC 5426 has it) or `rfc3164`. `log.level`
 is the least severe level sent (default `info`; the ring keeps everything).
-`log.hostname` is the HOSTNAME field (default: `identity.gpon_sn`, else
-`odi`). All are live.
+`log.hostname` is the HOSTNAME field (default `odi`; never the GPON
+serial, which would reach every collector). All are live. At boot a target
+gets the ring from the start (the boot's lines); one added later by `config
+apply`, or a daemon restart, sends only new lines.
 
 ```
-<29>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gpon [gpon@1187710599 state="O2" prev="O5"] PON state O5 operation -> O2 standby
-<3>1 - ODI01234567 kernel - - [timeQuality tzKnown="1" isSynced="0"][meta sysUpTime="150"] eth0: link down
-<29>Dec 16 10:00:00 ODI01234567 odi[412]: PON state O5 operation -> O2 standby [gpon@1187710599 state="O2" prev="O5"]
+<29>1 2026-12-16T10:00:00.004211Z odi odi 412 gpon [gpon@1187710599 state="O2" prev="O5"] PON state O5 operation -> O2 standby
+<3>1 - odi kernel - - [timeQuality tzKnown="1" isSynced="0"][meta sysUpTime="150"] eth0: link down
+<29>Dec 16 10:00:00 odi odi[412]: PON state O5 operation -> O2 standby [gpon@1187710599 state="O2" prev="O5"]
 ```
 
 - **Before the first sync** an RFC 5424 line has the nil TIMESTAMP `-` and
@@ -1311,7 +1324,7 @@ ring_kb = 16               # the log ring in RAM: 4, 8, 16, 32 or 64 KiB
 targets = []               # remote syslog over UDP: host[:port], 514 if not given
 format = "rfc5424"         # rfc5424|rfc3164
 level = "info"             # the least severe level sent
-hostname = ""              # HOSTNAME; empty = identity.gpon_sn, else "odi"
+hostname = ""              # HOSTNAME; empty = "odi"
 
 [ntp]                      # live; odi daemon
 servers = []               # host[:port]; empty = no NTP
@@ -1432,7 +1445,7 @@ odi show [status|system|identity|pon|optics|omci|time]
 odi show counters [lan|pon] [--all] [--clear]
 odi show dns [<name>]               # the resolvers; resolve a name once
 odi log [-f] [-n <lines>]           # the log ring
-odi set <key> <value>...            # edit pending; several values for a list
+odi set <key> <value>...            # edit pending; several values for a list; values are literal (-15), an optional -- is dropped
 odi unset <key>                     # back to the default, in pending
 odi config diff [applied|startup]   # what pending (or applied) changes
 odi config apply [--confirm <time>] [--yes]
@@ -1553,7 +1566,7 @@ facility daemon, severity crit for a failure, err for an alarm, notice for
 a recovery) through `odi_log`: in the log ring and sent to `log.targets`,
 with the event's name as MSGID, `<name>@1187710599` as SD-ID and its data
 as SD parameters,
-e.g. `<26>1 2026-12-16T10:00:00.004211Z ODI01234567 odi 412 gponDown
+e.g. `<26>1 2026-12-16T10:00:00.004211Z odi odi 412 gponDown
 [gponDown@1187710599 state="1" since="0"] GPON down: the ONU is in O1, not O5`.
 
 **Todo**: a trial boot the [trial guard](#the-trial-guard) rolls back reboots
@@ -1585,11 +1598,12 @@ the daemon's uptime, `sysContact`, `sysName`, `sysLocation`) and
 |---|---|
 | `odiGpon` | ONU state (O1–O7), seconds in it, `sysUpTime` of the last change, the 7 alarms, OLT mode, `identity.gpon_sn`, signal detect and sync, PON port octets in and out (Counter64), the PON stall recovery state and its action count |
 | `odiOptics` | temperature, voltage, bias, TX and RX power, the SFF-8472 words of `rtk_ponmac_transceiver_get` as the module reports them (the vendor's `diag` invents its temperature with `rand()`; this one is the module's word) |
-| `odiSystem` | odi version, image version, running and committed bank, trial boot, daemon uptime, `omci_app` running and its restarts, `config apply --confirm` state, the last config event (applied, confirmed, rolled back) and its time, host link dropped |
+| `odiSystem` | odi version, stock base (`/etc/version`'s first word), running and committed bank, trial boot, daemon uptime, `omci_app` running and its restarts, `config apply --confirm` state, the last config event (applied, confirmed, rolled back) and its time, host link dropped |
 
 Requests are answered from the snapshot the daemon takes every pass, so a
 walk costs no hardware access except the two octet counters, read when
-asked; a value that couldn't be read has no instance (GetNext skips it).
+asked. `odiGponSerial` hands the GPON serial to anyone with the community;
+`sysName` and the metrics labels never carry it; a value that couldn't be read has no instance (GetNext skips it).
 The committed bank comes from the U-Boot environment, mapped for the read
 at start and every 5 minutes and unmapped again. The parser is strict:
 definite lengths of at most 2 bytes, integers that fit their type, OIDs of
@@ -1696,7 +1710,7 @@ the same loop: no extra process, no thread.
 
 | Metric | Type | From |
 |---|---|---|
-| `odi_info{version,firmware}` | gauge (1) | odi and the image versions |
+| `odi_info{version,stock_base}` | gauge (1) | odi's version and the stock release it is built on |
 | `odi_gpon_state`, `odi_gpon_state_seconds` | gauge | ONU state 1..7 (O1–O7) and the seconds in it |
 | `odi_gpon_alarm{alarm}` | gauge | the 7 PON alarms, 0 or 1 |
 | `odi_gpon_signal_detect`, `odi_gpon_sync` | gauge | the PON link |
@@ -1880,7 +1894,9 @@ Any failure before step 6 leaves the boot settings alone ("bank N is not
 usable now"). After the trial boot works, `odi system firmware install
 --commit` sets `sw_commit` to the running bank (nothing to do if it already
 is). `odi system firmware status` prints the running bank, the variables,
-whether this boot is a trial and the guard's state.
+whether this boot is a trial and the guard's state. `sw_version0/1` are
+what the OLT is told (decision 30), not what runs: odi never updates
+them, so they can name an older stock release than the stock base.
 Nothing else may touch the bank variables: not the OLT, not `nv` from a shell.
 
 ### The trial guard
@@ -1998,6 +2014,8 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | The management pins keep the stick reachable in bridge mode on a Calix line, and their RTDRV layouts ([Management pins](#management-pins)) | `odi probe`'s `pin` lines next to `diag l2-table get mac-ucast vid 4009 mac-address <br0's MAC>` and `diag rg get acl-filter entry <n>`; then a debug image's fibre trial with and without `odi-debug/no-l2pin` and `odi-debug/no-arp-copy`, the router's static ARP entry removed, the router's own ARP to the PON side watched |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
+| `odi daemon` holding user app 5 stops the kernel's `send to user app (5) fail (-1)` lines | `odi show status`'s `sfp app` line counting up; no such line in `odi log` |
+| `/proc/lan_sds/eeprom`'s format (`odi show optics` takes raw bytes or a hex dump) | `cat /proc/lan_sds/eeprom`; `odi show optics`' `vendor` and `part` match what the host reads (`DFP-34X-2IY3`) |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
 | `sfpapp` isn't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `rtk_port_adminEnable_set(0, 0)` takes the SFP host link down as the host sees it | [Testing on a stick](#snmp-traps-and-the-host-link-drop) |

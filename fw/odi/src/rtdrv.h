@@ -175,6 +175,11 @@ enum {
 /* Port MIB counter indices 0..68 (diag's diagStr_mibName). */
 #define RT_MIB_NCOUNTERS 69
 extern const char *const rt_mib_names[RT_MIB_NCOUNTERS];
+/* 1 if the chip keeps counter idx: stock librtk's
+ * dal_rtl9602c_stat_port_get answers RT_ERR_FAILED for the rest
+ * (ifInDiscards, dot3StatsFcsErrors, FrameTooLongs, etherStats
+ * Undersize/Oversize, the rx size bins, ...). */
+int rt_mib_supported(int idx);
 /* diagStr_gponFsmStatus: 0 unknown, 1..7 = O1..O7 */
 extern const char *const rt_pon_state_names[8];
 /* diagStr_gponAlarmType: 0 none, 1 LOS ... 7 */

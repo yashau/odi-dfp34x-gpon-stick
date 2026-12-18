@@ -1552,6 +1552,20 @@ static void test_versions(void)
 	omci_versions(&c1, env, &v);
 	CHECK_STR(v.sw[0], "A1");
 	CHECK_STR(v.sw[1], "V9.2");
+
+	/* the stock base: /etc/version's first word, whole */
+	{
+		char b[40];
+
+		stock_base("V1.1.4-250620 --  Fri Jun 20 04:58:34 PM CST 2025\n", b, sizeof(b));
+		CHECK_STR(b, "V1.1.4-250620");
+		stock_base("  V2.0.0-odi\r\n", b, sizeof(b));
+		CHECK_STR(b, "V2.0.0-odi");
+		stock_base("", b, sizeof(b));
+		CHECK_STR(b, "unknown");
+		stock_base("V1234567890", b, 6);
+		CHECK_STR(b, "V1234");
+	}
 }
 
 /* ---- flash shim ---- */

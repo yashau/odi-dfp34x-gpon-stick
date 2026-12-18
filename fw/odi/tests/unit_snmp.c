@@ -374,7 +374,7 @@ static void ctx_init(struct mib_ctx *c)
 	c->location = "";
 	c->contact = "";
 	c->odi_version = "dev";
-	c->fw_version = "V2";
+	c->stock_base = "V2";
 	c->gpon_sn = "ABCD00000001";
 	c->olt_mode = 1;
 	c->octets = fake_octets;

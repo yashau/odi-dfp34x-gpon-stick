@@ -47,6 +47,8 @@
  *   every 1 s   the debug build only: the management ladder (ladder.h)
  *               counts br0's unicast and, once management is lost
  *               after O5, tries its steps
+ *   every pass  user app 5 (stock sfpapp) taken and drained, so the
+ *               kernel's redirect to it stops failing (pass_sfp_app)
  *   every pass  the status snapshot, events (syslog, SNMP traps) and the
  *               host link drop, outside the lock (snmp_agent.c); SNMP
  *               requests and /metrics scrapes are answered as they
@@ -782,6 +784,39 @@ static void pass_l2scan(const struct hw *h, struct dstate *d, int n, FILE *o)
 	(void)h->read_file(h->ctx, "/proc/omci/l2", buf, sizeof(buf));
 }
 
+/* The kernel's packet redirect to user app 5, stock sfpapp (hw.h
+ * sfp_app_recv): with no one registered it says "send to user app (5)
+ * fail (-1)" every 1.2 s. The daemon takes app 5 and drops what comes:
+ * in-band LOID and factory-reset commands from the host, which odi does
+ * not offer. Every pass (a failed registration every 60), the count to
+ * P_SFPAPP for show status: "<count> <last command> <errno>". */
+static void pass_sfp_app(const struct hw *h, int n)
+{
+	static long long count;
+	static int last = -1, err = -1; /* -1: not tried yet */
+	unsigned char b[1];
+	char line[64];
+	int k, e;
+	long r = 0;
+
+	if (!h->sfp_app_recv || (err > 0 && n % 60))
+		return;
+	for (k = 0; k < 16 && (r = h->sfp_app_recv(h->ctx, b, sizeof(b))) > 0; k++) {
+		count++;
+		last = b[0];
+	}
+	e = r < 0 ? (int)-r : 0;
+	if (e && e != err)
+		odi_log(LS_WARNING, "sfpapp", NULL,
+			"user app 5 (stock sfpapp) not taken: %s; the kernel's sends to it fail",
+			strerror(e));
+	if (!k && e == err)
+		return;
+	err = e;
+	snprintf(line, sizeof(line), "%lld %d %d\n", count, last, err);
+	atomic_write(odi_path(P_SFPAPP), line, strlen(line));
+}
+
 /* One pass: the timed work, every tick. */
 static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 {
@@ -824,6 +859,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 	else
 		ladder_pass(h, &d->ladder, 0, o);
 #endif
+	pass_sfp_app(h, n);
 	agent_pass(h, n, locked ? &s : NULL, reloaded, o);
 	if (n % 5 == 0)
 		pass_health(h, now);

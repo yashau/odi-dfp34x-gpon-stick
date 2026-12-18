@@ -80,6 +80,9 @@ P_syslog=$(port syslog) P_trap=$(port trap) P_free=$(port free)
 boot_clock
 printf '<3>[    1.500000] eth0: link down\n<6>odi init: done, 0 failures\n' >"$T/run/proc-kmsg"
 cat >"$T/cfg/odi.toml" <<EOF
+[identity]
+gpon_sn = "ABCD12345678"
+
 [management]
 dns = ["127.0.0.1:$P_dns", "192.0.2.53"]
 
@@ -182,6 +185,25 @@ run 1 set log.targets 'bad host'
 run 0 unset log.ring_kb
 run 0 unset log.level
 run 0 unset log.format
+# log.hostname empty: "odi", never the GPON serial
+run 0 unset log.hostname
+run 0 config apply
+sleep 0.5
+devlog '<30>x[3]: default-host'
+wait_for 'default-host' "$S"
+hasE '^<30>1 20[^ ]+Z odi x 3 - - default-host$' "$S"
+lacks 'ABCD12345678' "$S"
+# a target added by config apply gets only new lines, not the ring
+run 0 set log.targets "logs.test:$P_syslog" "127.0.0.1:$P_syslog"
+run 0 config apply
+sleep 0.5
+devlog '<30>x[4]: two-targets'
+wait_for 'two-targets' "$S"
+sleep 0.5
+count 2 'two-targets' "$S"
+count 1 'eth0: link down' "$S"
+count 1 'default-host' "$S"
+run 0 set log.targets "logs.test:$P_syslog"
 run 0 config apply
 stop_daemon
 has 'odi daemon: stopped' "$T/dout"
