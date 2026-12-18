@@ -393,6 +393,8 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 	case RT_TRCV:
 		switch (rt_be32(b + 0x24)) {
 		case RT_TRCV_VENDOR: memcpy(b + 0x28, "VENDOR NAME     ", 16); break;
+		/* what the 2IY3's driver answers (the host sees DFP-34X-2IY3) */
+		case RT_TRCV_PART: memcpy(b + 0x28, "DFP-34X-2C2     ", 16); break;
 		case RT_TRCV_TEMP:
 			b[0x28] = 0x2d;
 			b[0x29] = 0x80;

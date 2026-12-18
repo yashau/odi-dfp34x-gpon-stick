@@ -335,7 +335,39 @@ has 'cfg$' "$T/run/authorized_keys"
 run 0 show
 run 0 show pon
 run 0 show optics
-has 'rx power    -20.00 dBm' "$T/out"
+has 'rx power      -20.00 dBm' "$T/out"
+has '^optics-part   DFP-34X-2C2 ' "$T/out"
+has '^part          (/proc/lan_sds/eeprom ' "$T/out"
+# vendor and part: the host's A0 page (/proc/lan_sds/eeprom), as a hex
+# dump or raw; the optics' own (the driver's transceiver) apart
+mkdir -p "$T/root/proc/lan_sds"
+a0() { # <format: hex|raw>
+	python3 -I -c '
+import sys
+a = bytearray(96)
+a[0] = 3
+a[20:36] = b"ODI".ljust(16)
+a[40:56] = b"DFP-34X-2IY3".ljust(16)
+if sys.argv[1] == "raw":
+    sys.stdout.buffer.write(bytes(a))
+else:
+    for o in range(0, 96, 16):
+        print("%04x: %s" % (o, " ".join("%02x" % b for b in a[o:o + 16])))
+' "$1" >"$T/root/proc/lan_sds/eeprom"
+}
+export ODI_FAKE_ROOT="$T/root"
+for f in hex raw; do
+	a0 $f
+	run 0 show optics
+	has '^vendor        ODI$' "$T/out"
+	has '^part          DFP-34X-2IY3$' "$T/out"
+	has '^optics-vendor VENDOR NAME ' "$T/out"
+	has '^optics-part   DFP-34X-2C2 ' "$T/out"
+done
+printf 'garbage\n' >"$T/root/proc/lan_sds/eeprom"
+run 0 show optics
+has '^part          (/proc/lan_sds/eeprom: format not recognised)$' "$T/out"
+unset ODI_FAKE_ROOT
 run 0 show identity
 run 0 show status
 has 'mac table   ageing 300.0 s, learning limit none, flush on link down on$' "$T/out"

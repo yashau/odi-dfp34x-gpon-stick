@@ -192,7 +192,9 @@ Enumerations read from `diag`'s parser:
 - Storm-control type: 0 unknown unicast, 1 unknown multicast, 2 multicast,
   3 broadcast, 4 DHCP, 5 ARP, 6 IGMP/MLD.
 - Transceiver data type: 0 vendor name, 1 part number, 2 temperature,
-  3 voltage, 4 bias current, 5 TX power, 6 RX power. The 24 bytes are raw
+  3 voltage, 4 bias current, 5 TX power, 6 RX power. Vendor and part are
+  the optics' own (`DFP-34X-2C2` on a 2IY3), not what the host reads:
+  `odi show optics` has them as `optics-vendor` and `optics-part`. The 24 bytes are raw
   SFF-8472 words (`_get_data_by_type` turns the first two bytes into °C, V, mA,
   dBm). The vendor code returns a **made-up temperature** built with `rand()`
   rather than the module's reading; `odi` decodes the SFF-8472 word as it is,
@@ -222,7 +224,7 @@ Cheap `/proc` interfaces already exposing state (one `open`/`read` each):
 | Path | Use |
 |---|---|
 | `/proc/lan_sds/lan_sds_cfg` | host SerDes mode (read and write) |
-| `/proc/lan_sds/eeprom`, `dump_eeprom` | the SFP EEPROM/DDM the stick presents to the host; candidate source for optics readings |
+| `/proc/lan_sds/eeprom`, `dump_eeprom` | the SFP EEPROM/DDM the stick presents to the host; `odi show optics` reads `vendor` and `part` (A0 bytes 20–35, 40–55) from `eeprom`, raw or as a hex dump; the format is not in the dumps |
 | `/proc/rg/*` (~150 entries) | RG knobs, including broadcast, unknown-DA, unlearned-SA, ARP-request and IPv4-multicast rate limits with port masks |
 | `/proc/omci/*` | OMCI driver state (`wanInfo`, `devMode`, `l2`, `veip` …); several print to the kernel log instead of `read()` |
 | `/proc/watchdog/{watchdog_flag,kick_wdg_time,wdg_timeout}` | watchdog |
@@ -2009,6 +2011,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | The management pins keep the stick reachable in bridge mode on a Calix line, and their RTDRV layouts ([Management pins](#management-pins)) | `odi probe`'s `pin` lines next to `diag l2-table get mac-ucast vid 4009 mac-address <br0's MAC>` and `diag rg get acl-filter entry <n>`; then a debug image's fibre trial with and without `odi-debug/no-l2pin` and `odi-debug/no-arp-copy`, the router's static ARP entry removed, the router's own ARP to the PON side watched |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
+| `/proc/lan_sds/eeprom`'s format (`odi show optics` takes raw bytes or a hex dump) | `cat /proc/lan_sds/eeprom`; `odi show optics`' `vendor` and `part` match what the host reads (`DFP-34X-2IY3`) |
 | BOSA calibration isn't in `/var/config` | `ls /var/config`; the boot log line `rtkbosa: Use general file` (read `/proc/kmsg` after boot) |
 | `sfpapp` isn't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `rtk_port_adminEnable_set(0, 0)` takes the SFP host link down as the host sees it | [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
