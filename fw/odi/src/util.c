@@ -57,6 +57,7 @@ const char *odi_path(int which)
 		[P_RGLAN] = "rg-lan",
 		[P_ARPFAIL] = "arp-copy-fails",
 		[P_BRREADD] = "br0-readds",
+		[P_L2RULES] = "omci-l2-rules",
 	};
 	const char *dir;
 	int n;

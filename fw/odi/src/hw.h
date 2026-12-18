@@ -38,6 +38,10 @@ struct hw {
 	/* Boot-time plumbing for `odi init`. All return 0 or -errno. */
 	int (*mount)(void *ctx, const char *src, const char *dir, const char *type);
 	int (*insmod)(void *ctx, const char *path);
+	/* Bind-mount the file or directory src over dir, and the lazy
+	 * unmount of dir (MNT_DETACH: a process still using it keeps it). */
+	int (*bind_mount)(void *ctx, const char *src, const char *dir);
+	int (*umount)(void *ctx, const char *dir);
 	/* Run a program and wait for it: its exit status, or -errno. */
 	int (*run)(void *ctx, char *const argv[]);
 	/* Create bridge br (if missing), add port, set the MAC (NULL: keep

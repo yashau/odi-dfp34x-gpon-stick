@@ -4,14 +4,43 @@
  * line. Properties: every field of the record is NUL-terminated inside
  * its buffer, the priority is a valid one, and the record formats in each
  * output form (RFC 5424, RFC 3164, the local `odi log` line) inside the
- * datagram bound. */
+ * datagram bound. A kmsg input also goes, split at its newlines, through
+ * the scan of the OLT's VLAN rules (l2hint.h): a count of 0 or more,
+ * every kept rule's VIDs -1 or 0..4095. */
 #include "fuzz.h"
 
+#include "../src/l2hint.h"
 #include "../src/log.h"
 
 static void bounded(const char *s, size_t cap)
 {
 	FUZZ_ASSERT(memchr(s, 0, cap) != NULL);
+}
+
+static void scan(const char *text)
+{
+	static char one[LOG_LINE_MAX + 1];
+	struct l2rule r[L2_MAX];
+	const char *p = text, *nl;
+	size_t k;
+	int n, i;
+
+	l2_scan_start();
+	do {
+		nl = strchr(p, '\n');
+		k = nl ? (size_t)(nl - p) : strlen(p);
+		memcpy(one, p, k);
+		one[k] = 0;
+		l2_kmsg(one);
+		if (nl)
+			p = nl + 1;
+	} while (nl);
+	n = l2_scan_end(r);
+	FUZZ_ASSERT(n >= 0);
+	for (i = 0; i < n && i < L2_MAX; i++) {
+		FUZZ_ASSERT(r[i].cvid >= -1 && r[i].cvid <= 4095);
+		FUZZ_ASSERT(r[i].ponvid >= -1 && r[i].ponvid <= 4095);
+	}
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -32,6 +61,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		line[n] = 0;
 		log_parse_kmsg(line, &r, &kts);
 		FUZZ_ASSERT(kts >= -1);
+		memcpy(line, data + 1, n);
+		line[n] = 0;
+		scan(line);
 	} else {
 		log_parse_local((const char *)data + 1, size - 1, &r);
 	}

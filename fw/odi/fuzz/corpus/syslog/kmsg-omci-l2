@@ -1,0 +1,13 @@
+<4>Application ID: 0, uniMask: 1, dsCf=129 usCf[0]=128 
+<4>Index: 128
+<4>      direction: Upstream
+<4>         TagVID: 10
+<4>            UNI: 0
+<4>Upstream action: 
+<4>Ctag VID action: Assign
+<4>Ctag VID: 66
+<4>Index: 129
+<4>      direction: Downstream
+<4>Downstream action: 
+<4>Ctag VID action: Assign
+<4>Ctag VID: 10
