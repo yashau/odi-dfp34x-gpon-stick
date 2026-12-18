@@ -15,6 +15,7 @@
 
 #include "ctl.h"
 #include "hw.h"
+#include "pin.h"
 #include "rtdrv.h"
 #include "show.h"
 #include "util.h"
@@ -64,15 +65,17 @@ static unsigned this_boot(void)
 	return n;
 }
 
-/* boot-<n>.log, snap-<n>.log, fast-<n>.log, link-<n>.log (1), the same
- * with .gz (2): *n set; 0 for any other name. */
+/* boot-<n>.log, snap-<n>.log, fast-<n>.log, link-<n>.log, pon-<n>.log
+ * (1), the same with .gz (2): *n set; 0 for any other name. */
 static int ring_name(const char *name, unsigned *n)
 {
 	const char *p = name + 5;
 	unsigned long v = 0;
 
-	if (strncmp(name, "boot-", 5) && strncmp(name, "snap-", 5) && strncmp(name, "fast-", 5) &&
-	    strncmp(name, "link-", 5))
+	if (!strncmp(name, "pon-", 4))
+		p = name + 4;
+	else if (strncmp(name, "boot-", 5) && strncmp(name, "snap-", 5) &&
+		 strncmp(name, "fast-", 5) && strncmp(name, "link-", 5))
 		return 0;
 	if (*p < '0' || *p > '9')
 		return 0;
@@ -145,12 +148,12 @@ static unsigned long long free_bytes(void)
 
 static void drop_boot(unsigned n)
 {
-	static const char *const kind[] = { "boot", "snap", "fast", "link" };
+	static const char *const kind[] = { "boot", "snap", "fast", "link", "pon" };
 	static const char *const ext[] = { "", ".gz" };
 	char name[32], p[320];
 	unsigned k;
 
-	for (k = 0; k < 8; k++) {
+	for (k = 0; k < 10; k++) {
 		snprintf(name, sizeof(name), "%s-%u.log%s", kind[k / 2], n, ext[k % 2]);
 		dpath(p, sizeof(p), name);
 		unlink(p);
@@ -191,8 +194,9 @@ static int append_raw(const char *path, const char *data, size_t len)
 int dbg_append(int kind, const char *data, size_t len)
 {
 	char name[32], p[320], m[DBG_RESERVE];
-	static const char *const kname[] = { "boot", "snap", "fast", "link" };
-	static const unsigned long caps[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX, DBG_LINK_MAX };
+	static const char *const kname[] = { "boot", "snap", "fast", "link", "pon" };
+	static const unsigned long caps[] = { DBG_BOOT_MAX, DBG_SNAP_MAX, DBG_FAST_MAX,
+					      DBG_LINK_MAX, DBG_PON_MAX };
 	unsigned long cap = caps[kind], size, total, limit, room, keep = 0;
 	unsigned n = this_boot();
 	struct stat st;
@@ -203,9 +207,10 @@ int dbg_append(int kind, const char *data, size_t len)
 		errno = ENOENT;
 		return -1;
 	}
-	if (kind != DBG_BOOT) {
+	if (kind != DBG_BOOT && kind != DBG_PON) {
 		/* boot-<n>.log's share: what it may still grow by under its
-		 * own cap is not the snapshots' to take */
+		 * own cap is not the snapshots' to take (the O5 capture's
+		 * is kept from it, not the other way round) */
 		snprintf(name, sizeof(name), "boot-%u.log", n);
 		dpath(p, sizeof(p), name);
 		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
@@ -218,6 +223,14 @@ int dbg_append(int kind, const char *data, size_t len)
 		dpath(p, sizeof(p), name);
 		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
 		keep += size < DBG_LINK_MAX ? DBG_LINK_MAX - size : 0;
+	}
+	if (kind != DBG_PON) {
+		/* and pon-<n>.log's: the O5 capture is nobody else's to
+		 * take, the boot log's lines included */
+		snprintf(name, sizeof(name), "pon-%u.log", n);
+		dpath(p, sizeof(p), name);
+		size = stat(p, &st) ? 0 : (unsigned long)st.st_size;
+		keep += size < DBG_PON_MAX ? DBG_PON_MAX - size : 0;
 	}
 	snprintf(name, sizeof(name), "%s-%u.log", kname[kind], n);
 	dpath(p, sizeof(p), name);
@@ -355,7 +368,7 @@ int dbg_open(void)
 	if (atomic_write(p, b, (size_t)k) < 0)
 		return -1;
 	/* The ring: the last DBG_RING boots, this one included, and room for
-	 * this one's boot log, link log and a snapshot log's worth under the
+	 * this one's boot log, link log, O5 capture and a snapshot log's worth under the
 	 * total (snap and fast share whatever else is left). At most a ring's worth of
 	 * rounds plus one per boot number left over (an unlink that fails
 	 * must not spin). */
@@ -364,7 +377,7 @@ int dbg_open(void)
 
 		if (!old || old >= n ||
 		    (old + DBG_RING > n &&
-		     t + DBG_BOOT_MAX + DBG_LINK_MAX + DBG_SNAP_MAX <= DBG_TOTAL_MAX))
+		     t + DBG_BOOT_MAX + DBG_LINK_MAX + DBG_SNAP_MAX + DBG_PON_MAX <= DBG_TOTAL_MAX))
 			break;
 		drop_boot(old);
 	}
@@ -447,7 +460,7 @@ int dbg_skip_rg(void)
 
 int cmd_debug_log(int argc, char **argv)
 {
-	static char in[8192];
+	static char in[16384];
 	char line[512];
 	size_t n = 0, o;
 	ssize_t r;
@@ -455,7 +468,7 @@ int cmd_debug_log(int argc, char **argv)
 	int kind, k, i, state, bad = 0;
 
 	if (argc < 1)
-		return err1("usage: odi debug-log boot|snap|fast|link [text...]") + 1;
+		return err1("usage: odi debug-log boot|snap|fast|link|pon [text...]") + 1;
 	if (!strcmp(argv[0], "boot"))
 		kind = DBG_BOOT;
 	else if (!strcmp(argv[0], "snap"))
@@ -464,8 +477,10 @@ int cmd_debug_log(int argc, char **argv)
 		kind = DBG_FAST;
 	else if (!strcmp(argv[0], "link"))
 		kind = DBG_LINK;
+	else if (!strcmp(argv[0], "pon"))
+		kind = DBG_PON;
 	else
-		return err1("usage: odi debug-log boot|snap|fast|link [text...]") + 1;
+		return err1("usage: odi debug-log boot|snap|fast|link|pon [text...]") + 1;
 	state = boot_state(&b);
 	if (state == 0 || (state < 0 && kind != DBG_BOOT))
 		return err1("debug-log: no debug log this boot");
@@ -615,17 +630,248 @@ static void probe_switch(const struct rtio *rt)
 	}
 }
 
+/* Runs of equal lines: "<what> <first>-<last>: <line>" once per run.
+ * run_add(r, i, line) for i = first, first + 1, ..., run_end at the end. */
+struct run {
+	const char *what;
+	unsigned first, last;
+	int have;
+	char line[160];
+};
+
+static void run_flush(struct run *r)
+{
+	if (!r->have)
+		return;
+	if (r->first == r->last)
+		printf("%s %u: %s\n", r->what, r->first, r->line);
+	else
+		printf("%s %u-%u: %s\n", r->what, r->first, r->last, r->line);
+	r->have = 0;
+}
+
+static void run_add(struct run *r, unsigned i, const char *line)
+{
+	if (r->have && !strcmp(r->line, line)) {
+		r->last = i;
+		return;
+	}
+	run_flush(r);
+	snprintf(r->line, sizeof(r->line), "%s", line);
+	r->first = r->last = i;
+	r->have = 1;
+}
+
+static int get1(const struct rtio *rt, enum rt_call c, uint8_t *b, unsigned off, uint32_t v)
+{
+	rt_enc(b, c);
+	rt_put32(b + off, v);
+	return rt_do_get(rt, c, b);
+}
+
+/* The O5 capture's state dump (debug.sh, pon-<n>.log): what the switch
+ * and RG hold that decides whether a frame for br0 gets to the CPU. */
+static void probe_pon(const struct hw_ro *h)
+{
+	const struct rtio *rt = &h->rt;
+	uint8_t b[RT_BUF_MAX];
+	struct run r = { 0 };
+	char line[160];
+	uint32_t n, v, rate, ifg;
+	unsigned k;
+	int rc;
+
+	probe_switch(rt);
+	probe_bridge(h, stdout);
+	/* the switch's VLAN table and RG's, as runs of equal VLANs */
+	r.what = "vlan";
+	for (k = 0; k < 4096; k++) {
+		uint32_t m = 0, u = 0, f = 0;
+		int r1 = get1(rt, RT_VLAN_PORT_GET, b, 0, k), r2;
+
+		if (!r1) {
+			m = rt_be32(b + 0x10);
+			u = rt_be32(b + 0x14);
+		}
+		r2 = get1(rt, RT_VLAN_FID_GET, b, 0, k);
+		if (!r2)
+			f = rt_be32(b + 8);
+		if (r1)
+			snprintf(line, sizeof(line), "?(%s)", rterr(r1));
+		else
+			snprintf(line, sizeof(line), "member=0x%x untag=0x%x fid=%s%u", m, u,
+				 r2 ? "?" : "", f);
+		run_add(&r, k, line);
+	}
+	run_flush(&r);
+	r.what = "rg-vlan";
+	for (k = 0; k < 4096; k++) {
+		if ((rc = get1(rt, RT_RG_CVLAN_GET, b, 0, k)))
+			snprintf(line, sizeof(line), "?(%s)", rterr(rc));
+		else
+			snprintf(line, sizeof(line), "ivl=%u member=0x%x untag=0x%x customer=%u",
+				 rt_be32(b + 4), rt_be32(b + 8), rt_be32(b + 12), rt_be32(b + 24));
+		run_add(&r, k, line);
+	}
+	run_flush(&r);
+	/* every switch share meter, then RG's */
+	r.what = "meter";
+	if ((rc = rt_meters(rt, &n)))
+		printf("meters ?(%s)\n", rterr(rc));
+	else
+		for (k = 0; k < n && k < 256; k++) {
+			rt_enc_meter_get(b, (int)k);
+			if ((rc = rt_do_get(rt, RT_METER_GET, b))) {
+				snprintf(line, sizeof(line), "?(%s)", rterr(rc));
+			} else {
+				rt_dec_meter(b, &rate, &ifg);
+				rt_enc_meter_mode_get(b, (int)k);
+				v = rt_do_get(rt, RT_METER_MODE_GET, b) ? 2 : rt_dec_meter_mode(b);
+				snprintf(line, sizeof(line), "rate=%u ifg=%u mode=%s", rate, ifg,
+					 v == 2 ? "?"
+					 : v    ? "pps"
+						: "bits");
+			}
+			run_add(&r, k, line);
+		}
+	run_flush(&r);
+	r.what = "rg-meter";
+	for (k = 0; k < 64; k++) {
+		if ((rc = get1(rt, RT_RG_METER_GET, b, 0, k)))
+			snprintf(line, sizeof(line), "?(%s)", rterr(rc));
+		else
+			snprintf(line, sizeof(line), "rate=%u ifg=%u", rt_be32(b + 4),
+				 rt_be32(b + 8));
+		run_add(&r, k, line);
+	}
+	run_flush(&r);
+	/* the switch ACL entries in use (RG's and odi's ARP copy) */
+	for (k = 0, n = 0; k < RT_ACL_MAX; k++) {
+		struct rt_acl_entry a;
+
+		rt_enc_acl_get(b, k);
+		if (rt_do_get(rt, RT_ACL_ENTRY_GET, b))
+			break;
+		rt_dec_acl(b, &a);
+		if (!a.valid)
+			continue;
+		n++;
+		printf("acl %u template=%u ports=0x%x fwd=%u act=%u to=0x%x\n", a.index, a.tmpl,
+		       a.ports, a.fwd_en, a.fwd_act, a.fwd_ports);
+	}
+	printf("acl entries in use: %u of %u read\n", n, k);
+}
+
+/* sysfs counter, or "?" */
+static void ifstat(const struct hw_ro *h, const char *ifn, const char *name, char *s, size_t cap)
+{
+	char p[96], t[32], *end;
+	long n;
+	unsigned long long v;
+
+	snprintf(p, sizeof(p), "/sys/class/net/%s/statistics/%s", ifn, name);
+	n = h->read_file(h->ctx, p, t, sizeof(t) - 1);
+	t[n > 0 ? n : 0] = 0;
+	v = strtoull(t, &end, 10);
+	if (n > 0 && end != t)
+		snprintf(s, cap, "%llu", v);
+	else
+		snprintf(s, cap, "?");
+}
+
+/* "Icmp: ... InEchos ..." over "Icmp: <values>" in /proc/net/snmp: the
+ * value under name, or -1 */
+static long long snmp_icmp(const struct hw_ro *h, const char *name)
+{
+	static char t[4096];
+	char *hdr, *val, *nl, *hs, *vs;
+	const char *ht, *vt;
+	long n = h->read_file(h->ctx, "/proc/net/snmp", t, sizeof(t) - 1);
+
+	if (n <= 0)
+		return -1;
+	t[n] = 0;
+	if (!(hdr = strstr(t, "Icmp: ")) || !(nl = strchr(hdr, '\n')) || strncmp(nl + 1, "Icmp: ", 6))
+		return -1;
+	*nl = 0;
+	val = nl + 1;
+	if ((nl = strchr(val, '\n')))
+		*nl = 0;
+	ht = strtok_r(hdr + 6, " ", &hs);
+	vt = strtok_r(val + 6, " ", &vs);
+	for (; ht && vt; ht = strtok_r(NULL, " ", &hs), vt = strtok_r(NULL, " ", &vs))
+		if (!strcmp(ht, name))
+			return strtoll(vt, NULL, 10);
+	return -1;
+}
+
+/* One line, the O5 capture's 1 s counters:
+ * "eth0.2 rx=.. tx=.. br0 rx=.. tx=.. lan in=.. out=.. drop=.. tpD=.. cpu in=.. out=.. icmp echo=.. reply=.." */
+static void probe_counters(const struct hw_ro *h)
+{
+	const struct rtio *rt = &h->rt;
+	/* ifInUcastPkts + ifInMulticastPkts + ifInBroadcastPkts, the same
+	 * out, etherStatsDropEvents, dot1dTpPortInDiscards */
+	static const int in[] = { 1, 2, 3 }, out[] = { 7, 8, 9 };
+	static const char *const ifn[] = { "eth0.2", "br0" };
+	unsigned i, k, p;
+	char rx[24], tx[24];
+	uint64_t v, sum;
+	long long e, r;
+
+	for (i = 0; i < 2; i++) {
+		ifstat(h, ifn[i], "rx_packets", rx, sizeof(rx));
+		ifstat(h, ifn[i], "tx_packets", tx, sizeof(tx));
+		printf("%s%s rx=%s tx=%s", i ? " " : "", ifn[i], rx, tx);
+	}
+	for (p = 0; p < 2; p++) {
+		int port = p ? RT_PORT_CPU : RT_PORT_LAN, bad;
+
+		printf(" %s", p ? "cpu" : "lan");
+		for (k = 0, sum = 0, bad = 0; k < 3; k++)
+			if (rt_stat(rt, port, in[k], &v))
+				bad = 1;
+			else
+				sum += v;
+		bad ? printf(" in=?") : printf(" in=%llu", (unsigned long long)sum);
+		for (k = 0, sum = 0, bad = 0; k < 3; k++)
+			if (rt_stat(rt, port, out[k], &v))
+				bad = 1;
+			else
+				sum += v;
+		bad ? printf(" out=?") : printf(" out=%llu", (unsigned long long)sum);
+		if (p)
+			continue;
+		rt_stat(rt, port, 26, &v) ? printf(" drop=?")
+					  : printf(" drop=%llu", (unsigned long long)v);
+		rt_stat(rt, port, 11, &v) ? printf(" tpD=?")
+					  : printf(" tpD=%llu", (unsigned long long)v);
+	}
+	e = snmp_icmp(h, "InEchos");
+	r = snmp_icmp(h, "OutEchoReps");
+	if (e < 0 || r < 0)
+		printf(" icmp ?\n");
+	else
+		printf(" icmp echo=%lld reply=%lld\n", e, r);
+}
+
 int cmd_debug_probe(int argc, char **argv)
 {
 	struct hw_ro ro = hw_readonly(odi_hw());
+	static const char usage[] = "usage: odi debug-probe state|switch|pon|counters";
 
-	if (argc != 1 || (strcmp(argv[0], "state") && strcmp(argv[0], "switch")))
-		return err1("usage: odi debug-probe state|switch") + 1;
+	if (argc != 1)
+		return err1(usage) + 1;
 	if (!strcmp(argv[0], "state"))
 		probe_state(&ro.rt);
-	else {
+	else if (!strcmp(argv[0], "switch")) {
 		probe_switch(&ro.rt);
 		probe_bridge(&ro, stdout);
-	}
+	} else if (!strcmp(argv[0], "pon"))
+		probe_pon(&ro);
+	else if (!strcmp(argv[0], "counters"))
+		probe_counters(&ro);
+	else
+		return err1(usage) + 1;
 	return fflush(stdout) != 0;
 }

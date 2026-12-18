@@ -118,6 +118,9 @@ Tcp: 1 200
 Udp: InDatagrams NoPorts InErrors OutDatagrams
 Udp: 30 4 0 6
 EOF
+# odi reads sysfs and /proc/net/snmp through its fake root
+ln -s "$T/sys" "$R/sys"
+mkdir -p "$R/proc/net" && cp "$P/net/snmp" "$R/proc/net/snmp"
 printf 'IP address       HW type     Flags       HW address            Mask     Device\n192.168.1.2      0x1         0x2         02:aa:bb:cc:dd:99     *        br0\n' > "$P/net/arp"
 mkdir -p "$P/sys/net/ipv4/conf/all" "$P/sys/net/ipv4/conf/br0" "$P/rtl8686gmac"
 echo 0 > "$P/sys/net/ipv4/conf/all/rp_filter"
@@ -256,16 +259,19 @@ has '^kmsg \[2.000000\] kernel line 2$' "$S2"
 c=$(grep -c '^kmsg \[2.000000\] kernel line 2$' "$S2")
 if [ "$c" = 1 ]; then ok; else bad "kernel line 2 logged $c times, want 1"; fi
 # the PON state: once at the start, then each change, which starts 30 s
-# of 1 s snapshots; no regular ones meanwhile
+# of 1 s snapshots (as many as fast-<n>.log's 8 KiB cap holds); no
+# regular ones meanwhile
 has '\] pon: pon O1 initial sd=1 sync=1 alarms=SD rx=-20.00dBm$' "$D/boot-2.log"
 has '\] pon: O1 -> O5: pon O5 operation sd=1 sync=1 alarms=SD rx=-20.00dBm; 1 s snapshots for 30 s$' "$D/boot-2.log"
 c=$(grep -c '\] pon: ' "$D/boot-2.log")
 if [ "$c" = 2 ]; then ok; else bad "$c pon lines, want 2"; fi
 has '^== \[250.00\] fast +0 s$' "$F2"
 has '^== \[251.00\] fast +1 s$' "$F2"
-has '^== \[280.00\] fast +30 s$' "$F2"
-c=$(grep -c '^== \[' "$F2")
-if [ "$c" = 31 ]; then ok; else bad "$c fast snapshots, want 31"; fi
+has '^== \[259.00\] fast +9 s$' "$F2"
+lacks '^== \[280.00\] fast +30 s$' "$F2"
+has 'debug: cap reached, [0-9]* bytes dropped' "$F2"
+nf=$(grep -c '^== \[' "$F2")
+if [ "$nf" -ge 10 ] && [ "$nf" -lt 31 ]; then ok; else bad "$nf fast snapshots, want 10 to 30"; fi
 has '^== \[240.00\] snapshot$' "$S2"
 c=$(awk '/^== \[/ { t = $2; gsub(/[][]/, "", t); if (t + 0 > 240 && t + 0 < 300) n++ } END { print n + 0 }' "$S2")
 if [ "$c" = 0 ]; then ok; else bad "$c regular snapshots between 240 and 300 s, want 0"; fi
@@ -290,13 +296,14 @@ if [ "$c" = 3 ]; then ok; else bad "$c trap-gone lines in the fast window, want 
 has '^daemon .*management trap did not stay after 3 tries' "$F2"
 has '^rg-intf 0 vlan=4009 ports=0x19 ' "$F2"
 c=$(grep -c '^mib lan .* tpD=11$' "$F2")
-if [ "$c" = 31 ]; then ok; else bad "port counters in $c fast snapshots, want 31"; fi
+if [ "$c" = "$nf" ]; then ok; else bad "port counters in $c fast snapshots, want $nf"; fi
 lacks '^mib pon ' "$F2"
 # the port counters in the regular snapshots every 60 s, with the RSS
 c=$(grep -c '^mib pon ' "$S2") r=$(grep -c '^rss kB ' "$S2")
 if [ "$c" = "$r" ]; then ok; else bad "port counters in $c regular snapshots, RSS in $r"; fi
 c=$(grep -c '^-- omci devMode:$' "$F2")
-if [ "$c" = 13 ]; then ok; else bad "/proc/omci read $c times, want 13"; fi
+# (+0 to +10 s; the cap comes before +20 s)
+if [ "$c" = 11 ]; then ok; else bad "/proc/omci read $c times, want 11"; fi
 has '^devMode: bridge$' "$F2"
 has '^veip: 1$' "$F2"
 lacks '^-- omci wanInfo:$' "$F2"
@@ -304,7 +311,43 @@ lacks '^-- omci wanInfo:$' "$F2"
 size=$(wc -c < "$S2")
 if [ "$size" -le 16384 ]; then ok; else bad "snap-2.log is $size bytes, cap 16384"; fi
 size=$(wc -c < "$F2")
-if [ "$size" -le 32768 ]; then ok; else bad "fast-2.log is $size bytes, cap 32768"; fi
+if [ "$size" -le 8192 ]; then ok; else bad "fast-2.log is $size bytes, cap 8192"; fi
+# the O5 capture: noted; the whole state at +0, +10 and +30 s, the
+# counters every 1 s for 20 s, into pon-2.log under its own cap
+O2=$D/pon-2.log
+has '\] debug.sh: O5: the whole state into pon-2.log now, 10 s and 30 s later, counters every 1 s for 20 s$' "$D/boot-2.log"
+has '^== \[250.00\] pon dump +0 s$' "$O2"
+has '^== \[260.00\] pon dump +10 s$' "$O2"
+has '^== \[280.00\] pon dump +30 s$' "$O2"
+c=$(grep -c '^== \[' "$O2")
+if [ "$c" = 3 ]; then ok; else bad "$c pon dumps, want 3"; fi
+has '^pon O5 operation ' "$O2"
+has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$O2"
+has '^port lan accept=0 igr-filter=1 acl=1$' "$O2"
+has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$O2"
+has '^rg-vlan 1: ivl=1 member=0x9 untag=0x9 customer=0$' "$O2"
+has '^meter 0-7: rate=1000 ifg=0 mode=pps$' "$O2"
+has '^rg-meter 0-63: rate=2000 ifg=1$' "$O2"
+has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$O2"
+has '^rg-acl 0 weight=500 ' "$O2"
+has '^rg-intf 0 vlan=4009 ' "$O2"
+has '^acl 63 template=0 ports=0x1 fwd=1 act=0 to=0x8$' "$O2"
+has '^l2 br0 vid 4009: fid=0 port=3 flags=0x44 ' "$O2"
+has '^pin arp acl 63: ok ' "$O2"
+has '^mib cpu inU=' "$O2"
+has '^-- brctl showmacs br0:$' "$O2"
+has '^path br0 mac=02:aa:bb:cc:dd:01 flags=0x1003 ' "$O2"
+has '^arp 192.168.1.2 ' "$O2"
+has '^\[250.00\] +0 eth0.2 rx=70 tx=5 br0 rx=5 tx=5 lan in=6 out=24 drop=26 tpD=11 cpu in=[0-9]* out=[0-9]* icmp echo=0 reply=0$' "$O2"
+has '^\[270.00\] +20 eth0.2 ' "$O2"
+lacks '^\[271.00\] +21 ' "$O2"
+c=$(grep -c '^\[[0-9.]*\] +[0-9]* eth0.2 ' "$O2")
+if [ "$c" = 21 ]; then ok; else bad "$c counter lines, want 21"; fi
+lacks 'cap reached' "$O2"
+size=$(wc -c < "$O2")
+if [ "$size" -le 20480 ]; then ok; else bad "pon-2.log is $size bytes, cap 20480"; fi
+# nothing before O5
+absent "$D/pon-1.log"
 # the host link up at 330 s: noted, a snapshot at once and the regular
 # ones after it into link-2.log, with the network path; none before it
 has '\] debug.sh: host up (port up, SerDes status 0x00000111): snapshots into link-2.log from now$' "$D/boot-2.log"
