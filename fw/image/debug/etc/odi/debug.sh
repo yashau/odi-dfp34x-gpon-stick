@@ -16,16 +16,21 @@
 #                      starts a file of the ring of its own and ends early
 #                      at WCAP bytes;
 #                    - on each change to O5, the O5 capture into
-#                      pon-<n>.log: the whole state (odi debug-probe pon:
-#                      switch VLANs, PVIDs, ingress filtering, ACLs,
-#                      meters and storm control, RG's VLANs, interfaces,
-#                      ACLs, meters and storm control, br0's MAC in the
-#                      L2 table and odi's management pins; brctl
-#                      showmacs br0; eth0, eth0.2 and br0's MAC, flags
-#                      and counters; ARP) at once, and 10 s and 30 s
-#                      later what changed since; the kernel log at once
-#                      and 10 s later, without OMCI's floods (kmsg_o5);
-#                      and one line of counters every 1 s for 20 s (odi
+#                      pon-<n>.log: at once, 10 s and 30 s later,
+#                      /proc/omci/devMode and l2 (the OLT's rules; each
+#                      in full when it changed since it was last
+#                      printed, omci_o5); the whole state (odi
+#                      debug-probe pon: switch VLANs, PVIDs, ingress
+#                      filtering, ACLs, meters and storm control, RG's
+#                      VLANs, interfaces, ACLs, meters and storm control,
+#                      br0's MAC in the L2 table and odi's management
+#                      pins; brctl showmacs br0; eth0, eth0.2 and br0's
+#                      MAC, flags and counters; ARP), whole the boot's
+#                      first time and after that as what changed since;
+#                      the kernel log at once and 10 s later, without
+#                      OMCI's floods or RG's failed share meter reads
+#                      (kmsg_o5); and one line of counters every 1 s for
+#                      20 s (odi
 #                      debug-probe counters: eth0.2 and br0 rx/tx, the
 #                      LAN and CPU ports' in/out/drops, ICMP echoes in
 #                      and replies out; br0's port count, and whether
@@ -81,6 +86,12 @@ PON_DUMPS="0 10 30"           # s after a change to O5: the whole state
 KMSG_DUMPS="0 10"             # the dumps that add the filtered kernel log
 KMSG_LINES=12                 # its lines at most (kmsg_o5)
 KMSG_COLS=120                 # and each line's bytes
+KMSG=${DEBUG_KMSG:-/dev/kmsg}
+OMCI_O5="devMode l2"          # /proc/omci in the O5 capture (omci_o5)
+OMCI_LINES=150                # each one's lines at most
+# RG's line for a failed share meter read: a burst of them per read of a
+# meter it lacks; kept out of the kernel log lines
+SHM=RT_ERR_RG_SHAREMETER_GET_FAILED
 OMCI="devMode wanInfo veip l2 uniQos macFilter"
 SNMP="Ip:InReceives Ip:InHdrErrors Ip:InAddrErrors Ip:InDiscards Ip:InDelivers \
 Ip:OutRequests Icmp:InMsgs Icmp:InEchos Icmp:OutMsgs Icmp:OutEchoReps Udp:InDatagrams \
@@ -226,7 +237,10 @@ changed() { # <first: 1 or 0>
 # count stays put while the lines move on, so a count cannot tell. That
 # line gone from the ring: the last 20, said to be after a wrap.
 kmsg_new() { # <first: 1 or 0>
-	dmesg > "$TMPF.dmesg" 2>/dev/null || return 0
+	dmesg > "$TMPF.dmesg.all" 2>/dev/null || { rm -f "$TMPF.dmesg.all"; return 0; }
+	# without RG's failed share meter reads and omci_o5's markers
+	grep -v -e "$SHM" -e 'odi-debug: omci ' "$TMPF.dmesg.all" > "$TMPF.dmesg"
+	rm -f "$TMPF.dmesg.all"
 	if [ "$1" = 1 ]; then
 		grep -iE 'error|fail|warn|oops|panic|watchdog|wdt|unable|eth|link|rg|odi|omci' "$TMPF.dmesg" |
 			tail -n 40 | sed 's/^/kmsg /'
@@ -249,14 +263,57 @@ kmsg_new() { # <first: 1 or 0>
 
 # The kernel log in the O5 capture (at +0 and +10 s, before OMCI's
 # floods push it out of the kernel's ring): without the floods (wanif[]
-# lines and pf_rg's rule dumps), only the lines about the bridge, eth0,
-# ports and RG; the last KMSG_LINES, each cut at KMSG_COLS.
+# lines and pf_rg's rule dumps) and RG's failed share meter reads (only
+# counted), only the lines about the bridge, eth0, ports and RG; the last
+# KMSG_LINES, each cut at KMSG_COLS.
 kmsg_o5() {
 	echo "-- kmsg (bridge, eth0, ports, rg; last $KMSG_LINES):"
-	dmesg 2>/dev/null |
-		grep -vE 'wanif\[|UNI (ports|action)|(TagVID|TagPri|IntrPri|S Bit|C Bit|TOS/TC/GEMIDX|EtherType): |stream action|====|####|Application ID|usCf\[|cfArrIdx|gem flow' |
+	dmesg > "$TMPF.k5" 2>/dev/null
+	grep -v "$SHM" "$TMPF.k5" |
+		grep -vE 'wanif\[|UNI (ports|action)|(TagVID|TagPri|IntrPri|S Bit|C Bit|TOS/TC/GEMIDX|EtherType): |stream action|====|####|Application ID|usCf\[|cfArrIdx|gem flow|odi-debug: omci' |
 		grep -E 'br0:|eth0|port|entering|[Rr][Gg]' | tail -n "$KMSG_LINES" |
 		cut -c 1-"$KMSG_COLS" | sed 's/^/kmsg /'
+	n=$(grep -c "$SHM" "$TMPF.k5")
+	[ "$n" = 0 ] || echo "kmsg: $n $SHM lines in the ring, left out"
+	rm -f "$TMPF.k5"
+}
+
+# /proc/omci/devMode and l2 for the O5 capture. omcidrv answers a read
+# of either with nothing and printk()s the answer instead
+# (devMode_read_proc; l2Serv_read_proc calls pf_rg's
+# omcidrv_wrapper_dumpL2Serv), so each read goes between two marker lines
+# written to the kernel log, and what came between them is read back with
+# dmesg (without its timestamps). Each in full when it differs from the
+# last one printed this boot, else a line saying since when it is the
+# same: the OLT's rules are what is wanted, and pon-<n>.log has 20 KiB.
+omci_o5() { # <uptime>
+	for f in $OMCI_O5; do
+		if [ ! -e "$P/omci/$f" ]; then
+			echo "-- omci $f: none"
+			continue
+		fi
+		tag="odi-debug: omci $f at $1"
+		echo "<6>$tag begin" > "$KMSG" 2>/dev/null
+		head -c 4096 "$P/omci/$f" > "$TMPF.o.read" 2>&1
+		echo "<6>$tag end" > "$KMSG" 2>/dev/null
+		dmesg 2>/dev/null | awk -v b="$tag begin" -v e="$tag end" -v shm="$SHM" '
+			index($0, b) { on = 1; seen = 1; next }
+			index($0, e) { on = 0; next }
+			on && !index($0, shm) { sub(/^<[0-9]>/, ""); sub(/^\[ *[0-9.]*\] ?/, ""); print }
+			END { if (!seen) print "(its kernel log lines are gone from the ring)" }' > "$TMPF.o.log"
+		cat "$TMPF.o.read" "$TMPF.o.log" |
+			awk -v max="$OMCI_LINES" 'NR <= max { print } END { if (NR > max) print "(" NR - max " more lines)" }' |
+			cut -c 1-"$KMSG_COLS" > "$TMPF.o.$f.new"
+		if [ -f "$TMPF.o.$f" ] && cmp -s "$TMPF.o.$f.new" "$TMPF.o.$f"; then
+			echo "-- omci $f: the same as at $(cat "$TMPF.o.$f.at")"
+		else
+			echo "-- omci $f:"
+			cat "$TMPF.o.$f.new"
+			mv "$TMPF.o.$f.new" "$TMPF.o.$f"
+			echo "$1" > "$TMPF.o.$f.at"
+		fi
+		rm -f "$TMPF.o.$f.new" "$TMPF.o.read" "$TMPF.o.log"
+	done
 }
 
 # br0's ports and eth0.2's part in them, for the 1 s counter lines: how
@@ -397,11 +454,10 @@ pondump() { # <uptime> <s since O5> <pon state line>
 	sed 1d "$P/net/arp" 2>/dev/null | sed 's/^/arp /'
 }
 
-# A later dump against the first: its header and PON state lines, then
-# the lines of the first one that are gone ("- ") and the new ones
-# ("+ "), each in its dump's order.
+# A later dump against the first: the lines of the first one that are
+# gone ("- ") and the new ones ("+ "), each in its dump's order, after
+# the header and PON state lines (the caller's).
 pondiff() { # <first dump> <this dump>
-	sed -n 1,2p "$2"
 	echo "-- changed since the first dump:"
 	awk 'FILENAME == ARGV[1] { if (FNR > 2) o[$0] = 1; next } FNR > 2 && !($0 in o) { print "- " $0 }' "$2" "$1"
 	awk 'FILENAME == ARGV[1] { if (FNR > 2) o[$0] = 1; next } FNR > 2 && !($0 in o) { print "+ " $0 }' "$1" "$2"
@@ -419,16 +475,22 @@ ponwork() { # <uptime> <s> <pon state line>
 	pon_d=${pon_due%% *}
 	if [ -n "$pon_d" ] && [ "$k" -ge "$pon_d" ]; then
 		pondump "$1" "$k" "$3" > "$TMPF.pon" 2>&1
-		# the first dump whole; the later ones as what changed since,
-		# so all three fit pon-<n>.log's cap
-		if [ "$pon_d" = "${PON_DUMPS%% *}" ]; then
-			cp "$TMPF.pon" "$TMPF.pon0"
-		else
-			pondiff "$TMPF.pon0" "$TMPF.pon" > "$TMPF.pond"
-			mv "$TMPF.pond" "$TMPF.pon"
-		fi
-		case " $KMSG_DUMPS " in *" $pon_d "*) kmsg_o5 >> "$TMPF.pon" 2>&1 ;; esac
-		"$ODI" debug-log pon < "$TMPF.pon" > /dev/null 2>&1
+		{
+			sed -n 1,2p "$TMPF.pon"
+			omci_o5 "$1"
+			# the boot's first dump whole; every later one (+10 s,
+			# +30 s, a later O5's) as what changed since, so they
+			# fit pon-<n>.log's cap
+			if [ ! -f "$TMPF.pon0" ]; then
+				cp "$TMPF.pon" "$TMPF.pon0"
+				sed 1,2d "$TMPF.pon"
+			else
+				pondiff "$TMPF.pon0" "$TMPF.pon"
+			fi
+			case " $KMSG_DUMPS " in *" $pon_d "*) kmsg_o5 ;; esac
+		} > "$TMPF.pond" 2>&1
+		"$ODI" debug-log pon < "$TMPF.pond" > /dev/null 2>&1
+		rm -f "$TMPF.pond"
 		case $pon_due in *' '*) pon_due=${pon_due#* } ;; *) pon_due='' ;; esac
 	fi
 	if [ -z "$pon_due" ] && [ "$k" -ge "$PON_COUNT" ]; then pon_at=''; fi
@@ -472,7 +534,7 @@ snap() {
 			until=$((s + WINDOW))
 		fi
 		if [ "$o" = O5 ] && [ "$o" != "$prev" ]; then
-			note "debug.sh: O5: the whole state into pon-$n.log now and what changed 10 s and 30 s later, the kernel log now and 10 s later, counters every 1 s for $PON_COUNT s"
+			note "debug.sh: O5: into pon-$n.log /proc/omci devMode and l2 and the state now, 10 s and 30 s later (the state whole the boot's first time, else what changed), the kernel log now and 10 s later, counters every 1 s for $PON_COUNT s"
 			pon_at=$s pon_due=$PON_DUMPS
 		fi
 		prev=$o

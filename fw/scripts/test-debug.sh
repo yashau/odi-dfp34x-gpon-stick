@@ -149,15 +149,17 @@ if [ -f "$T/delif-at" ] && [ "\$now" -ge "\$(cat "$T/delif-at")" ]; then
 fi
 EOF
 # dmesg: a line that looks like trouble, the bridge's line among OMCI's
-# floods, then one more line per call; with dmesg.full, a full kernel
-# ring: only the last 6 lines, the count never moving
+# floods, RG's failed share meter reads, then the ring: one more line
+# per call, after what was written to the kernel log (DEBUG_KMSG is the
+# ring) and what the fake omcidrv printk()ed; with dmesg.full, a full
+# kernel ring: only the last 6 lines, the count never moving
 cat > "$T/stub/dmesg" <<EOF
 #!/bin/sh
 echo x >> "$T/dmesg.n"
 n=\$(wc -l < "$T/dmesg.n")
+echo "[\$n.000000] kernel line \$n" >> "$T/ring"
 if [ -f "$T/dmesg.full" ]; then
-	i=\$((n - 5))
-	while [ "\$i" -le "\$n" ]; do echo "[\$i.000000] kernel line \$i"; i=\$((i + 1)); done
+	tail -n 6 "$T/ring"
 	exit 0
 fi
 echo "[0.5] eth0: link up 1000"
@@ -166,9 +168,33 @@ echo "[0.7] wanif[0]: vid=66, pri=0, type=1, service=1, isBinding=0, netIfIdx=0,
 echo "[0.8] UNI ports: 0 3"
 echo "[0.8]          TagVID: 0x42"
 echo "[0.9] rg: a line from RG that is $(head -c 200 /dev/zero | tr '\0' 'x')"
-i=1
-while [ "\$i" -le "\$n" ]; do echo "[\$i.000000] kernel line \$i"; i=\$((i + 1)); done
+echo "[0.95] rtk_rg_shareMeter_get: return RT_ERR_RG_SHAREMETER_GET_FAILED"
+echo "[0.96] rtk_rg_shareMeter_get: return RT_ERR_RG_SHAREMETER_GET_FAILED"
+sed 's/^<[0-9]>//' "$T/ring"
 EOF
+# head: omcidrv's /proc/omci/l2 answers its reader with nothing and
+# printk()s the OLT's rules (l2-printk; from 375 s l2-printk.late)
+cat > "$T/stub/head" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+	case \$a in
+	*/omci/l2)
+		now=\$(cut -d. -f1 "$P/uptime")
+		f=$T/l2-printk
+		[ "\$now" -lt 375 ] || f=$T/l2-printk.late
+		sed "s/^/[\$now.500000] /" "\$f" >> "$T/ring"
+		exit 0 ;;
+	esac
+done
+exec $(command -v head) "\$@"
+EOF
+cat > "$T/l2-printk" <<'EOF'
+======== OMCI L2 Service Rule ============
+Application ID: 0, uniMask: 1, dsCf=129
+Index 128 Upstream: C-VID 10, UNI 0 -> assign VID 66
+EOF
+cp "$T/l2-printk" "$T/l2-printk.late"
+echo "Index 129 Downstream: C-VID 66 -> assign VID 10, UNI 0" >> "$T/l2-printk.late"
 printf '#!/bin/sh\necho "ip $*"\n' > "$T/stub/ip"
 cat > "$T/stub/brctl" <<'EOF'
 #!/bin/sh
@@ -187,6 +213,7 @@ export ODI_CONFIG_DIR="$T/cfg" ODI_RUN_DIR="$T/run" ODI_FAKE_LOG="$T/log" ODI_NO
 export ODI_BAKED_KEYS="$T/baked_keys" ODI_FAKE_ROOT="$R" ODI_DEVLOG="$T/devlog" ODI_GUARD_TICK_MS=100
 export ODI DEBUG_PROC="$P" DEBUG_RUN="$T/run" DEBUG_DIR="$D" DEBUG_TMP="$T/tmp"
 export DEBUG_PATH="$T/stub:$PATH" DEBUG_FREE_KB=1000 DEBUG_WAIT=3 DEBUG_SYS="$T/sys"
+export DEBUG_KMSG="$T/ring"
 # odi as debug.sh sees it: the host link down until 330 fake seconds
 cat > "$T/odi-host-link" <<EOF
 #!/bin/sh
@@ -197,7 +224,7 @@ chmod 755 "$T/odi-host-link"
 # a fresh boot: RAM gone (the guard stopped first)
 boot() {
 	[ -f "$T/run/trial-guard" ] && sed -i 's/^state=armed$/state=committed/' "$T/run/trial-guard"
-	rm -rf "${T:?}/run" "$T/tmp" "$T/dmesg.n"
+	rm -rf "${T:?}/run" "$T/tmp" "$T/dmesg.n" "$T/ring"
 	mkdir -p "$T/run" "$T/tmp"
 	rm -f "$T/cfg/odi.boots"
 	echo "10.00 5.00" > "$P/uptime"
@@ -362,7 +389,7 @@ done
 # +30 s, the filtered kernel log at +0 and +10 s, the counters every 1 s
 # for 20 s, into pon-2.log under its own cap
 O2=$D/pon-2.log
-has '\] debug.sh: O5: the whole state into pon-2.log now and what changed 10 s and 30 s later, the kernel log now and 10 s later, counters every 1 s for 20 s$' "$D/boot-2.log"
+has '\] debug.sh: O5: into pon-2.log /proc/omci devMode and l2 and the state now, 10 s and 30 s later (the state whole the boot'"'"'s first time, else what changed), the kernel log now and 10 s later, counters every 1 s for 20 s$' "$D/boot-2.log"
 has '^== \[250.00\] pon dump +0 s$' "$O2"
 has '^== \[260.00\] pon dump +10 s$' "$O2"
 has '^== \[280.00\] pon dump +30 s$' "$O2"
@@ -389,6 +416,23 @@ lacks 'wanif\[' "$O2"
 lacks 'UNI ports' "$O2"
 lacks 'TagVID' "$O2"
 lacks 'kernel line' "$O2"
+# RG's failed share meter reads: only counted, here or anywhere
+c=$(grep -c '^kmsg: 2 RT_ERR_RG_SHAREMETER_GET_FAILED lines in the ring, left out$' "$O2")
+if [ "$c" = 2 ]; then ok; else bad "share meter count line in $c dumps, want 2"; fi
+lacks '^kmsg .*SHAREMETER' "$O2"
+lacks 'SHAREMETER' "$S2"
+lacks 'SHAREMETER' "$F2"
+# /proc/omci devMode (answered to the reader here) in full once, then
+# said to be the same; no l2 here (boot 5 has one)
+c=$(grep -c '^-- omci devMode:$' "$O2")
+if [ "$c" = 1 ]; then ok; else bad "devMode in full in $c dumps, want 1"; fi
+has '^devMode: bridge$' "$O2"
+c=$(grep -c '^-- omci devMode: the same as at 250.00$' "$O2")
+if [ "$c" = 2 ]; then ok; else bad "devMode the same in $c dumps, want 2"; fi
+c=$(grep -c '^-- omci l2: none$' "$O2")
+if [ "$c" = 3 ]; then ok; else bad "l2 none in $c dumps, want 3"; fi
+lacks 'odi-debug: omci' "$O2"
+lacks 'odi-debug: omci' "$F2"
 w=$(awk '/^kmsg / && length($0) > 125 { n++ } END { print n + 0 }' "$O2")
 if [ "$w" = 0 ]; then ok; else bad "$w kernel log lines over 120 bytes"; fi
 has '^pon O5 operation ' "$O2"
@@ -397,7 +441,7 @@ has '^port lan accept=0 igr-filter=1 acl=1$' "$O2"
 has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$O2"
 has '^rg-vlan 1: ivl=1 member=0x9 untag=0x9 customer=0$' "$O2"
 has '^meter 0-7: rate=1000 ifg=0 mode=pps$' "$O2"
-has '^rg-meter 0-63: rate=2000 ifg=1$' "$O2"
+has '^rg-meter 0-7: rate=2000 ifg=1$' "$O2"
 has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$O2"
 has '^rg-acl 0 weight=500 ' "$O2"
 has '^rg-intf 0 vlan=4009 ' "$O2"
@@ -509,6 +553,41 @@ done
 # boot 2's ring files gzipped like the rest
 exists "$D/snap-2.log.1.gz"
 absent "$D/snap-2.log.1"
+
+# -- boot 5: the ONU re-ranges (O5 -> O3 -> O5, an omci_app restart):
+# the second O5 capture is all what changed since the boot's first dump,
+# and /proc/omci/l2, which omcidrv printk()s, is in full only when it
+# changed (the OLT's rules change at 375 s); all of it under pon-5.log's
+# cap
+boot
+init
+n5=$(cat "$T/run/debug-boot")
+: > "$P/omci/l2"
+printf '250 5\n350 3\n353 5\n' > "$T/pon-seq"
+if DEBUG_END=420 timeout 300 sh "$DBG" snap; then ok; else bad "snap (boot 5) failed"; fi
+rm -f "$T/pon-seq" "$P/omci/l2"
+O5=$D/pon-$n5.log
+c=$(grep -c '^== \[[0-9.]*\] pon dump ' "$O5")
+if [ "$c" = 6 ]; then ok; else bad "$c pon dumps in boot 5, want 6"; fi
+has '^== \[353.00\] pon dump +0 s$' "$O5"
+has '^== \[383.00\] pon dump +30 s$' "$O5"
+c=$(grep -c '^-- changed since the first dump:$' "$O5")
+if [ "$c" = 5 ]; then ok; else bad "$c dumps as changes in boot 5, want 5"; fi
+c=$(grep -c '^vlan 2-4095: ' "$O5")
+if [ "$c" = 1 ]; then ok; else bad "the VLAN table in $c dumps of boot 5, want 1"; fi
+c=$(grep -c '^-- omci l2:$' "$O5")
+if [ "$c" = 2 ]; then ok; else bad "l2 in full in $c dumps, want 2 (250 and 383 s)"; fi
+c=$(grep -c '^-- omci l2: the same as at 250.00$' "$O5")
+if [ "$c" = 4 ]; then ok; else bad "l2 the same in $c dumps, want 4"; fi
+has '^Index 128 Upstream: C-VID 10, UNI 0 -> assign VID 66$' "$O5"
+c=$(grep -c '^Index 129 Downstream: ' "$O5")
+if [ "$c" = 1 ]; then ok; else bad "the later l2 rule printed $c times, want 1"; fi
+lacks 'odi-debug: omci' "$O5"
+c=$(grep -c '\] debug.sh: O5: ' "$D/boot-$n5.log")
+if [ "$c" = 2 ]; then ok; else bad "$c O5 notes in boot 5, want 2"; fi
+lacks 'cap reached' "$O5"
+size=$(wc -c < "$O5")
+if [ "$size" -le 20480 ]; then ok; else bad "pon-$n5.log is $size bytes, cap 20480"; fi
 
 # -- bad usage
 if sh "$DBG" bogus > /dev/null 2>&1; then bad "bad usage accepted"; else ok; fi
