@@ -1010,6 +1010,11 @@ rg_is "del 0,del 1,del 2,add 0a010301 00000064,add c0a86401 00000fa9,add ac10000
 recorded '2,3,4,'
 has 'address = "10.1.1.1/24"' "$T/run/applied.toml"
 absent "$T/run/confirm"
+# the management pins hang on br0's MAC, not its address: the apply and
+# its rollback leave the L2 entries and the ARP copy ACL as they were
+lacks '^l2 add \|^acl ' "$T/log"
+run 0 show status
+has '^mgmt pins   L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy ACL 63 ok' "$T/out"
 # a delete that fails: that interface stays recorded, to be deleted next
 # time; the rollback deletes it and the ones added
 : >"$T/log"
