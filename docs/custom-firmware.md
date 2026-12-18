@@ -778,15 +778,16 @@ init` adds them after the management trap, and `odi daemon` keeps them:
   forwards again at once. br0's forwarding database relearns the router's
   MAC from its next frame, and ARP entries are not touched.
 
-  **Why odi leaves the hybrid mask alone.** RG's reader of
-  `/proc/rg/hybrid_pptp_portmask` is in the kernel's RG core, which isn't
-  in the dumps (neither `pf_rg.ko`, `omcidrv.ko` nor any userland binary
-  reads it), so what it changes is unknown. What is known from a stick:
-  with the mask set, frames from the LAN port still reached eth0.2 and
-  the stack. And br0 has no other port, so the software bridge cannot
-  forward anything from eth0.2 to the PON, whatever the mask says: the
-  service path is the switch's and OMCI's, not br0's. `odi probe` shows
-  the mask (`pin hybrid_pptp_portmask: 5`) for a stick to tell.
+  **Why odi leaves the hybrid mask alone.** On the 2IY3 there is no
+  `/proc/rg/hybrid_pptp_portmask`: the shell's `echo` fails, and
+  `mib_EthUni.so` ignores `system()`'s result (0x36e8), so stock's write
+  goes nowhere. `odi probe` says so (`pin hybrid_pptp_portmask: absent`;
+  `unreadable (...)` for any other error, the value where a kernel has
+  the entry). No other name for it is in the dumps: `pf_rg.ko` creates no
+  `/proc` entry, and the RG core with its `/proc/rg` is in the kernel,
+  which isn't dumped. Nor would the mask matter to br0: br0 has no other
+  port, so the software bridge cannot forward anything from eth0.2 to the
+  PON; the service path is the switch's and OMCI's, not br0's.
 
   **Why not stop the `delif` at its source.** `omci_app` calls `system()`
   on `brctl`, so a shim on its `PATH` could refuse `delif br0 eth0.2`, as
@@ -843,7 +844,7 @@ init` adds them after the management trap, and `odi daemon` keeps them:
   `(<n> failed adds)` after the ARP copy once an add has failed, and `ARP
   copy missing` while it is not there), and the end of `odi probe` reads
   each back (`pin br0 port eth0.2: ok (brport=yes promisc=yes
-  flags=0x1103, re-added 0 times)` and `pin hybrid_pptp_portmask: 5`,
+  flags=0x1103, re-added 0 times)` and `pin hybrid_pptp_portmask: absent`,
   which the debug image's state dumps leave to its 1 s `br0 ports=N
   eth0.2 brport=... promisc=...` lines; `pin l2 vlan 4009 ivl 4009: ok
   (port=3 flags=0x44 index=...)`,
@@ -1496,6 +1497,23 @@ condition as it was: a failed read is never a recovery. Dying gasp, rogue
 ONU and PLOAM disable have no RTDRV status call among the ones decoded;
 TX too long is the rogue symptom the alarm call has.
 
+TX too long and TX mismatch are the GPON MAC's checks of the transmitter's
+signal detect against the bursts the OLT granted (`diag gpon get
+rogue-sd-cnt` counts them as `SD too long` and `SD mismatch`). They stay on
+the ONU: `omci_app` (`libomci_mib.so` `gpon_alarm_handler`) turns only the
+driver's SF and SD alarms into ANI-G alarms for the OLT and drops the rest.
+`rtk_gpon_alarmStatus_get` reads the driver's alarm state, which the driver
+raises and clears itself (it hands `omci_app` both events); reading does
+not clear it, and `librtk` has no call that does. Whether the driver
+clears these two once the bursts are right again, or only when the PON is
+deactivated, is in the kernel's GPON driver, which isn't in the dumps.
+`omci_app` deactivates and re-activates the PON as it starts
+(`OMCI_Init`: `omci_wrapper_activateGpon(0)`, serial number and password,
+`activateGpon(1)`), so a `config apply` that restarts it re-ranges the ONU
+(O5, O3, O5 again within a few seconds); its `SIGTERM` handler does not
+deactivate, so the ONU stays in O5 without an OMCI stack until the new
+one starts.
+
 Every event is one log line ([Logging and time](#logging-and-time);
 facility daemon, severity crit for a failure, err for an alarm, notice for
 a recovery) through `odi_log`: in the log ring and sent to `log.targets`,
@@ -1942,7 +1960,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
 | `odi init`'s RG init and LAN interfaces match stock's ([RG init](#rg-init-and-the-lan-interface)) | the `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` blocks of `odi probe` on the stock bank and on the `odi` bank, compared ([Testing on a stick](#testing-on-a-stick)) |
 | The management trap keeps the stick reachable in bridge mode on a Calix line, and which action does it (4, trap to the protocol stack, or 2) ([RG init](#rg-init-and-the-lan-interface)) | a debug image with `odi-debug/trap-action` at `4`, then `2`. Each time, start with the fibre out and the router's static ARP entry in place. Ping the stick through the PON coming up, and `odi log \| grep 'management trap'` afterwards |
-| eth0.2 back in br0 restores management after OMCI's `delif`, and RG's hybrid PPTP port mask (left at OMCI's value) does not block the stack's replies to the LAN port ([Management pins](#management-pins)) | a fibre trial: `odi log \| grep br0` for the re-add line and its uptime, the ping gap around it, `odi probe`'s `pin br0 port` and `pin hybrid_pptp_portmask` lines |
+| eth0.2 back in br0 restores management after OMCI's `delif` ([Management pins](#management-pins)) | a fibre trial: `odi log \| grep br0` for the re-add line and its uptime, the ping gap around it, `odi probe`'s `pin br0 port` line |
 | The management pins keep the stick reachable in bridge mode on a Calix line, and their RTDRV layouts ([Management pins](#management-pins)) | `odi probe`'s `pin` lines next to `diag l2-table get mac-ucast vid 4009 mac-address <br0's MAC>` and `diag rg get acl-filter entry <n>`; then a debug image's fibre trial with and without `odi-debug/no-l2pin` and `odi-debug/no-arp-copy`, the router's static ARP entry removed, the router's own ARP to the PON side watched |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
@@ -1950,7 +1968,7 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | `sfpapp` isn't needed for the host to read DDM (the kernel's `sfp_main` keeps A2h fresh: [DOM to the host](#dom-to-the-host)) | the host's optical readings with `sfpapp` stopped; on the new image, [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `rtk_port_adminEnable_set(0, 0)` takes the SFP host link down as the host sees it | [Testing on a stick](#snmp-traps-and-the-host-link-drop) |
 | `omci_app` reaches O5 without `rtk_tr142.ko` and with `-m disable` | on a test boot: `diag gpon get onu-state` |
-| `omci_app` can be restarted without a reboot | how the web UI does it: `ps` before and after applying the GPON form |
+| TX too long and TX mismatch, raised when a `config apply` restarts `omci_app` in O5, are real bursts out of their grant or only a state the driver keeps until the PON is deactivated ([Events](#events)) | `diag gpon get alarm-status` and `diag gpon get rogue-sd-cnt` (are the counts still climbing?) before and after such an apply; the same after a clean boot with that config |
 | What `omci_app` runs through `flash` | `flash` replaced by a logging wrapper on a test image, then a full OMCI provisioning |
 | `/proc/power_flag` and `port_range_used_by_ps` semantics | `cat /proc/power_flag /proc/rg/port_range_used_by_ps` |
 | `/proc/rg` rate-limit knobs | `ls /proc/rg; cat /proc/rg/<name>` for the BC/unknown-DA/unlearned-SA entries |
