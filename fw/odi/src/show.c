@@ -218,34 +218,32 @@ static void host_a0_lines(const struct hw_ro *h, int w, FILE *out)
 	} f[] = { { "vendor", 20 }, { "part", 40 } };
 	static const char unknown[] = "(/proc/lan_sds/eeprom: format not recognised)";
 	uint8_t a0[96];
-	char why[96] = "";
+	char why[96], v[2][17];
 	long n = h->read_file(h->ctx, "/proc/lan_sds/eeprom", buf, sizeof(buf));
-	int k, i;
+	int k, i, bad = 1;
 
-	if (n < 0)
+	snprintf(why, sizeof(why), "%s", unknown);
+	if (n < 0) {
 		snprintf(why, sizeof(why), "(/proc/lan_sds/eeprom not readable: %s)",
 			 strerror((int)-n));
-	else if (sfp_a0_parse(buf, (size_t)n, a0, sizeof(a0)) < 56)
-		snprintf(why, sizeof(why), "%s", unknown);
-	for (k = 0; k < 2; k++) {
-		char v[17];
+	} else if (sfp_a0_parse(buf, (size_t)n, a0, sizeof(a0)) >= 56) {
+		/* both fields printable ASCII, else the format is not this */
+		bad = 0;
+		for (k = 0; k < 2; k++) {
+			for (i = 0; i < 16; i++) {
+				uint8_t c = a0[f[k].off + i];
 
-		for (i = 0; !*why && i < 16; i++) {
-			uint8_t c = a0[f[k].off + i];
-
-			if (c < 0x20 || c >= 0x7f)
-				snprintf(why, sizeof(why), "%s", unknown);
-			v[i] = (char)c;
+				if (c < 0x20 || c >= 0x7f)
+					bad = 1;
+				v[k][i] = (char)c;
+			}
+			v[k][16] = 0;
+			for (i = 16; i > 0 && v[k][i - 1] == ' '; i--)
+				v[k][i - 1] = 0;
 		}
-		if (*why) {
-			fprintf(out, "%-*s%s\n", w, f[k].label, why);
-			continue;
-		}
-		v[16] = 0;
-		for (i = 16; i > 0 && v[i - 1] == ' '; i--)
-			v[i - 1] = 0;
-		fprintf(out, "%-*s%s\n", w, f[k].label, v);
 	}
+	for (k = 0; k < 2; k++)
+		fprintf(out, "%-*s%s\n", w, f[k].label, bad ? why : v[k]);
 }
 
 /* odi daemon's hold on the kernel's user app 5 (daemon.c pass_sfp_app);
@@ -253,21 +251,31 @@ static void host_a0_lines(const struct hw_ro *h, int w, FILE *out)
 static void sfp_app_line(FILE *out)
 {
 	FILE *f = fopen(odi_path(P_SFPAPP), "r");
-	long long count = 0;
-	int last = -1, err = 0, ok;
+	char line[64], *e;
+	const char *p;
+	long long count = 0, last = -1, err = 0;
+	int ok = 0;
 
 	if (!f)
 		return;
-	ok = fscanf(f, "%lld %d %d", &count, &last, &err) == 3;
+	if (fgets(line, sizeof(line), f)) { /* "<count> <last> <errno>" */
+		errno = 0;
+		count = strtoll(line, &e, 10);
+		ok = e != line;
+		last = strtoll(p = e, &e, 10);
+		ok = ok && e != p;
+		err = strtoll(p = e, &e, 10);
+		ok = ok && e != p && !errno && count >= 0 && err >= 0 && err < 4096;
+	}
 	fclose(f);
 	if (!ok)
 		fprintf(out, "%-12s(%s unreadable)\n", "sfp app", odi_path(P_SFPAPP));
 	else if (err)
-		fprintf(out, "%-12snot registered: %s\n", "sfp app", strerror(err));
+		fprintf(out, "%-12snot registered: %s\n", "sfp app", strerror((int)err));
 	else if (!count)
 		fprintf(out, "%-12sregistered, nothing from the kernel yet\n", "sfp app");
 	else
-		fprintf(out, "%-12s%lld message%s for stock sfpapp dropped (last command %d)\n",
+		fprintf(out, "%-12s%lld message%s for stock sfpapp dropped (last command %lld)\n",
 			"sfp app", count, count == 1 ? "" : "s", last);
 }
 

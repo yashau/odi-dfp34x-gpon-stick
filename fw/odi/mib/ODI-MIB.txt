@@ -11,7 +11,7 @@ IMPORTS
         FROM SNMPv2-CONF;
 
 odiMIB MODULE-IDENTITY
-    LAST-UPDATED "202612190000Z"
+    LAST-UPDATED "202612181200Z"
     ORGANIZATION "odi-dfp34x-gpon-stick"
     CONTACT-INFO
         "https://github.com/yashau/odi-dfp34x-gpon-stick"
@@ -30,7 +30,7 @@ odiMIB MODULE-IDENTITY
         Values read through the Realtek RTDRV interface are unverified
         until checked on a stick (docs/custom-firmware.md, Testing on a
         stick)."
-    REVISION "202612190000Z"
+    REVISION "202612181200Z"
     DESCRIPTION
         "odiFirmwareVersion renamed odiStockBase (same OID): odi is
         the firmware; the object is the stock release it is built on."
