@@ -255,7 +255,17 @@ has '^vlan 1: member=0x9 untag=0x9 fid=0$' "$T/out"
 has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$T/out"
 has '^rg-vlan 2-4095: ivl=1 member=0x9 untag=0x0 customer=0$' "$T/out"
 has '^meter 0-7: rate=1000 ifg=0 mode=pps$' "$T/out"
-has '^rg-meter 0-63: rate=2000 ifg=1$' "$T/out"
+# RG's share meters only as far as the switch has them (each failed read
+# is a kernel log line on the stick), and none after one fails
+has '^rg-meter 0-7: rate=2000 ifg=1$' "$T/out"
+lacks '^rg-meter .*?(' "$T/out"
+export FAKE_METERS=40
+run 0 debug-probe pon
+unset FAKE_METERS
+has '^meter 0-39: rate=1000 ifg=0 mode=pps$' "$T/out"
+has '^rg-meter 0-31: rate=2000 ifg=1$' "$T/out"
+has '^rg-meter 32: ?(RT_ERR 0x1003); the rest not read$' "$T/out"
+lacks '^rg-meter 3[3-9]' "$T/out"
 has '^acl 0 template=0 ports=0x4 fwd=0 act=0 to=0x0$' "$T/out"
 has '^acl 95 template=0 ports=0x4 fwd=0 act=0 to=0x0$' "$T/out"
 lacks '^acl [0-9]* template=0 ports=0x1 ' "$T/out"
