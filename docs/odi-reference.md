@@ -151,11 +151,8 @@ Defaults are TOML values, as in `odi.toml`.
 |---|---|---|---|---|---|
 | `switch.enforce_storm_control` | bool | `true`, `false` | `false` | live | re-assert storm control when OMCI changes it |
 | `switch.max_frame` | integer | 1518 to 16383 | `1536` | live | max frame length: the PON port's, and the one LAN, port 1 and CPU share |
-| `switch.aging` | integer | 0 to 1000000 | `0` | live | MAC table ageing time in seconds; 0 = the chip's own |
-| `switch.learning_limit` | integer | 0 to 2048 | `0` | live + confirm | most MACs learned on the LAN port; 0 = unlimited |
-| `switch.learning_limit_action` | enum | `forward`, `drop`, `trap` | `"drop"` | live + confirm | frames from a new MAC once the limit is reached: forward unlearned, drop, trap to CPU |
-| `switch.flush_on_link_down` | enum | `chip`, `on`, `off` | `"chip"` | live | flush the LAN port's MACs when its link goes down; chip = the chip's own |
-| `switch.enforce_mac_table` | bool | `true`, `false` | `false` | live | re-assert the MAC table keys when OMCI changes them (the 2C3's does) |
+| `switch.learning_limit` | integer | 0 to 2048 | `0` | live + confirm | most MACs RG learns on the LAN port, frames from more dropped; 0 = unlimited |
+| `switch.enforce_mac_table` | bool | `true`, `false` | `false` | live | re-assert switch.learning_limit when OMCI's MAC learning depth changes it |
 
 ### [pon]
 

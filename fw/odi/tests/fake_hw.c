@@ -60,10 +60,102 @@ static int rg_fail(int k)
 	return f[len] == '@' && str_num(f + len + 1, 0, 1000000) == nth;
 }
 
+/* RG's interface table, as rtk_rg_lanInterface_add and
+ * rtk_rg_interface_del keep it: an add whose IP version, MAC, port
+ * masks, VLAN, priority and IVL match a live interface answers that
+ * interface's index (RG adds the address to it as another subnet), any
+ * other add takes the first free index, and a delete of an index that
+ * holds no interface fails with RT_ERR_RG_INVALID_PARAM. It outlives
+ * the process, as RG's does, until the run directory goes (a reboot):
+ * $ODI_RUN_DIR/fake-rg-intf. */
+#define FAKE_RG_INVALID_PARAM 0x10008
+#define FAKE_RG_ENTRY_FULL 0x10009
+static int rgif_loaded;
+
+static int rgif_path(char *p, size_t cap)
+{
+	const char *d = getenv("ODI_RUN_DIR");
+
+	if (!d)
+		return -1;
+	snprintf(p, cap, "%s/fake-rg-intf", d);
+	return 0;
+}
+
+static void rgif_load(void)
+{
+	char p[512];
+	FILE *f;
+
+	if (rgif_loaded)
+		return;
+	rgif_loaded = 1;
+	if (rgif_path(p, sizeof(p)) || !(f = fopen(p, "rb")))
+		return;
+	if (fread(fake.rgif, sizeof(fake.rgif), 1, f) != 1)
+		memset(fake.rgif, 0, sizeof(fake.rgif));
+	fclose(f);
+}
+
+static void rgif_save(void)
+{
+	char p[512];
+	FILE *f;
+
+	if (rgif_path(p, sizeof(p)) || !(f = fopen(p, "wb")))
+		return;
+	fwrite(fake.rgif, sizeof(fake.rgif), 1, f);
+	fclose(f);
+}
+
+/* the fields lanInterface_add compares; the addresses and MTU are not */
+static int rgif_same(const uint8_t *a, const uint8_t *b)
+{
+	static const struct {
+		unsigned off, len;
+	} f[] = { { 0, 4 },    { 4, 6 },    { 0x28, 4 }, { 0x2c, 4 },
+		  { 0x30, 4 }, { 0x34, 8 }, { 0x40, 4 } };
+	unsigned i;
+
+	for (i = 0; i < sizeof(f) / sizeof(f[0]); i++)
+		if (memcmp(a + f[i].off, b + f[i].off, f[i].len))
+			return 0;
+	return 1;
+}
+
+static int32_t rgif_add(const uint8_t *conf)
+{
+	int i, free_at = -1;
+
+	rgif_load();
+	for (i = 0; i < FAKE_RG_INTF; i++) {
+		if (fake.rgif[i].valid && rgif_same(fake.rgif[i].conf, conf))
+			return i;
+		if (!fake.rgif[i].valid && free_at < 0)
+			free_at = i;
+	}
+	if (free_at < 0)
+		return -1;
+	fake.rgif[free_at].valid = 1;
+	memcpy(fake.rgif[free_at].conf, conf, RT_RG_LAN_CONF);
+	rgif_save();
+	return free_at;
+}
+
+static int rgif_del(int32_t idx)
+{
+	rgif_load();
+	if (idx < 0 || idx >= FAKE_RG_INTF || !fake.rgif[idx].valid)
+		return FAKE_RG_INVALID_PARAM;
+	fake.rgif[idx].valid = 0;
+	rgif_save();
+	return 0;
+}
+
 /* An RG call that changes state ('r'): recorded like a set, logged as
  * its nonzero big-endian words (every other byte is zero, so the line
  * is the exact buffer). $FAKE_RG_FAIL fails it with an RT_ERR code. A
- * LAN interface gets the next index. */
+ * LAN interface gets its index from the fake interface table. */
 static int fk_rg(int k, uint8_t *b)
 {
 	char line[640];
@@ -96,8 +188,13 @@ static int fk_rg(int k, uint8_t *b)
 	}
 	if (k == RT_RG_ACL_ADD && rt_be32(b + 4) == 0x81 && rt_be32(b + 0xc) == 500)
 		fake.trap_readded = 1;
-	if (k == RT_RG_LAN_ADD)
-		rt_put32(b + RT_RG_LAN_CONF, (uint32_t)fake.rg_idx++);
+	if (k == RT_RG_LAN_ADD) {
+		int32_t idx = rgif_add(b);
+
+		if (idx < 0)
+			return FAKE_RG_ENTRY_FULL;
+		rt_put32(b + RT_RG_LAN_CONF, (uint32_t)idx);
+	}
 	if (k == RT_RG_ACL_ADD)
 		rt_put32(b + RT_RG_ACL_IDX, (uint32_t)++fake.rg_acl + 1);
 	return 0;
@@ -489,16 +586,21 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 				       : 8);
 		rt_put32(b + 0x160, fake.learn_max ? fake.learn_max : 2048);
 		break;
-	/* MAC table: 300 s ageing, flush on; the LAN port's limit at the
-	 * maximum (none), or $FAKE_L2_LIMIT with action drop */
+	/* the switch's MAC table as RG leaves it on the LAN port: 300 s
+	 * ageing, flush on, limit 0 with trap to CPU (RG learns in
+	 * software) */
 	case RT_L2_AGING_GET: rt_put32(b + 0x38, 3000); break;
 	case RT_L2_FLUSH_GET: rt_put32(b, 1); break;
-	case RT_L2_LIMIT_GET:
-		rt_put32(b + 0x2c, getenv("FAKE_L2_LIMIT")
-				       ? (uint32_t)str_num(getenv("FAKE_L2_LIMIT"), 0, 65535)
-				       : 2048);
+	case RT_L2_LIMIT_GET: rt_put32(b + 0x2c, 0); break;
+	case RT_L2_LIMACT_GET: rt_put32(b + 0x30, 2); break;
+	/* RG's software limit on the port: none (-1), or $FAKE_L2_LIMIT;
+	 * the action drop */
+	case RT_RG_SALIMIT_GET:
+		rt_put32(b, getenv("FAKE_L2_LIMIT")
+				? (uint32_t)str_num(getenv("FAKE_L2_LIMIT"), 0, 65535)
+				: (uint32_t)RT_RG_SA_UNLIMITED);
+		rt_put32(b + 4, RT_RG_SA_DROP);
 		break;
-	case RT_L2_LIMACT_GET: rt_put32(b + 0x30, getenv("FAKE_L2_LIMIT") ? 1 : 0); break;
 	case RT_PORT_ADMIN_GET: rt_put32(b + 0x18, fake.port_down ? 0 : 1); break;
 	case RT_MACFORCE_ST_GET: rt_put32(b + 0x18, getenv("FAKE_FORCED") ? 1 : 0); break;
 	/* the host port link: up, down with $FAKE_HOST_DOWN, or read by
@@ -689,8 +791,7 @@ static int rt_target(int k, const uint8_t *b, char *key, size_t cap)
 		snprintf(key, cap, "rt%d port %u type %u", k, rt_be32(b), rt_be32(b + 0x18));
 		break;
 	case RT_MAXPKT_SET: snprintf(key, cap, "rt%d port %u", k, rt_be32(b + 0x240)); break;
-	case RT_L2_LIMIT_SET:
-	case RT_L2_LIMACT_SET: snprintf(key, cap, "rt%d port %u", k, rt_be32(b + 0x34)); break;
+	case RT_RG_SALIMIT_SET: snprintf(key, cap, "rt%d port %u", k, rt_be32(b + 8)); break;
 	case RT_L2_LMISS_SET:
 		snprintf(key, cap, "rt%d port %u type %u", k, rt_be32(b + 0x34), rt_be32(b + 0x3c));
 		break;
@@ -797,9 +898,13 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 			return 0x1003;
 	}
 	if (k == RT_RG_INTF_DEL) { /* as an 'r' call: logged, $FAKE_RG_FAIL */
+		int rc;
+
 		logf_("rg rtk_rg_interface_del %d", (int)rt_be32((const uint8_t *)buf));
 		if (rg_fail(k))
 			return 0x1003;
+		if ((rc = rgif_del((int32_t)rt_be32((const uint8_t *)buf))))
+			return rc;
 	}
 	if (k == RT_L2_ADDR_ADD)
 		fk_l2_add(buf);

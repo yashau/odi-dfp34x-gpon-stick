@@ -35,7 +35,6 @@ enum {
 	P_OMCIOUT,     /* FIFO with omci_app's stdout and stderr */
 	P_RESOLV,      /* resolv.conf; /etc/resolv.conf links here */
 	P_RECOVERY,    /* odi daemon's PON stall recovery state, for odi show pon */
-	P_L2CHIP,      /* the chip's own MAC ageing and flush, read at boot */
 	P_BOOTS,       /* config dir: boots in a row that were not healthy (safe.h) */
 	P_SAFE,        /* run dir: this boot is in safe mode; holds the reason */
 	P_RGLAN,       /* run dir: the RG LAN interface indices odi added */

@@ -30,10 +30,9 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 /* Individual backends (exported for tests). 0 or -1. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
-/* MAC table keys. from NULL (boot): record the chip's own ageing and
- * flush in P_L2CHIP, then set only the keys off their defaults.
- * Otherwise set only the keys that differ from `from`; a key back at
- * its default gets the recorded chip value (or unlimited). */
+/* switch.learning_limit, as RG's software learning limit on the LAN
+ * port. from NULL (boot): set only a limit; otherwise only when it
+ * differs from `from`, and back at 0 it is RG's "none". */
 int apply_l2(const struct cfg *from, const struct cfg *to, const struct rtio_rw *rt, FILE *out);
 int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 /* Does c force the host port's MAC (a host.speed/duplex/flow_control
@@ -58,9 +57,10 @@ int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out);
  * provisioning can change them); -1 if they can't be read. */
 int storm_drift(const struct cfg *c, const struct rtio *ro);
 
-/* MAC table keys off their defaults whose chip value differs from what c
- * asks for (the 2C3's OMCI rewrites ageing and the limit); -1 if they
- * can't be read. apply_l2(cfg_defaults(), c, ...) sets them again. */
+/* 1 if c sets switch.learning_limit and RG's limit on the LAN port is
+ * not it (pf_rg sends the OLT's MAC learning depth to the same call),
+ * else 0; -1 if it can't be read. apply_l2(cfg_defaults(), c, ...) sets
+ * it again. */
 int l2_drift(const struct cfg *c, const struct rtio *ro);
 
 #endif
