@@ -1,0 +1,92 @@
+# The OLT's Dot1RateLimiter (ME 298) as the OLT asks, in every vlan.mode
+# (fw/odi/src/extvlan.h, docs/calix-axos.md "Storm control"). Applied by
+# fw/scripts/patch-bin.py when the image is assembled; only these values
+# are in the repo, never the library. The same code is in the 2C3's copy.
+#
+# dot1_rate_limiter_drv_cfg_handler (0x2508) reads each Traffic
+# Descriptor (ME 280) row with omci_is_traffic_descriptor_existed into
+# sp+40. The row (mib_GemTrafficDescriptor.so mibTable_init): EntityId
+# +0, CIR +4, PIR +8, CBS +12, PBS +16, so CIR at 44(sp), PIR 48(sp),
+# CBS 52(sp), PBS 56(sp). For each of its three rates (unknown-unicast
+# flood, broadcast, multicast payload) it fills the request at sp+24
+# {port mask, type, rate 32(sp), burst 36(sp)} from CIR and CBS and calls
+# omci_wrapper_setDot1RateLimiter; pf_rg makes a CIR * 8 / 1024 kbps share
+# meter of it. PIR and PBS are never read, so an OLT that sets only PIR
+# gets 0 kbps. G.988 takes a PIR below the CIR as the CIR: the rate the
+# OLT asks for is max(CIR, PIR), its burst max(CBS, PBS).
+#
+# Each call site (0x268c, 0x2760, 0x2834) is, in stock:
+#   +00 8fa2002c  lw    v0,44(sp)          CIR
+#   +04 27a40018  addiu a0,sp,24           the request
+#   +08 8f998040  lw    t9,-32704(gp)      omci_wrapper_setDot1RateLimiter
+#   +0c afa20020  sw    v0,32(sp)          rate = CIR
+#   +10 8fa20034  lw    v0,52(sp)          CBS
+#   +14 0320f809  jalr  t9
+#   +18 afa20024  sw    v0,36(sp)          burst = CBS (delay slot)
+# and becomes (branches into the site land on +00 only):
+#   +00 0411xxxx  bal   0x2d00             rate and burst, below
+#   +04 27a40018  addiu a0,sp,24           (delay slot)
+#   +08 8f998040  lw    t9,-32704(gp)
+#   +0c 00000000  nop
+#   +10 00000000  nop
+#   +14 0320f809  jalr  t9
+#   +18 00000000  nop
+# bal's offset is (0x2d00 - (site + 4)) / 4. It overwrites ra, which the
+# handler saved on entry (sw ra,76(sp)) and jalr overwrites anyway.
+#
+# The shared code at 0x2d00, a leaf on the handler's frame, in the zero
+# padding after .eh_frame (0x2cfc), inside the text segment's file page:
+#   2d00 8fa2002c  lw    v0,44(sp)         CIR
+#   2d04 8fa30030  lw    v1,48(sp)         PIR
+#   2d08 8fa90034  lw    t1,52(sp)         CBS
+#   2d0c 8faa0038  lw    t2,56(sp)         PBS
+#   2d10 0043402b  sltu  t0,v0,v1          CIR < PIR
+#   2d14 11000002  beqz  t0,2d20
+#   2d18 012a582b  sltu  t3,t1,t2          CBS < PBS (delay slot)
+#   2d1c 00601025  move  v0,v1             rate = PIR
+#   2d20 11600002  beqz  t3,2d2c
+#   2d24 afa20020  sw    v0,32(sp)         rate (delay slot)
+#   2d28 01404825  move  t1,t2             burst = PBS
+#   2d2c 03e00008  jr    ra
+#   2d30 afa90024  sw    t1,36(sp)         burst (delay slot)
+# Only caller-saved registers (v0, v1, t0-t3); a0, t9, gp, sp untouched.
+# The text LOAD segment's p_filesz and p_memsz (program header 1, at 0x64)
+# grow from 0x2cfc to 0x2d34 so the segment covers the code.
+#
+# The copy goes to "out"; odi bind-mounts it over "in" before omci_app
+# starts, in every vlan.mode.
+in      lib/omci/mib_Dot1RateLimiter.so
+out     lib/odi/mib_Dot1RateLimiter.so
+md5     ecb4b0bcd979fa17d838f3323efa547b
+
+# program header 1 (LOAD R E): p_filesz, p_memsz
+offset  0x64
+old     00002cfc00002cfc
+new     00002d3400002d34
+
+# unknown-unicast flood rate (UsUcFloodRatePtr)
+offset  0x268c
+old     8fa2002c27a400188f998040afa200208fa200340320f809afa20024
+new     0411019c27a400188f99804000000000000000000320f80900000000
+
+# broadcast rate (UsBcRatePtr)
+offset  0x2760
+old     8fa2002c27a400188f998040afa200208fa200340320f809afa20024
+new     0411016727a400188f99804000000000000000000320f80900000000
+
+# multicast payload rate (UsMcPayloadRatePtr)
+offset  0x2834
+old     8fa2002c27a400188f998040afa200208fa200340320f809afa20024
+new     0411013227a400188f99804000000000000000000320f80900000000
+
+# the shared code (stock: zero padding)
+offset  0x2d00
+old     00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+new     8fa2002c8fa300308fa900348faa00380043402b11000002012a582b0060102511600002afa200200140482503e00008afa90024
+md5_out b1f1a9ad444d3d57da82480929f639c8
+# the handler and the shared code, stock and patched
+# (fw/scripts/patch-proof.sh)
+proof   0x2508:0x3f4
+proof   0x2d00:0x34
+# the functional test (fw/scripts/patch-emu.py)
+emu     rate-limiter-pir

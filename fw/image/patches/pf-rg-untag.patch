@@ -1,0 +1,81 @@
+# VLAN untag sets as the OLT's rules ask, in every vlan.mode
+# (docs/custom-firmware.md, "The LAN port's VLAN"). Applied by
+# fw/scripts/patch-bin.py when the image is assembled; only these values
+# are in the repo, never the module.
+#
+# pf_rg's omci_MaintainVlanTable (section [287], .text.omci_MaintainVlanTable)
+# builds two per-VID port masks from the OLT's rules: member (s2) and
+# untag (s1), both kmem_cache_alloc(.., 0x80d0: GFP_KERNEL | __GFP_ZERO).
+# Only one branch sets an untag bit (0x340..0x35c): a rule of filter
+# mode 5 (extended VLAN, rule +44) that takes untagged frames (C or S
+# filter mode +76/+72 bit 2) and adds a tag (C or S action +108/+84 = 1)
+# sets the UNI's bit in the VID it adds (+124/+100). Every other branch
+# clears the UNI's bit. The write loop (0x6d0..0x79c) then does, per VID,
+# memset the rtk_rg_cvlan_info_t at sp+24 (vlanId +0, memberPortMask +8,
+# untagPortMask +12), rtk_rg_cvlan_get it, OR member[vid] and the PON
+# port (+168 of the platform data) into the member mask (on a failed get:
+# the ext port mask, +204, instead of the old one), and rtk_rg_cvlan_add
+# it. untag[vid] is never read: the VLAN keeps the untag mask cvlan_get
+# returned (the CPU port), and the LAN port gets the VLAN tagged.
+# rtk_rg_cvlan_add replaces the whole VLAN entry with the struct's masks.
+# The 2C3's pf_rtk writes both masks (rtk_vlan_port_set).
+#
+# In the loop (section offsets), stock:
+#   740 00561004  sllv  v0,s6,v0           1 << PON port
+#   744 00621825  or    v1,v1,v0           member |= PON
+#   748 afa30020  sw    v1,32(sp)          the struct's member
+#   74c 3c030000  lui   v1,%hi(rtk_rg_cvlan_add)   (relocated, kept)
+# becomes:
+#   744 04110107  bal   0xb64              the code below
+#   748 00621825  or    v1,v1,v0           member |= PON (delay slot)
+# bal's offset is (0xb64 - 0x748) / 4; it returns to 0x74c. ra is saved
+# on entry (sw ra,100(sp)) and the loop's jalr calls overwrite it anyway.
+#
+# The code at 0xb64, past the function's stock end; nothing relocates it:
+#   b64 00104080  sll   t0,s0,0x2          vid * 4
+#   b68 02284021  addu  t0,s1,t0           &untag[vid]
+#   b6c 8d080000  lw    t0,0(t0)           untag[vid]
+#   b70 8fa90024  lw    t1,36(sp)          the untag cvlan_get returned
+#   b74 afa30020  sw    v1,32(sp)          the struct's member (moved)
+#   b78 01284825  or    t1,t1,t0           untag |= untag[vid]
+#   b7c 03e00008  jr    ra
+#   b80 afa90024  sw    t1,36(sp)          the struct's untag (delay slot)
+# Only t0 and t1, dead here (the next call is rtk_rg_cvlan_add's jalr).
+# member is unchanged; a VID whose untag[vid] is 0 (no rule that tags
+# untagged frames with it) gets exactly the untag cvlan_get returned, so
+# the CPU port stays untagged wherever it was.
+#
+# Room for it: the section ends at file offset 0xca70 where the next one
+# starts, and no word of the loop is free once the relocated ones are
+# kept. So the section moves: a copy of it goes at the end of the file
+# (0x27204, 4-aligned after 0x27202), the code above after it, and the
+# section header's sh_offset and sh_size (0x17c00) become 0x27204 and
+# 0xb84. Its relocations are section-relative (all below 0xb64) and its
+# symbols too; the module loader copies each SHF_ALLOC section from
+# sh_offset, sh_size bytes (Linux 2.6.30 kernel/module.c, load_module).
+# The stock bytes at 0xbf0c stay in the file, unused.
+#
+# The copy goes to "out"; odi bind-mounts it over "in" before odi init
+# loads pf_rg.ko, in every vlan.mode.
+in        lib/modules/pf_rg.ko
+out       lib/odi/pf_rg.ko
+md5       560c59700174af40cefe89eca64a02db
+size      0x27d88
+copy      0xbf0c:0xb64:0x27204
+# section [287]'s sh_offset and sh_size
+offset    0x17c00
+old       0000bf0c00000b64
+new       0002720400000b84
+# the loop, at section offset 0x744
+offset    0x27948
+old       00621825afa30020
+new       0411010700621825
+# the code, at section offset 0xb64
+offset    0x27d68
+old       0000000000000000000000000000000000000000000000000000000000000000
+new       00104080022840218d0800008fa90024afa300200128482503e00008afa90024
+md5_out   8c903cf26395199213d4f2dc97a4eca3
+# the function, stock and patched (fw/scripts/patch-proof.sh)
+proof_section .text.omci_MaintainVlanTable
+# the functional test (fw/scripts/patch-emu.py)
+emu     pf-rg-untag

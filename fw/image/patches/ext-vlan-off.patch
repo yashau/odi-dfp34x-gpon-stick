@@ -21,3 +21,7 @@ offset  0x2bb0
 old     3c1c0002279c9470
 new     03e0000800001021
 md5_out a85bac7de073beeca6364560800d4351
+# the function, stock and patched (fw/scripts/patch-proof.sh)
+proof   0x2bb0:0x1c8
+# the functional test (fw/scripts/patch-emu.py)
+emu     ext-vlan-off
