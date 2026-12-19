@@ -427,7 +427,7 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 	else
 		fprintf(out, " on br0\n");
 	mac_table_line(h, out);
-	pin_summary(h, pin_svc_vid(applied), out);
+	pin_summary(h, out);
 	snprintf(buf, sizeof(buf), "%-12s%s: ", "vlan", cfg_str(applied, K("vlan.mode")));
 	l2_hint(buf, out);
 	fprintf(out, "%-12sattach: ", "ext-vlan");
@@ -1254,7 +1254,6 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 		if (!n)
 			fprintf(out, "rg-intf none (%s)\n", rc ? rterr(rc) : "-");
 	}
-	pin_status(h, pin_svc_applied(), out);
 	l2_hint("vlan: ", out);
 	fprintf(out, "omci ext-vlan attach: ");
 	ev_state(h, NULL, out);

@@ -54,7 +54,6 @@ const char *odi_path(int which)
 		[P_BOOTS] = "odi.boots",
 		[P_SAFE] = "safe-mode",
 		[P_RGLAN] = "rg-lan",
-		[P_ARPFAIL] = "arp-copy-fails",
 		[P_BRREADD] = "br0-readds",
 		[P_L2RULES] = "omci-l2-rules",
 		[P_EEPROMLOG] = "lan-sds-eeprom",
