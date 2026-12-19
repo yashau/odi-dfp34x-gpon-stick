@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "cfg.h"
 #include "util.h"
 #ifdef ODI_DEBUG
 #include "dbg.h"
@@ -55,6 +56,37 @@ int pin_br0_mac(long (*read_file)(void *, const char *, char *, unsigned long), 
 		return -1;
 	s[17] = 0;
 	return parse_mac(s, mac) ? -1 : 0;
+}
+
+uint32_t pin_svc_vid(const struct cfg *c)
+{
+	long long v;
+
+	if (!c || strcmp(cfg_str(c, K("vlan.mode")), "pvid"))
+		return 0;
+	v = cfg_int(c, K("vlan.vid"));
+	return v > 0 && v <= 4095 ? (uint32_t)v : 0;
+}
+
+uint32_t pin_svc_applied(void)
+{
+	static struct cfg c;
+	char e[160];
+
+	if (cfg_load_file(&c, odi_path(P_APPLIED), NULL, e, sizeof(e)) ||
+	    cfg_validate(&c, e, sizeof(e)))
+		return 0;
+	return pin_svc_vid(&c);
+}
+
+/* Whether vids[k] (k 0: 4009, k 1: the LAN PVID) gets pins: a real VLAN,
+ * the PVID only when it is not 4009 again and not svc, the VLAN the PON
+ * carries in vlan.mode pvid (pf_rg's, never odi's to claim). */
+static int pinned(const uint32_t *vids, int k, uint32_t svc)
+{
+	uint32_t vid = vids[k];
+
+	return vid && vid <= 4095 && !(k && (vid == PIN_LAN_VLAN || vid == svc));
 }
 
 int pin_lan_pvid(const struct rtio *rt, uint32_t *pvid)
@@ -117,7 +149,8 @@ static int l2_add(const struct hw *h, const unsigned char mac[6], uint32_t vid, 
 	return rt_do_set(&h->rt, RT_L2_ADDR_ADD, b);
 }
 
-int pin_l2(const struct hw *h, uint32_t pvid, const char *pfx, FILE *o, char *what, size_t cap)
+int pin_l2(const struct hw *h, uint32_t pvid, uint32_t svc, const char *pfx, FILE *o, char *what,
+	   size_t cap)
 {
 	const uint32_t vids[2] = { PIN_LAN_VLAN, pvid };
 	uint32_t fid;
@@ -137,7 +170,7 @@ int pin_l2(const struct hw *h, uint32_t pvid, const char *pfx, FILE *o, char *wh
 		uint32_t vid = vids[k];
 
 		/* VLAN 0 is no VLAN (the VLAN function off, or forward all) */
-		if (!vid || vid > 4095 || (k && vid == PIN_LAN_VLAN))
+		if (!pinned(vids, k, svc))
 			continue;
 		if (vlan_fid(&h->rt.ro, vid, &fid))
 			fid = 0;
@@ -402,7 +435,7 @@ void pin_port_status(const struct hw_ro *h, FILE *out)
 	fprintf(out, "pin hybrid_pptp_portmask: %s\n", b);
 }
 
-void pin_status(const struct hw_ro *h, FILE *out)
+void pin_status(const struct hw_ro *h, uint32_t svc, FILE *out)
 {
 	uint32_t pvid = 0, vids[2], fid;
 	struct rt_l2_ucast u;
@@ -426,7 +459,7 @@ void pin_status(const struct hw_ro *h, FILE *out)
 		vids[0] = PIN_LAN_VLAN;
 		vids[1] = pvid;
 		for (k = 0; k < 2; k++) {
-			if (!vids[k] || vids[k] > 4095 || (k && vids[k] == PIN_LAN_VLAN))
+			if (!pinned(vids, k, svc))
 				continue;
 			if (vlan_fid(&h->rt, vids[k], &fid))
 				fid = 0;
@@ -452,7 +485,7 @@ void pin_status(const struct hw_ro *h, FILE *out)
 }
 
 /* pin_summary's L2 part */
-static void summary_l2(const struct hw_ro *h, FILE *out)
+static void summary_l2(const struct hw_ro *h, uint32_t svc, FILE *out)
 {
 	uint32_t pvid = 0, vids[2], fid;
 	struct rt_l2_ucast u;
@@ -473,7 +506,7 @@ static void summary_l2(const struct hw_ro *h, FILE *out)
 	vids[0] = PIN_LAN_VLAN;
 	vids[1] = pvid;
 	for (k = 0; k < 2; k++) {
-		if (!vids[k] || vids[k] > 4095 || (k && vids[k] == PIN_LAN_VLAN))
+		if (!pinned(vids, k, svc))
 			continue;
 		if (vlan_fid(&h->rt, vids[k], &fid))
 			fid = 0;
@@ -481,7 +514,9 @@ static void summary_l2(const struct hw_ro *h, FILE *out)
 			ok += l2_find(&h->rt, mac, vids[k], fid, ivl, &u);
 	}
 	fprintf(out, "L2 %d of %d in VLAN %d", ok, n, PIN_LAN_VLAN);
-	if (pvid && pvid != PIN_LAN_VLAN && pvid <= 4095)
+	if (pvid && pvid == svc)
+		fprintf(out, " (LAN PVID %u is the PON's VLAN: not pinned)", pvid);
+	else if (pvid && pvid != PIN_LAN_VLAN && pvid <= 4095)
 		fprintf(out, " and %u (LAN PVID)", pvid);
 }
 
@@ -509,7 +544,7 @@ static void summary_arp(const struct hw_ro *h, FILE *out)
 		fprintf(out, " (%d failed add%s)", fails, fails == 1 ? "" : "s");
 }
 
-void pin_summary(const struct hw_ro *h, FILE *out)
+void pin_summary(const struct hw_ro *h, uint32_t svc, FILE *out)
 {
 	int n = pin_port_readds();
 
@@ -519,7 +554,7 @@ void pin_summary(const struct hw_ro *h, FILE *out)
 	if (n > 0)
 		fprintf(out, " (re-added %d time%s)", n, n == 1 ? "" : "s");
 	fprintf(out, ", ");
-	summary_l2(h, out);
+	summary_l2(h, svc, out);
 	summary_arp(h, out);
 	fprintf(out, " (unverified)\n");
 }

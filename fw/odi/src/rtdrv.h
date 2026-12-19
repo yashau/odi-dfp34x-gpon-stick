@@ -52,7 +52,6 @@ enum rt_call {
 	RT_METER_MODE_GET,
 	RT_STORM_PORT_GET,
 	RT_STORM_IDX_GET,
-	RT_STORM_EN_GET,
 	RT_MAXPKT_GET,
 	RT_DEVINFO,
 	RT_RG_INIT_GET,
@@ -88,7 +87,6 @@ enum rt_call {
 	RT_METER_MODE_SET,
 	RT_STORM_PORT_SET,
 	RT_STORM_IDX_SET,
-	RT_STORM_EN_SET,
 	RT_MAXPKT_SET,
 	RT_PORT_ADMIN_SET,
 	RT_GPON_DEACT,
@@ -205,7 +203,6 @@ void rt_enc_meter_set(uint8_t *buf, int idx, uint32_t rate, int ifg);
 void rt_enc_meter_mode_set(uint8_t *buf, int idx, int mode);
 void rt_enc_storm_port_set(uint8_t *buf, int port, int type, int enable);
 void rt_enc_storm_idx_set(uint8_t *buf, int port, int type, int idx);
-void rt_enc_storm_en_set(uint8_t *buf, const uint8_t en[RT_STORM_NTYPES]);
 void rt_enc_maxpkt_set(uint8_t *buf, int port, uint32_t len);
 /* rtk_port_macAbility_t: 11 words, indexed by RT_MA_*. */
 enum {
@@ -433,7 +430,6 @@ void rt_dec_meter(const uint8_t *buf, uint32_t *rate, uint32_t *ifg);
 uint32_t rt_dec_meter_mode(const uint8_t *buf);
 uint32_t rt_dec_storm_port(const uint8_t *buf);
 uint32_t rt_dec_storm_idx(const uint8_t *buf);
-void rt_dec_storm_en(const uint8_t *buf, uint8_t en[RT_STORM_NTYPES]);
 uint32_t rt_dec_maxpkt(const uint8_t *buf);
 uint32_t rt_dec_devinfo_meters(const uint8_t *buf);
 uint32_t rt_dec_port_admin(const uint8_t *buf);
@@ -464,7 +460,6 @@ int rt_link(const struct rtio *io, uint32_t *mode, uint32_t *sd, uint32_t *sync)
 int rt_trcv(const struct rtio *io, int type, uint8_t raw[24]);
 int rt_stat(const struct rtio *io, int port, int idx, uint64_t *v);
 int rt_meters(const struct rtio *io, uint32_t *n);
-int rt_storm_en_get(const struct rtio *io, uint8_t en[RT_STORM_NTYPES]);
 
 /* The host link as stock boa reads it (2IY3 40c110..40c148), for the
  * daemon's SerDes search and the trial guard. rt_host_port: port 0's

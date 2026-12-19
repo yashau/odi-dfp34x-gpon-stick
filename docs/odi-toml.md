@@ -148,7 +148,9 @@ How the LAN (host) port's traffic maps to the OLT's service VLAN. `reboot`.
 
 `odi show status`'s `vlan` line shows what the OLT expects and, for a single
 translation, the `pvid` values to use. `priority` is the 802.1p priority in
-`pvid` mode. `vid` must be 0 in `auto` mode.
+`pvid` mode. That mode needs the OLT's ME 84 VLAN filter for `vid`, and
+downstream frames leave the LAN port untagged only when their p-bit equals
+`priority`, as on the 2C3. `vid` must be 0 in `auto` mode.
 
 ```toml
 [vlan]
@@ -220,9 +222,9 @@ the learning limit and its action need `--confirm`.
 | Key | Note |
 |---|---|
 | `storm_control.broadcast`, `.unknown_unicast`, `.unknown_multicast`, `.multicast` | limit per type; 0 = off. Defaults are stock's (1000, 1000, 1000, 0) |
-| `storm_control.unit` | `pps` or `kbps` |
+| `storm_control.unit` | `pps` or `kbps`; kbps limits act in steps of 8 kbps (rounded down). Limits go up to 524287 |
 | `storm_control.ports` | ingress ports: `lan`, `pon` |
-| `enforce_storm_control` | `odi daemon` re-asserts storm control every 10 s when OMCI changes it (the Calix 0-kbps meter) |
+| `enforce_storm_control` | `odi daemon` re-asserts storm control every 10 s when OMCI changes it. The Calix 0-kbps meter no longer needs it: the patched rate limiter uses the OLT's PIR ([calix-axos.md](calix-axos.md#storm-control)) |
 | `max_frame` | max frame length on both ports (1518..16383) |
 | `aging` | MAC ageing, s; 0 = the chip's own |
 | `learning_limit`, `learning_limit_action` | MACs learned on the LAN port (0 = no limit), and `forward`, `drop` or `trap` beyond it |

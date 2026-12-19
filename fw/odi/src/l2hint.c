@@ -60,6 +60,24 @@ static int vid_ok(long v)
 	return v >= 0 && v <= 4095;
 }
 
+/* An upstream Ctag VID action whose "Ctag VID: N" line is the VID the
+ * rule sends to the PON: Assign, and the copies (pf_rg fills the VID
+ * from omci_app's rule for them too); not Transparent. pf_rg prints the
+ * VID line after every upstream action. */
+static int vid_action(const char *p)
+{
+	static const char *const acts[] = { "Assign", "Copy from 1st tag", "Copy from 2nd tag",
+					    "Assign from internal VID" };
+	size_t i, k = strcspn(p, "\r\n");
+
+	while (k && p[k - 1] == ' ')
+		k--;
+	for (i = 0; i < sizeof(acts) / sizeof(acts[0]); i++)
+		if (strlen(acts[i]) == k && !strncmp(p, acts[i], k))
+			return 1;
+	return 0;
+}
+
 void l2_kmsg(const char *line)
 {
 	const char *p;
@@ -76,9 +94,11 @@ void l2_kmsg(const char *line)
 		sc.us = sc.assign = 0;
 		sc.index = (int)lead_num(p);
 		sc.cvid = sc.uni = sc.ponvid = -1;
-	} else if (strstr(line, "=====") || strstr(line, "#####")) {
+	} else if (strstr(line, "#####") || strstr(line, "End.")) {
 		commit();
-	} else if (!sc.have) {
+	} else if (!sc.have || strstr(line, "=====")) {
+		/* pf_rg prints "=====" between "Index: N" and the rule's
+		 * direction: it ends nothing */
 		return;
 	} else if ((p = after(line, "direction: "))) {
 		sc.us = !strncmp(p, "Upstream", 8);
@@ -92,8 +112,7 @@ void l2_kmsg(const char *line)
 	} else if ((p = after(line, "UNI: "))) {
 		sc.uni = (int)lead_num(p);
 	} else if ((p = after(line, "Ctag VID action: "))) {
-		/* "Assign", not "Assign from internal VID" */
-		sc.assign = !strncmp(p, "Assign", 6) && strspn(p + 6, " \r\n") == strlen(p + 6);
+		sc.assign = vid_action(p);
 	} else if (sc.assign && (p = after(line, "Ctag VID: "))) {
 		v = lead_num(p);
 		sc.ponvid = vid_ok(v) ? (int)v : -1;
@@ -111,13 +130,13 @@ int l2_scan_end(struct l2rule *r)
 	return sc.n;
 }
 
-int l2_save(const struct l2rule *r, int n)
+int l2_save(const struct l2rule *r, int n, int vid)
 {
 	char b[64 + 40 * L2_MAX];
 	size_t o;
 	int i;
 
-	o = (size_t)snprintf(b, sizeof(b), "rules %d\n", n);
+	o = (size_t)snprintf(b, sizeof(b), "rules %d vid %d\n", n, vid);
 	for (i = 0; i < n && i < L2_MAX; i++)
 		o += (size_t)snprintf(b + o, sizeof(b) - o, "%d %d %d\n", r[i].index, r[i].cvid,
 				      r[i].ponvid);
@@ -147,16 +166,22 @@ static int field(const char **p, int *v)
 }
 
 /* The run file; -1 when there is none (no scan yet this boot). */
-int l2_load(struct l2rule *r)
+int l2_load(struct l2rule *r, int *vid)
 {
 	char line[96];
+	const char *v;
 	FILE *f = fopen(odi_path(P_L2RULES), "r");
 	int n = -1, k = 0;
 
+	if (vid)
+		*vid = 0;
 	if (!f)
 		return -1;
-	if (fgets(line, sizeof(line), f) && !strncmp(line, "rules ", 6))
+	if (fgets(line, sizeof(line), f) && !strncmp(line, "rules ", 6)) {
 		n = (int)lead_num(line + 6);
+		if (vid && (v = after(line, " vid ")) && vid_ok(lead_num(v)))
+			*vid = (int)lead_num(v);
+	}
 	while (k < n && k < L2_MAX && fgets(line, sizeof(line), f)) {
 		const char *p = line;
 
@@ -181,14 +206,48 @@ static void rule_text(const struct l2rule *r, FILE *out)
 		fprintf(out, " -> PON as is");
 }
 
+/* vlan.mode pvid: the rules as omci_app's manual rewrite left them, and
+ * whether they are the one vlan.vid asks for (untagged -> vid). */
+static void hint_pvid(const struct l2rule *r, int n, int vid, FILE *out)
+{
+	int i;
+
+	if (n == 0) {
+		fprintf(out, "no upstream rule for the LAN port; want untagged -> VID %d\n", vid);
+		return;
+	}
+	for (i = 0; i < n && i < L2_MAX; i++) {
+		fprintf(out, "%supstream ", i ? ", " : "");
+		if (r[i].cvid >= 0)
+			fprintf(out, "C-VID %d", r[i].cvid);
+		else
+			fprintf(out, "untagged");
+		fprintf(out, " UNI 0 -> ");
+		if (r[i].ponvid >= 0)
+			fprintf(out, "VID %d", r[i].ponvid);
+		else
+			fprintf(out, "as is");
+		fprintf(out, " (rule %d)", r[i].index);
+	}
+	if (n > L2_MAX)
+		fprintf(out, ", ...");
+	if (n != 1 || r[0].cvid >= 0 || r[0].ponvid != vid)
+		fprintf(out, "; not the manual PVID rule: want untagged -> VID %d", vid);
+	fprintf(out, "\n");
+}
+
 void l2_hint(const char *lead, FILE *out)
 {
 	struct l2rule r[L2_MAX];
-	int n = l2_load(r), i;
+	int vid, n = l2_load(r, &vid), i;
 
 	fprintf(out, "%s", lead);
 	if (n < 0) {
 		fprintf(out, "OLT rules not read yet (odi daemon reads /proc/omci/l2 in O5)\n");
+		return;
+	}
+	if (vid > 0) {
+		hint_pvid(r, n, vid, out);
 		return;
 	}
 	if (n == 0) {
@@ -218,4 +277,50 @@ void l2_hint(const char *lead, FILE *out)
 		fprintf(out, " (rule %d)", r[i].index);
 	}
 	fprintf(out, "%s\n", n > L2_MAX ? ", ..." : "");
+}
+
+/* ---- /proc/lan_sds/eeprom, read back from the kernel log ---- */
+
+static struct {
+	int on;
+	size_t n;
+	char buf[EEP_LOG_MAX];
+} ep;
+
+void eep_scan_start(void)
+{
+	ep.on = 1;
+	ep.n = 0;
+}
+
+void eep_kmsg(const char *line)
+{
+	const char *p;
+	size_t k;
+
+	if (!ep.on)
+		return;
+	/* the "<4>" level and the "[    1.234]" stamp, when printed */
+	if (line[0] == '<' && (p = strchr(line, '>')))
+		line = p + 1;
+	if (line[0] == '[' && (p = strchr(line, ']')))
+		line = p + 1;
+	while (*line == ' ')
+		line++;
+	k = strcspn(line, "\r\n");
+	if (ep.n + k + 1 > sizeof(ep.buf))
+		return;
+	memcpy(ep.buf + ep.n, line, k);
+	ep.n += k;
+	ep.buf[ep.n++] = '\n';
+}
+
+int eep_scan_end(void)
+{
+	if (!ep.on)
+		return -1;
+	ep.on = 0;
+	if (ensure_dir(odi_path(P_RUNDIR)) || atomic_write(odi_path(P_EEPROMLOG), ep.buf, ep.n) < 0)
+		return -1;
+	return (int)ep.n;
 }

@@ -464,7 +464,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 				: fake.meter_rate ? fake.meter_rate
 						  : 1000);
 		break;
-	case RT_METER_MODE_GET: rt_put32(b + 0x34, 1); break;
+	case RT_METER_MODE_GET: rt_put32(b + 0x34, fake.meter_bits ? 0 : 1); break;
 	case RT_STORM_PORT_GET: { /* every port/type enabled, unless the test says */
 		uint32_t p = rt_be32(b), t = rt_be32(b + 0x18);
 
@@ -477,16 +477,15 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0x1c, getenv("FAKE_STORM_IDX")
 				       ? (uint32_t)str_num(getenv("FAKE_STORM_IDX"), 0, 1023)
 				   : fake.storm_idx ? (uint32_t)fake.storm_idx
-						    : 7);
+						    : 13);
 		break;
-	case RT_STORM_EN_GET: memcpy(b + 0x20, "\1\1\0\1\0\0\1", 7); break;
 	case RT_MAXPKT_GET: rt_put32(b + 0x24c, 1536); break;
 	case RT_DEVINFO:
-		/* shared meters: 8, or $FAKE_METERS */
+		/* shared meters: 16 (the RTL9602C's), or $FAKE_METERS */
 		rt_put32(b + 0xb4, fake.meters ? fake.meters
 				   : getenv("FAKE_METERS")
 				       ? (uint32_t)str_num(getenv("FAKE_METERS"), 1, 256)
-				       : 8);
+				       : 16);
 		rt_put32(b + 0x160, fake.learn_max ? fake.learn_max : 2048);
 		break;
 	/* MAC table: 300 s ageing, flush on; the LAN port's limit at the
@@ -815,6 +814,11 @@ static int fk_set(void *ctx, int opt, const void *buf, unsigned len)
 	/* $FAKE_SET_FAIL=<option>: that set fails with an RT_ERR code */
 	if (getenv("FAKE_SET_FAIL") && str_num(getenv("FAKE_SET_FAIL"), 0, 65535) == opt)
 		return 3;
+	/* $FAKE_METER_FAIL=<rate>: a shared meter set to that rate fails */
+	if (k == RT_METER_SET && getenv("FAKE_METER_FAIL") &&
+	    str_num(getenv("FAKE_METER_FAIL"), 0, 1048575) ==
+		(long long)rt_be32((const uint8_t *)buf + 4))
+		return 3;
 	if (!fake.set_rc)
 		fake_switch(k, buf);
 	if (!fake.set_rc && rt_target(k, buf, key, sizeof(key)))
@@ -880,6 +884,22 @@ static long fk_read_file(void *ctx, const char *path, char *buf, unsigned long c
 		l2[r] = 0;
 		for (line = strtok_r(l2, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
 			l2_kmsg(line);
+		return 0;
+	}
+	/* the host's A0 page, as a stick's lan_sds driver is thought to
+	 * give it: ODI_FAKE_ROOT/fake/eeprom-kmsg's lines to the kernel log
+	 * (eep_kmsg), nothing to the read */
+	if (!strcmp(path, "/proc/lan_sds/eeprom")) {
+		static char ek[4096];
+		const char *line;
+		char *save = NULL;
+
+		logf_("read /proc/lan_sds/eeprom");
+		if ((r = root_file("/fake/eeprom-kmsg", ek, sizeof(ek) - 1)) < 0)
+			return root_file(path, buf, cap);
+		ek[r] = 0;
+		for (line = strtok_r(ek, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+			eep_kmsg(line);
 		return 0;
 	}
 	if ((r = root_file(path, buf, cap)) >= 0)

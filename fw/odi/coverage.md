@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 184 | 3 | 215 | 1295 | 1697 |
-| 2c3 | 176 | 2 | 208 | 1003 | 1389 |
-| either (rows) | 195 | 4 | 215 | 1332 | 1746 |
+| 2iy3 | 182 | 3 | 215 | 1297 | 1697 |
+| 2c3 | 174 | 2 | 208 | 1005 | 1389 |
+| either (rows) | 193 | 4 | 215 | 1334 | 1746 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -36,7 +36,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | daemon | 1 | 0 | 0 | 8 |
 | odi | 20 | 0 | 0 | 0 |
 | serdes | 13 | 1 | 0 | 2 |
-| rtdrv | 37 | 0 | 190 | 959 |
+| rtdrv | 35 | 0 | 190 | 961 |
 
 ### Class b: proposed keys, by batch
 
@@ -102,7 +102,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `host.duplex` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 | `host.flow_control` | mib-chain SW_PORT_TBL, rtdrv rtk_port_macForceAbilityState_set, rtdrv rtk_port_macForceAbility_set |
 | `system.watchdog` | proc /proc/watchdog/watchdog_flag, boot rc34 watchdog |
-| `switch.storm_control.broadcast,switch.storm_control.unknown_unicast,switch.storm_control.unknown_multicast,switch.storm_control.multicast,switch.storm_control.unit,switch.storm_control.ports` | 2iy3 boot Init_rg_api storm control, rtdrv rtk_rate_shareMeterMode_get, rtdrv rtk_rate_shareMeterMode_set, rtdrv rtk_rate_shareMeter_get, rtdrv rtk_rate_shareMeter_set, rtdrv rtk_rate_stormControlEnable_get, rtdrv rtk_rate_stormControlEnable_set, rtdrv rtk_rate_stormControlMeterIdx_get, rtdrv rtk_rate_stormControlMeterIdx_set, rtdrv rtk_rate_stormControlPortEnable_get, rtdrv rtk_rate_stormControlPortEnable_set |
+| `switch.storm_control.broadcast,switch.storm_control.unknown_unicast,switch.storm_control.unknown_multicast,switch.storm_control.multicast,switch.storm_control.unit,switch.storm_control.ports` | 2iy3 boot Init_rg_api storm control, rtdrv rtk_rate_shareMeterMode_get, rtdrv rtk_rate_shareMeterMode_set, rtdrv rtk_rate_shareMeter_get, rtdrv rtk_rate_shareMeter_set, rtdrv rtk_rate_stormControlMeterIdx_get, rtdrv rtk_rate_stormControlMeterIdx_set, rtdrv rtk_rate_stormControlPortEnable_get, rtdrv rtk_rate_stormControlPortEnable_set |
 | `pon.cdr_reset` | daemon pondetect: CDR reset, rtdrv rtk_ponmac_serdesCdr_reset |
 | `ssh.port` | odi dropbear port |
 | `ssh.authorized_keys` | odi dropbear authorized_keys |
@@ -388,6 +388,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | queue shaping: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows | rtk_rate_egrQueueBwCtrlEnable_get, rtk_rate_egrQueueBwCtrlEnable_set, rtk_rate_egrQueueBwCtrlMeterIdx_get, rtk_rate_egrQueueBwCtrlMeterIdx_set |
 | both | rtdrv | per-host (MAC) shaping: router feature | rtk_rate_hostBwCtrlMeterIdx_get, rtk_rate_hostBwCtrlMeterIdx_set, rtk_rate_hostEgrBwCtrlMeterIdx_get, rtk_rate_hostEgrBwCtrlMeterIdx_set, rtk_rate_hostEgrBwCtrlState_get, rtk_rate_hostEgrBwCtrlState_set, rtk_rate_hostIgrBwCtrlMeterIdx_get, rtk_rate_hostIgrBwCtrlMeterIdx_set, rtk_rate_hostIgrBwCtrlState_get, rtk_rate_hostIgrBwCtrlState_set, rtk_rate_hostMacAddr_get, rtk_rate_hostMacAddr_set |
 | both | rtdrv | chip tuning (meter bucket, storm bypass of control frames); stock never sets it | rtk_rate_init, rtk_rate_shareMeterBucket_get, rtk_rate_shareMeterBucket_set, rtk_rate_stormBypass_get, rtk_rate_stormBypass_set |
+| both | rtdrv | the global per-type enable: a no-op on the RTL9602C (its dal sets nothing, RG never calls it); odi leaves it, the ports' enables count | rtk_rate_stormControlEnable_get, rtk_rate_stormControlEnable_set |
 | 2iy3 | rtdrv | RG router API (NAT, routing, PPPoE/L2TP/PPTP/DS-Lite, DHCP, ALG, firewall, URL filter, UPnP, DoS) | rtk_rg_accessWanLimitCategory_get, rtk_rg_accessWanLimitCategory_set, rtk_rg_accessWanLimit_get, rtk_rg_accessWanLimit_set, rtk_rg_aclLogCounterControl_get, rtk_rg_aclLogCounterControl_set, rtk_rg_aclLogCounter_get, rtk_rg_aclLogCounter_reset, rtk_rg_algApps_get, rtk_rg_algApps_set, rtk_rg_algServerInLanAppsIpAddr_add, rtk_rg_algServerInLanAppsIpAddr_del, rtk_rg_arpEntry_add, rtk_rg_arpEntry_del, rtk_rg_arpEntry_find, rtk_rg_cpuPortForceTrafficCtrl_get, rtk_rg_cpuPortForceTrafficCtrl_set, rtk_rg_dhcpClientInfo_set, rtk_rg_dhcpRequest_set, rtk_rg_dmzHost_get, rtk_rg_dmzHost_set, rtk_rg_dosFloodType_get, rtk_rg_dosFloodType_set, rtk_rg_dosPortMaskEnable_get, rtk_rg_dosPortMaskEnable_set, rtk_rg_dosType_get, rtk_rg_dosType_set, rtk_rg_dsliteControl_get, rtk_rg_dsliteControl_set, rtk_rg_dsliteInfo_set, rtk_rg_dsliteMcTable_get, rtk_rg_dsliteMcTable_set, rtk_rg_gatewayServicePortRegister_del, rtk_rg_gatewayServicePortRegister_find, rtk_rg_hostPoliceControl_get, rtk_rg_hostPoliceControl_set, rtk_rg_hostPoliceLogging_del, rtk_rg_hostPoliceLogging_get, rtk_rg_l2tpClientInfoAfterDial_set, rtk_rg_l2tpClientInfoBeforeDial_set, rtk_rg_macFilter_add, rtk_rg_macFilter_del, rtk_rg_macFilter_find, rtk_rg_naptConnection_add, rtk_rg_naptConnection_del, rtk_rg_naptConnection_find, rtk_rg_naptFilterAndQos_add, rtk_rg_naptFilterAndQos_del, rtk_rg_naptFilterAndQos_find, rtk_rg_neighborEntry_add, rtk_rg_neighborEntry_del, rtk_rg_neighborEntry_find, rtk_rg_portTrigger_add, rtk_rg_portTrigger_del, rtk_rg_pppoeClientInfoAfterDial_set, rtk_rg_pppoeClientInfoBeforeDial_set, rtk_rg_pppoeDsliteInfoAfterDial_set, rtk_rg_pppoeDsliteInfoBeforeDial_set, rtk_rg_pppoeInterfaceIdleTime_get, rtk_rg_pptpClientInfoAfterDial_set, rtk_rg_pptpClientInfoBeforeDial_set, rtk_rg_redirectHttpAll_get, rtk_rg_redirectHttpAll_set, rtk_rg_redirectHttpCount_get, rtk_rg_redirectHttpCount_set, rtk_rg_redirectHttpRsp_get, rtk_rg_redirectHttpRsp_set, rtk_rg_redirectHttpURL_add, rtk_rg_redirectHttpURL_del, rtk_rg_redirectHttpWhiteList_add, rtk_rg_redirectHttpWhiteList_del, rtk_rg_staticInfo_set, rtk_rg_staticRoute_add, rtk_rg_staticRoute_del, rtk_rg_staticRoute_find, rtk_rg_upnpConnection_add, rtk_rg_upnpConnection_del, rtk_rg_upnpConnection_find, rtk_rg_urlFilterString_add, rtk_rg_urlFilterString_del, rtk_rg_urlFilterString_find, rtk_rg_virtualServer_add, rtk_rg_virtualServer_del, rtk_rg_virtualServer_find, rtk_rg_vlanBinding_add, rtk_rg_vlanBinding_del, rtk_rg_vlanBinding_find, rtk_rg_wanInterface_add |
 | 2iy3 | rtdrv | fixed: odi init adds stock Init_rg_api's control-packet ACLs whose packets exist on this bridge, and the management trap (custom-firmware.md, control-packet ACLs; calix-axos.md) | rtk_rg_aclFilterAndQos_add |
 | 2iy3 | rtdrv | not used: odi init adds the control-packet ACLs once per boot; router filters otherwise | rtk_rg_aclFilterAndQos_del |

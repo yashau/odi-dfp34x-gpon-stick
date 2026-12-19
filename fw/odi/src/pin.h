@@ -49,11 +49,25 @@ const char *pin_arp_off(void);
  * error. */
 int pin_lan_pvid(const struct rtio *rt, uint32_t *pvid);
 
-/* The L2 pins for VLAN 4009 and pvid (0: 4009's alone). Lines start
- * with pfx and go to o only for what was added or failed. Returns how
- * many entries were added, or -1 when br0's MAC is unknown or an add
+struct cfg;
+/* The PON's service VLAN odi must leave to pf_rg: vlan.vid under
+ * vlan.mode pvid, else 0 (c may be NULL: 0). */
+uint32_t pin_svc_vid(const struct cfg *c);
+/* pin_svc_vid of the applied config (P_APPLIED); 0 when it cannot be
+ * read (odi probe runs whatever the config). */
+uint32_t pin_svc_applied(void);
+
+/* The L2 pins for VLAN 4009 and pvid (0: 4009's alone). The PVID gets
+ * none when it is svc (pin_svc_vid): in vlan.mode pvid pf_rg moves the
+ * LAN port's untagged ingress into the PON's VLAN, which is pf_rg's to
+ * build; odi never adds to it. Management still reaches br0 there: the
+ * management trap and the ARP copy (RG ACLs) match on the LAN port
+ * whatever the VLAN, and an SVL VLAN shares 4009's FID entry. Lines
+ * start with pfx and go to o only for what was added or failed. Returns
+ * how many entries were added, or -1 when br0's MAC is unknown or an add
  * failed; *what (if not NULL) says which VLANs it covered. */
-int pin_l2(const struct hw *h, uint32_t pvid, const char *pfx, FILE *o, char *what, size_t cap);
+int pin_l2(const struct hw *h, uint32_t pvid, uint32_t svc, const char *pfx, FILE *o, char *what,
+	   size_t cap);
 
 /* RG's ACL table, walked with rtk_rg_aclFilterAndQos_find from index 0
  * (it answers the rule at the index asked or the next one, an error
@@ -98,9 +112,9 @@ int pin_port_readds(void);
 void pin_port_status(const struct hw_ro *h, FILE *out);
 
 /* `odi show status` and the bridge capture: one line per pin. */
-void pin_status(const struct hw_ro *h, FILE *out);
+void pin_status(const struct hw_ro *h, uint32_t svc, FILE *out);
 /* `odi show status`: one line ("mgmt pins   br0 port eth0.2 ok, L2 4 of 4 ..."). */
-void pin_summary(const struct hw_ro *h, FILE *out);
+void pin_summary(const struct hw_ro *h, uint32_t svc, FILE *out);
 
 /* br0's MAC from sysfs: 0 and mac set, or -1. */
 int pin_br0_mac(long (*read_file)(void *, const char *, char *, unsigned long), void *ctx,

@@ -386,8 +386,9 @@ static int dev_mac(const struct hw *h, const unsigned char *set, const char *pat
 #define RG_ACL_PON (1u << RT_PORT_PON) /* RG_get_wan_phyPortMask */
 #define RG_ACL_CPU 0x8u
 #define RG_ACL_WEIGHT 400
-/* the DHCPv6 rules' share meter: rtk_rg_shareMeter_set(14, 80, 1) */
-#define RG_ACL_METER 14
+/* the DHCPv6 rules' share meter: rtk_rg_shareMeter_set(14, 80, 1)
+ * (apply.h, the meter map) */
+#define RG_ACL_METER METER_ACL
 #define RG_ACL_METER_RATE 80
 
 static int acl_add(const struct hw *h, FILE *o, const char *what, const struct rt_rg_acl *a)
@@ -804,7 +805,7 @@ int mgmt_trap_check(const struct hw *h, FILE *o)
  * 4009 and the LAN port's PVID, and ARP from the LAN port to the
  * protocol stack. odi daemon keeps them. The ARP copy failing is a
  * warning, not a failure: odi daemon retries it. */
-static int step_pins(const struct hw *h, FILE *o)
+static int step_pins(const struct hw *h, const struct cfg *c, FILE *o)
 {
 	uint32_t pvid = 0;
 	char what[96];
@@ -815,7 +816,7 @@ static int step_pins(const struct hw *h, FILE *o)
 		fprintf(o, "odi init:   management pins: off (odi-debug/no-l2pin)\n");
 	} else {
 		(void)pin_lan_pvid(&h->rt.ro, &pvid);
-		if (pin_l2(h, pvid, "odi init:   ", o, what, sizeof(what)) < 0)
+		if (pin_l2(h, pvid, pin_svc_vid(c), "odi init:   ", o, what, sizeof(what)) < 0)
 			fails++;
 		else
 			fprintf(o,
@@ -937,6 +938,9 @@ static int init_steps(const struct hw *h, FILE *o)
 	fails += step_rg_acls(h, o, macp);
 	if ((r = h->insmod(h->ctx, ODI_MODDIR "/omcidrv.ko")))
 		fails += bad(o, "insmod omcidrv.ko", r);
+	/* the patched copy (extvlan.h), but the stock module in safe mode */
+	if (!safe)
+		fails += rg_sync(h, "odi init:   ", o) != 0;
 	if ((r = h->insmod(h->ctx, ODI_MODDIR "/pf_rg.ko")))
 		fails += bad(o, "insmod pf_rg.ko", r);
 #ifdef ODI_DEBUG
@@ -982,7 +986,7 @@ rg_done:
 			fails += step_mgmt_trap(h, o, macp);
 		}
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
-		fails += step_pins(h, o);
+		fails += step_pins(h, c, o);
 	}
 	fails += wproc(h, o, "/proc/power_flag", "0");
 
@@ -996,7 +1000,8 @@ rg_done:
 	STEP(o, "OMCI");
 	fails += apply_omci_files(c, h, o) != 0;
 	if (!safe)
-		fails += ev_sync(c, h, "odi init:   ", o) != 0;
+		fails += (ev_sync(c, h, "odi init:   ", o) != 0) +
+			 (rl_sync(h, "odi init:   ", o) != 0);
 	if (safe) {
 		fprintf(o, "odi init:   SAFE MODE: omci_app not started\n");
 	} else if (omci_build_argv(c, &av, e, sizeof(e))) {

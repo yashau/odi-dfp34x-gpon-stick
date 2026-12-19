@@ -74,6 +74,9 @@ frames() {
 }
 
 mkdir -p "$R/proc/net" "$R/etc" "$T/cfg"
+# the image's patched rate limiter and pf_rg (extvlan.h): odi init mounts them
+mkdir -p "$R/lib/odi" && echo patched >"$R/lib/odi/mib_Dot1RateLimiter.so" &&
+	echo patched >"$R/lib/odi/pf_rg.ko"
 cat >"$R/proc/mtd" <<'EOF'
 dev:    size   erasesize  name
 mtd1: 00000400 00001000 "env"

@@ -673,17 +673,14 @@ static void probe_switch(const struct rtio *rt)
 	static const int mib[] = { 1, 2, 3, 7, 8, 9, 6, 26, 11 };
 	static const char *const mname[] = { "inU",  "inM",  "inB",  "outU", "outM",
 					     "outB", "outD", "drop", "tpD" };
-	uint8_t b[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	uint8_t b[RT_BUF_MAX];
 	uint32_t used[3 * 4], rate, ifg;
 	unsigned nused = 0, p, t, k;
 	uint64_t v;
 	int rc;
 
-	if ((rc = rt_storm_en_get(rt, en)))
-		printf("storm en ?(%s)\n", rterr(rc));
-	else
-		printf("storm en uc=%u umc=%u mc=%u bc=%u dhcp=%u arp=%u igmp=%u\n", en[0], en[1],
-		       en[2], en[3], en[4], en[5], en[6]);
+	/* not the global per-type enable: it does nothing on this chip
+	 * (apply_storm) */
 	for (p = 0; p < 3; p++) {
 		printf("storm %s", pt[p].name);
 		for (t = 0; t < 4; t++) {

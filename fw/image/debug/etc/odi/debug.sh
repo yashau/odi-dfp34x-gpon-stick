@@ -211,7 +211,7 @@ state() {
 mib() { "$ODI" debug-probe switch 2>&1 | grep -E "^mib ($1) "; }
 
 # The OMCI driver's /proc/omci entries that exist, at most 1 KiB each.
-# Several print to the kernel log instead: kmsg_new picks that up.
+# They all print to the kernel log as well: kmsg_new picks that up.
 omci() {
 	for f in $OMCI; do
 		[ -e "$P/omci/$f" ] || continue

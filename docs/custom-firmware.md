@@ -151,7 +151,7 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_switch_deviceInfo_get(&info)` | get | 12119 | 656 | shared meter count @0xb4 (stock uses the last meter, count − 1) |
 | `rtk_rate_shareMeter_get/set(idx, rate, ifg)` | get, set | 12729 | 64 | rate @4, ifg @8, idx @0x1c |
 | `rtk_rate_shareMeterMode_get/set(idx, mode)` | get, set | 12732 | 64 | idx @0x1c, mode @0x34 (0 = bit, 1 = packet) |
-| `rtk_rate_stormControlEnable_get/set(&en)` | get, set | 12727 | 64 | one byte per storm type @0x20..0x26, the global enable; stock read-modify-writes bytes 0, 1 and 3 |
+| `rtk_rate_stormControlEnable_get/set(&en)` | get, set | 12727 | 64 | one byte per storm type @0x20..0x26, the global enable; stock read-modify-writes bytes 0, 1 and 3. A no-op on the RTL9602C (the SDK's dal sets nothing, RG never calls it): `odi` doesn't call it |
 | `rtk_rate_stormControlPortEnable_get/set(port, type, en)` | get, set | 12726 | 64 | port @0, enable @0xc, type @0x18 |
 | `rtk_rate_stormControlMeterIdx_get/set(port, type, idx)` | get, set | 12725 | 64 | port @0, type @0x18, idx @0x1c |
 | `rtk_rate_portIgrBandwidthCtrlRate_set(port, rate)` | set | 12718 | 64 | port @0, rate @4 |
@@ -258,7 +258,9 @@ enough to delay OMCI past the OLT's timeouts.
 | `bin/omcicli` | 20,936 | debugging only, never used by `odi` for routine work |
 | `bin/nv` | 15,572 | U-Boot environment (banks); wrapped, see [OMCI hazards](#omci-hazards) |
 | `etc/omci_mib.cfg`, `etc/omci_custom_opt.conf`, `etc/version`, `etc/buildtime` | ~8 KB | `omci_app` reads them |
-| new: `lib/odi/mib_ExtVlanTagOperCfgData.so` | 26,221 | the stock ME 171 plugin with 8 bytes patched, for `vlan.mode = "pvid"` ([The LAN port's VLAN](#the-lan-ports-vlan)) |
+| new: `lib/odi/mib_ExtVlanTagOperCfgData.so` | 26,221 | the stock ME 171 plugin with 8 bytes patched, for `vlan.mode = "pvid"` ([Patched stock binaries](#patched-stock-binaries)) |
+| new: `lib/odi/mib_Dot1RateLimiter.so` | same as stock | the stock ME 298 plugin, the OLT's rate limits as max(CIR,PIR) ([Patched stock binaries](#patched-stock-binaries)) |
+| new: `lib/odi/pf_rg.ko` | 163,208 | the stock `pf_rg.ko` with its VLAN untag sets written ([Patched stock binaries](#patched-stock-binaries)) |
 | new: `bin/odi` | 363,076 | CLI, init helper, daemon, `flash` and `nv` shims |
 | new: `bin/dropbearmulti` | 342,720 | key-only SSH, ed25519 only ([ssh-firmware.md](ssh-firmware.md)) |
 | new: `bin/busybox` + applet links | 825,788 | static, from source (`fw/busybox/config`): shell, `mount`, `mdev`, `insmod`, `ifconfig`, `brctl`, `flash_eraseall` …; replaces the stock `busybox`, `brctl` and `flash_eraseall` |
@@ -891,25 +893,77 @@ add them.
 **The ME 171 attach.** The 2IY3's `mib_ExtVlanTagOperCfgData.so`
 (`ExtVlanTagOperCfgDataConnCheck`, 0x2bb0) attaches the OLT's Extended VLAN
 tagging ME to the bridge connection. `libomci_mib.so`'s `OMCI_GenTrafficRule`
-then builds the rules from ME 171 alone and never calls
-`omci_UpdateTrafficRuleByManual`, so `omci_app`'s manual PVID (`-iot_vt 1
--iot_vm 1 -iot_vid`) has no effect. The 2C3's function is a stub that returns
-0. `fw/image/patches/ext-vlan-off.patch` makes a copy of the 2IY3's do the same
-(`jr ra; move v0,zero` at 0x2bb0). `fw/scripts/patch-bin.py` applies it when
-the image is assembled, and the build fails if the stock file's md5 or the 8
-bytes differ. In pvid mode `odi init` bind-mounts
+then builds the rules from ME 171's table. Only when that table is empty does
+it fall back to the no-VLAN-filter rule, which calls
+`omci_UpdateTrafficRuleByManual`; with the OLT's table attached, `omci_app`'s
+manual PVID (`-iot_vt 1 -iot_vm 1 -iot_vid`) has no effect. The 2C3's
+function is a stub that returns 0. `fw/image/patches/ext-vlan-off.patch`
+makes a copy of the 2IY3's do the same (`jr ra; move v0,zero` at 0x2bb0).
+The stub detaches ME 171 from every connection it is checked for, not only
+the LAN port's: the ANI side, a VEIP and the IP host too, for every VLAN, so
+pvid mode suits a single-VLAN service only. In pvid mode `odi init` bind-mounts
 `/lib/odi/mib_ExtVlanTagOperCfgData.so` over the stock one before `omci_app`
-starts; other modes unmount it. This turns off the OLT's VLAN translation for
-the port. `odi show status`: `ext-vlan    attach: off (2C3 behaviour, pvid
-mode)`; `odi probe`: `omci ext-vlan attach: ...`.
+starts; `vlan.*` takes effect at the next boot (`odi config apply` mounts and
+restarts nothing). This turns off the OLT's VLAN translation for the port.
+`odi show status`: `ext-vlan    attach: off (2C3 behaviour, pvid mode)`;
+`odi probe`: `omci ext-vlan attach: ...`.
+
+**The untag sets.** In bridge mode `pf_rg`'s `omci_MaintainVlanTable` builds
+two port masks per VID from the OLT's rules, members and untagged, then
+writes each VID with `rtk_rg_cvlan_add`. The stock module writes the members
+only: every VLAN keeps the untagged mask `rtk_rg_cvlan_get` returned (the CPU
+port), so a VLAN the OLT adds to untagged LAN frames reaches the LAN port
+tagged. Only a rule that takes untagged frames and adds a tag sets an untag
+bit (extended VLAN filter mode, an untagged C or S filter, an add action),
+in the VID it adds. `/lib/odi/pf_rg.ko` ORs that mask into the one RG
+returned; the members are unchanged, and a VID no such rule names keeps RG's
+mask exactly, the CPU port included. When one VID has both a rule that tags
+untagged frames and one that passes tagged frames, the rule loop leaves the
+last one's verdict (the first sets the UNI's bit, the second clears it), so
+the result depends on the rules' order, as it does on the 2C3. Bits are only
+ever added to RG's mask: a LAN port made untagged in a VLAN stays so until
+the stick reboots (the loop never clears one), even if the OLT later drops
+the rule. `odi init` mounts it over `/lib/modules/pf_rg.ko` before
+the `insmod`, in every mode; in safe mode the stock module loads. `odi show
+status`: `pf_rg       untag-write patch loaded`.
 
 **What the OLT expects.** In O5 `odi daemon` reads `/proc/omci/l2` (pf_rg
 prints the rules into the kernel log) and keeps the upstream rules for the
 LAN port. `odi show status` and `odi probe` show them; nothing changes:
 `vlan        auto: OLT expects C-VID 10 on LAN (rule 128 -> PON 66);
 untagged router possible: vlan.mode pvid, vlan.vid 66`. The suggestion is
-only shown for a single translation. The line format is taken from pf_rg's
-format strings; unverified on a stick.
+only shown for a single translation. The PON VID is the `Ctag VID` of an
+`Assign`, `Copy from 1st tag`, `Copy from 2nd tag` or `Assign from internal
+VID` action (pf_rg prints it after every upstream action); `Transparent`
+shows as `as is`. The layout is as a stick printed it (a `=====` line before
+and after each `Index:`).
+
+### Patched stock binaries
+
+Three stock files get a patched copy in `/lib/odi`, which `odi init` bind-mounts
+over the original. The repository holds only the patch, never the file:
+`fw/image/patches/<name>.patch` names the input, its md5, each hunk's
+offset with the old and new bytes, and the output's md5 when the file
+grows. When the image is assembled (`fw/scripts/assemble-rootfs.sh`), each
+patch passes four checks or the build fails:
+
+1. `fw/scripts/patch-bin.py` applies it: the input's md5, every hunk's old
+   bytes, the output's md5.
+2. `fw/scripts/patch-elf.py`: the output's section and program header tables
+   parse, no sections overlap, every hunk is in a header table or executable
+   code, no hunk touches a relocated word, and the relocations and symbols
+   equal the stock file's.
+3. `fw/scripts/patch-proof.sh`: the disassembly diff of the patched code
+   against stock equals the reviewed `<name>.proof`.
+4. `fw/scripts/patch-emu.py`: the patched code runs under Unicorn with the
+   loader's relocations and stubbed calls, and does what the patch says; the
+   same test fails on the stock file.
+
+| Patch | File | What | When |
+|---|---|---|---|
+| `ext-vlan-off` | `lib/omci/mib_ExtVlanTagOperCfgData.so` | ME 171 never attached ([The ME 171 attach](#the-lan-ports-vlan)) | pvid mode |
+| `rate-limiter-pir` | `lib/omci/mib_Dot1RateLimiter.so` | the OLT's rate limits as max(CIR,PIR), bursts as max(CBS,PBS); stock reads CIR alone, so an OLT that sets only PIR gets a 0-kbps meter ([calix-axos.md](calix-axos.md#storm-control)) | every mode |
+| `pf-rg-untag` | `lib/modules/pf_rg.ko` | the VLAN untag sets written ([The untag sets](#the-lan-ports-vlan)); the function's section moves to the end of the file and grows by 32 bytes for the code | every mode, not safe mode |
 
 ### odi init and odi daemon
 
@@ -992,7 +1046,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | 2 s | the LAN port's PVID changed → br0's MAC pinned in the new VLAN ([management pins](#management-pins)) |
 | O5 +15, +45, +120 s, then 600 s | the OLT's upstream VLAN rules for the LAN port read and kept for `show status` and `probe`; a change is logged ([The LAN port's VLAN](#the-lan-ports-vlan)) |
 | 10 s | a [management pin](#management-pins) gone (an L2 entry, the ARP copy RG ACL) → added again |
-| 10 s | storm control differs from the config → re-asserted (`switch.enforce_storm_control`). It compares each port/type enable, the meter index of each enabled one, the per-type global enables, and each meter's rate and mode. Calix's `Dot1RateLimiter` can change any of these: an RG share meter at 0 kbps on the LAN port |
+| 10 s | storm control differs from the config → re-asserted (`switch.enforce_storm_control`). It compares each port/type enable, the meter index of each enabled one, and each meter's rate (in kbps to the 8 kbps the switch holds) and mode. Calix's `Dot1RateLimiter` can change any of these: an RG share meter at 0 kbps on the LAN port |
 | 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
 | 60 s | the fake-hwclock: the clock saved if a day has passed ([No RTC](#no-rtc-what-the-clock-says)) |
 | 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to the log and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
@@ -1245,10 +1299,15 @@ How `odi` implements the model (decisions taken while building it):
 - `config save` copies applied to startup. Writes go to a temporary file,
   `fsync`, `rename`, `fsync` of the directory, and are skipped when the
   content is unchanged, so repeated saves don't wear the flash.
-- Storm control uses one shared meter per distinct rate, counted down from the
-  last meter (`deviceInfo_get`'s count − 1), sets the global
-  `stormControlEnable` bytes with a read-modify-write, then each port's meter
-  index and enable.
+- Storm control uses one shared meter per distinct rate (at most four), from
+  meter 13 down to 10: for each the mode, then the rate (the switch scales the
+  rate by the mode it has at that moment, rate >> 3 in bit mode, so kbps limits
+  act in steps of 8 kbps), then each port's meter index and enable. Not the
+  global `stormControlEnable`: a no-op on the RTL9602C. The meter map: 15 is
+  pf_rg's (its own storm and rate-limiter meters; OMCI's other meters count up
+  from 0), 14 the DHCPv6 control-packet ACLs' (`rtk_rg_shareMeter_set(14, 80,
+  1)`, as stock), 13..10 storm control's. Stock's `Init_rg_api` put its storm
+  meter on the last one, 15, which pf_rg also uses.
 - `management.*` replaces the RG LAN interfaces and sets `br0`'s VLAN and
   address at once.
 
@@ -1296,7 +1355,7 @@ calls above. v1 = exposed in the first release.
 | `management.dns` | — | odi's DNS client, `/etc/resolv.conf` | live | yes |
 | `log.ring_kb`, `targets`, `format`, `level`, `hostname` | (`syslogd -C64`) | `odi daemon` | live | yes |
 | `ntp.servers`, `interval`, `step_ms` | `NTP_*` (stock never ran it on this image) | `odi daemon` | live | yes |
-| `switch.storm_control` | (`Init_rg_api` defaults) | shared meter, `stormControlEnable`, per-port calls | live | yes |
+| `switch.storm_control` | (`Init_rg_api` defaults) | shared meters 13..10, per-port calls | live | yes |
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
 | `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` | live | yes |
 | — (fixed) | (`startup`: ip-mcast lookup-miss flood-in-vlan) | `odi init`, `rtk_l2_portLookupMissAction_set` on ports 2 and 0 | boot | fixed |
@@ -1930,7 +1989,6 @@ what `odi` decodes.
 | `l2_flushLinkDownPortAddrEnable_get` | `diag l2-table get link-down-flush state` | same state |
 | `macForceAbilityState_get`, `macForceAbility_get` (port 0) | 2C3: `diag port get mac-force port 0`; the 2IY3's `diag` has no such command | `state` and the words match `diag`'s Force, Speed (0 = 10, 1 = 100, 2 = 1000), Duplex, Link, TX_FC, RX_FC, NWAY columns; on a stock stick `state=0` |
 | `shareMeter_get`, `shareMeterMode_get` | `diag meter get entry <N>` | same rate and unit for the meter shown |
-| `stormControlEnable_get` | `diag storm-control get broadcast` and the other types | each type's enable bit matches |
 | `stormControlPortEnable_get`, `MeterIdx_get` | `diag storm-control get <type> port 0` | same enable state and meter index |
 | `rg_initParam_get` | — (run `odi probe` on both banks) | on stock and on `odi`: `igmp_snooping=1 mac_based_tag=1 wan_gpon_mode=1 ivl_multicast=0`, `fwd_vlan cpu=4001 cpu_svlan=4002 proto_block=4000 bind_internet=4005 bind_other=4012`, and no other nonzero word in `raw` |
 | `rg_intfInfo_find` | — (run `odi probe` on both banks) | on stock, index 0 is `ip_version=2`, the `ELAN_MAC_ADDR`, `LAN_IP_ADDR`/`LAN_SUBNET`, `ports=0x19 untagged=0x9 vlan=4009 pri=-1 mtu=1500`; on `odi` with the same address the same, except the IPv6 words at @0x38..@0x48 of `raw` (0 on `odi`). With `management.vlan` or `extra_addresses`, one block per address as in [RG init](#rg-init-and-the-lan-interface) |
