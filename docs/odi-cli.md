@@ -73,7 +73,7 @@ All `show` commands are read-only, except `counters --clear`.
 | `host serdes` | `/proc/lan_sds/lan_sds_cfg` and the configured `host.sds_mode` |
 | `host port` | whether the host port's MAC is forced, and to what |
 | `management` | `management.address` on `br0` or `br0.<vlan>` |
-| `mac table` | ageing, LAN learning limit, flush on link down |
+| `mac table` | RG's learning limit on the LAN port |
 | `mgmt pins` | the management pins (br0 port, L2 entries, ARP copy) |
 | `vlan` | `vlan.mode`, and the upstream VLAN rule the OLT set for the LAN port |
 | `ext-vlan` | whether the ME 171 attach patch is mounted (pvid mode) |
@@ -92,7 +92,7 @@ rx power    -21.90 dBm  (raw ....)
 host serdes ... (configured auto)
 host port   not forced  [unverified]
 management  10.0.2.1/24 on br0
-mac table   ageing 300.0 s, learning limit none, flush on link down on
+mac table   RG learning limit on lan none
 vlan        auto: OLT expects C-VID 10 on LAN (rule 128 -> PON 66); untagged router possible: vlan.mode pvid, vlan.vid 66
 omci_app    running (pid 412)
 confirm     armed, 271 s left: odi config confirm, or it rolls back
@@ -250,8 +250,13 @@ it per key):
 | Class | `config apply` does | Keys |
 |---|---|---|
 | `live` | applies it to the running stick at once; daemon keys on the daemon's next pass (1 s) | `[management]`, `[switch]`, `[pon]`, `[snmp]`, `[log]`, `[ntp]`, `[metrics]`, `host.speed`, `host.duplex`, `host.flow_control`, `ssh.authorized_keys` |
+<<<<<<< HEAD
+| `reboot` | writes it to the startup config at once (and `omci_app`'s files for OMCI keys), adds it to `/var/run/odi/reboot-required`; used from the next boot | `[identity]`, `[omci]` (including `omci.debug`), `[vlan]`, `host.sds_mode`, `ssh.port`, `[system]` |
+| `+ confirm` | refused without `--confirm <time>`: the change can cut off management | `identity.mac`, `identity.mac_key`, `host.*`, `management.address`, `management.vlan`, `management.extra_addresses`, `ssh.*`, `switch.learning_limit` |
+=======
 | `reboot` | writes that key into the startup config at once (no other key); used from the next boot. Until then everything runs on the boot's value: `omci_app` (also when `odi daemon` restarts it), the `flash` shim, `odi sshd`, `show` | `[identity]`, `[omci]` (including `omci.debug`), `[vlan]`, `host.sds_mode`, `ssh.port`, `[system]` |
-| `+ confirm` | refused without `--confirm <time>`: the change can cut off management | `identity.mac`, `identity.mac_key`, `host.*`, `management.address`, `management.vlan`, `management.extra_addresses`, `ssh.*`, `switch.learning_limit`, `switch.learning_limit_action` |
+| `+ confirm` | refused without `--confirm <time>`: the change can cut off management | `identity.mac`, `identity.mac_key`, `host.*`, `management.address`, `management.vlan`, `management.extra_addresses`, `ssh.*`, `switch.learning_limit` |
+>>>>>>> origin/main
 
 `odi config apply` never restarts `omci_app`: as on the stock base,
 `omci_app` reads its settings at boot. Keys waiting for a reboot show in

@@ -174,18 +174,19 @@ logic or stick verification first). Each batch is independent.
 3. **Port settings**: done (`host.speed`, `host.duplex`,
    `host.flow_control`; the force calls are unverified on a stick).
 4. **QoS / rate limits**: dropped (see Decisions).
-5. **MAC table / learning**: done (`switch.aging`, `switch.learning_limit`,
-   `switch.learning_limit_action`, `switch.flush_on_link_down`). On the 2C3,
-   `pf_rtk.ko` sets ageing and the LAN port's limit from the OLT's MAC bridge
-   profile (`pf_rtl96xx_SetMacAgeTime`, `SetMacLearnLimit`), replacing what
-   `odi` set. The 2IY3's `pf_rg.ko` sends the same OMCI attributes to the RG
-   software instead (`rtk_rg_softwareIdleTime_set`,
-   `rtk_rg_softwareSourceAddrLearningLimit_set`, -1 for no limit), so the
-   chip values stay as `odi` set them there, next to the RG's own limit.
-   `switch.enforce_mac_table` (default off; 2C3) has `odi daemon` re-assert
-   them, as `switch.enforce_storm_control` does for storm control: the
-   binaries already show the 2C3's OMCI writing them, so no stick test was
-   waited for (owner decision).
+5. **MAC table / learning**: done (`switch.learning_limit`). On the 2IY3
+   RG learns MACs in software: it sets the chip's per-port limit to 0 with
+   a copy to the CPU, turns the chip's per-port ageing off, ages its own
+   table and flushes it on link down. Writing the chip's limit, ageing or
+   flush would desync RG's table, so `odi` uses RG's own call
+   (`rtk_rg_softwareSourceAddrLearningLimit_set`, drop beyond the limit;
+   RG takes no other action) and offers no ageing or flush key. The OLT's
+   MAC bridge profile reaches the same RG calls through `pf_rg.ko`
+   (`rtk_rg_softwareIdleTime_set`, `SetMacLimit`, -1 for no limit);
+   `switch.enforce_mac_table` (default off) has `odi daemon` re-assert the
+   limit, as `switch.enforce_storm_control` does for storm control. RG's
+   idle time has no userland call in the stock `librtk`; MAC ageing stays
+   RG's and the OLT's.
 6. **Multicast / IGMP**: dropped (see Decisions). `odi init` makes stock's
    unknown IPv4 multicast flood writes (no key).
 7. **Loop detection**: dropped (see Decisions).
@@ -236,7 +237,7 @@ part ways:
 | PON stall recovery | in `odi daemon`, off by default until stick-tested (`pon.recovery.*`, [custom-firmware.md](custom-firmware.md#pon-stall-recovery)) | a stuck O2..O4 otherwise needs a power cycle |
 | `/proc/rg` rate limits (2IY3) | not offered (class d) | they overlap storm control |
 | SerDes `auto` | the **default** (owner; replaces "default fixed"); any change to `host.sds_mode` needs `--confirm <time>` | it has linked on every host the owner tried, and it keeps searching instead of locking out |
-| MAC table re-assert (2C3) | `switch.enforce_mac_table`, **off** by default, re-asserted by `odi daemon` | the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit to the chip; the binaries show it, so no stick test first |
+| MAC learning limit re-assert | `switch.enforce_mac_table`, **off** by default, re-asserted by `odi daemon` | `pf_rg.ko` sends the OLT's MAC learning depth to RG; the binaries show it, so no stick test first |
 | Evidence | static evidence from each stick's own binaries settles a fact; `[unverified]` stays only where no binary of that stick shows it (real timings, what the live OLT sends, a call no stock binary of that stick issues) | the firmware is all here; stick tests are for what it can't show |
 | SerDes names | forced 2.5G (4) is not offered (shelved: no 2.5G host; lockout risk); unconfirmed values keep neutral names (`mode2`, `mode5`, …) | a forced mode the host doesn't take leaves no link and no management; a name only where the stick's own firmware says what the mode is |
 

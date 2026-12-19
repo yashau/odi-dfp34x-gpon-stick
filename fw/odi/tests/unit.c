@@ -441,6 +441,28 @@ static void test_cfg(void)
 	CHECK(cfg_validate(&c2, err, sizeof(err)) != 0);
 	set1(&c2, "management.gateway", "192.168.1.254", err, sizeof(err));
 	CHECK(cfg_validate(&c2, err, sizeof(err)) == 0);
+	/* management.vlan: the VLANs RG's lanInterface_add refuses (odi
+	 * init's initParam: 4000, 4001, 4002, 4005, bind 4012..4017) and
+	 * the untagged LAN interface's 4009 */
+	{
+		static const char *const taken[] = { "4000", "4001", "4002", "4005",
+						     "4009", "4012", "4015", "4017" };
+		static const char *const free_[] = { "1",    "3999", "4003", "4004", "4006",
+						     "4008", "4010", "4011", "4018", "4094" };
+		unsigned i;
+
+		for (i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) {
+			set1(&c2, "management.vlan", taken[i], err, sizeof(err));
+			CHECK(cfg_validate(&c2, err, sizeof(err)) != 0);
+			CHECK(strstr(err, "management.vlan") && strstr(err, "RG"));
+		}
+		for (i = 0; i < sizeof(free_) / sizeof(free_[0]); i++) {
+			set1(&c2, "management.vlan", free_[i], err, sizeof(err));
+			CHECK(cfg_validate(&c2, err, sizeof(err)) == 0);
+		}
+		CHECK_STR(rt_rg_vlan_use(4001), "RG's CPU VLAN");
+		CHECK(rt_rg_vlan_use(0) == NULL);
+	}
 }
 
 /* ---- plan ---- */
@@ -1027,7 +1049,6 @@ static void test_rtdrv(void)
 		/* verified from both sticks' binaries: the MAC table calls and
 		 * the host link, the lookup-miss and PON LED writes */
 		CHECK(rt_calls[k].verified == (k >= RT_L2_AGING_GET && k <= RT_L2_FLUSH_GET) +
-						  (k >= RT_L2_AGING_SET && k <= RT_L2_FLUSH_SET) +
 						  (k == RT_PORT_LINK_GET) + (k == RT_L2_LMISS_SET) +
 						  (k == RT_PON_LED_SET));
 	}
@@ -1066,27 +1087,34 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_MAXPKT_SET, { 0x240, 2 }, { 0x24c, 1536 });
 	rt_enc_maxpkt_get(b, 0);
 	BUF_IS(b, RT_MAXPKT_GET, { 0x240, 0 });
-	/* MAC table: both sticks' librtk.so, 516-byte buffers */
-	CHECK(rt_calls[RT_L2_AGING_SET].opt == 10829 && rt_calls[RT_L2_AGING_GET].opt == 10830);
-	CHECK(rt_calls[RT_L2_LIMIT_SET].opt == 10827 && rt_calls[RT_L2_LIMIT_GET].opt == 10828);
-	CHECK(rt_calls[RT_L2_LIMACT_SET].opt == 10828 && rt_calls[RT_L2_LIMACT_GET].opt == 10829);
-	CHECK(rt_calls[RT_L2_FLUSH_SET].opt == 10820 && rt_calls[RT_L2_FLUSH_GET].opt == 10819);
+	/* the switch's MAC table gets: both sticks' librtk.so, 516 bytes */
+	CHECK(rt_calls[RT_L2_AGING_GET].opt == 10830 && rt_calls[RT_L2_LIMIT_GET].opt == 10828);
+	CHECK(rt_calls[RT_L2_LIMACT_GET].opt == 10829 && rt_calls[RT_L2_FLUSH_GET].opt == 10819);
 	for (k = RT_L2_AGING_GET; k <= RT_L2_FLUSH_GET; k++)
 		CHECK(rt_calls[k].len == 516 && rt_calls[k].dir == 'g');
-	for (k = RT_L2_AGING_SET; k <= RT_L2_FLUSH_SET; k++)
-		CHECK(rt_calls[k].len == 516 && rt_calls[k].dir == 's');
-	rt_enc_l2_aging_set(b, 3000);
-	BUF_IS(b, RT_L2_AGING_SET, { 0x38, 3000 });
-	rt_enc_l2_limit_set(b, 0, 64);
-	BUF_IS(b, RT_L2_LIMIT_SET, { 0x2c, 64 }, { 0x34, 0 });
-	rt_enc_l2_limit_set(b, 2, 64);
-	BUF_IS(b, RT_L2_LIMIT_SET, { 0x2c, 64 }, { 0x34, 2 });
-	rt_enc_l2_limact_set(b, 2, RT_LIMACT_DROP);
-	BUF_IS(b, RT_L2_LIMACT_SET, { 0x30, 1 }, { 0x34, 2 });
 	rt_enc_l2_limit_get(b, RT_L2_LIMACT_GET, 2);
 	BUF_IS(b, RT_L2_LIMACT_GET, { 0x34, 2 });
-	rt_enc_l2_flush_set(b, 1);
-	BUF_IS(b, RT_L2_FLUSH_SET, { 0, 1 });
+	/* RG's software learning limit (2IY3 librtk c9f9c, cf494) */
+	CHECK(rt_calls[RT_RG_SALIMIT_SET].opt == 13239 && rt_calls[RT_RG_SALIMIT_SET].len == 12 &&
+	      rt_calls[RT_RG_SALIMIT_SET].dir == 's');
+	CHECK(rt_calls[RT_RG_SALIMIT_GET].opt == 13275 && rt_calls[RT_RG_SALIMIT_GET].len == 12 &&
+	      rt_calls[RT_RG_SALIMIT_GET].dir == 'g');
+	memset(b, 0xee, sizeof(b));
+	rt_enc_rg_salimit_set(b, 0, 64);
+	BUF_IS(b, RT_RG_SALIMIT_SET, { 0, 64 }, { 4, 2 }, { 8, 0 });
+	rt_enc_rg_salimit_set(b, 0, RT_RG_SA_UNLIMITED);
+	BUF_IS(b, RT_RG_SALIMIT_SET, { 0, 0xffffffffu }, { 4, 2 }, { 8, 0 });
+	rt_enc_rg_salimit_get(b, 0);
+	BUF_IS(b, RT_RG_SALIMIT_GET, { 8, 0 });
+	{
+		int32_t lim;
+		uint32_t act;
+
+		rt_put32(b, 0xffffffffu);
+		rt_put32(b + 4, 2);
+		rt_dec_rg_salimit(b, &lim, &act);
+		CHECK(lim == -1 && act == 2);
+	}
 	CHECK(rt_calls[RT_L2_LMISS_SET].opt == 10832 && rt_calls[RT_L2_LMISS_SET].len == 516 &&
 	      rt_calls[RT_L2_LMISS_SET].dir == 's' && rt_calls[RT_L2_LMISS_SET].verified);
 	rt_enc_l2_lmiss_set(b, RT_PORT_PON, RT_LMISS_IPMC, RT_ACTION_FORWARD);
@@ -2367,101 +2395,64 @@ static void test_lock_cloexec(void)
 	rmdir(dir);
 }
 
-/* MAC table keys: the chip's own values recorded at boot, defaults left
- * alone, and a key back at its default restored. */
+/* switch.learning_limit is RG's software limit on the LAN port (the
+ * 12-byte rtk_rg_softwareSourceAddrLearningLimit_set: limit, drop, RG
+ * port 0); odi makes no switch rtk_l2_* learning, ageing or flush set,
+ * which would change the table behind RG's copy. */
 static void test_apply_l2(void)
 {
 	struct hw *h = fake_hw();
-	const char *t = getenv("TMPDIR");
-	char err[200], dir[256], rec[32];
-	FILE *null = fopen("/dev/null", "w"), *f;
+	char err[200];
+	FILE *null = fopen("/dev/null", "w");
 
 	if (!null) {
 		perror("/dev/null");
 		abort();
 	}
-	snprintf(dir, sizeof(dir), "%s/odi-l2-XXXXXX", t ? t : ".");
-	CHECK(mkdtemp(dir) != NULL);
-	setenv("ODI_RUN_DIR", dir, 1); /* P_L2CHIP is not cached yet */
-
-	/* boot, defaults: the chip's values recorded, nothing set */
+	/* boot, default: nothing at all, RG keeps its own (none) */
 	fake_reset();
 	cfg_init(&c1);
 	CHECK(apply_l2(NULL, &c1, &h->rt, null) == 0);
-	CHECK(fake.nsets == 0);
-	rec[0] = 0;
-	if ((f = fopen(odi_path(P_L2CHIP), "r"))) {
-		CHECK(fgets(rec, sizeof(rec), f) != NULL);
-		fclose(f);
-	}
-	CHECK_STR(rec, "3000 1\n");
+	CHECK(fake.nsets == 0 && fake.ngets == 0);
 
-	/* boot with all four set: seconds to 0.1 s, the LAN port */
+	/* boot with a limit */
 	fake_reset();
 	cfg_init(&c2);
-	set1(&c2, "switch.aging", "600", err, sizeof(err));
 	set1(&c2, "switch.learning_limit", "64", err, sizeof(err));
-	set1(&c2, "switch.flush_on_link_down", "off", err, sizeof(err));
 	CHECK(apply_l2(NULL, &c2, &h->rt, null) == 0);
-	CHECK(fake.nsets == 4);
-	CHECK(set_is(0, RT_L2_AGING_SET, 0x38, 6000, 0, 0, 0, 0));
-	CHECK(set_is(1, RT_L2_LIMIT_SET, 0x34, RT_PORT_LAN, 0x2c, 64, 0, 0));
-	CHECK(set_is(2, RT_L2_LIMACT_SET, 0x34, RT_PORT_LAN, 0x30, RT_LIMACT_DROP, 0, 0));
-	CHECK(set_is(3, RT_L2_FLUSH_SET, 0, 0, 4, 0, 4, 0));
+	CHECK(fake.nsets == 1);
+	CHECK(set_is(0, RT_RG_SALIMIT_SET, 0, 64, 4, RT_RG_SA_DROP, 8, RT_PORT_LAN));
 
-	/* live, back to the defaults: recorded values, limit at the chip
-	 * maximum with forward (as OMCI clears it) */
+	/* live, back to 0: RG's none (-1) */
 	fake_reset();
 	CHECK(apply_l2(&c2, &c1, &h->rt, null) == 0);
-	CHECK(fake.nsets == 4);
-	CHECK(set_is(0, RT_L2_AGING_SET, 0x38, 3000, 0, 0, 0, 0));
-	CHECK(set_is(1, RT_L2_LIMIT_SET, 0x34, RT_PORT_LAN, 0x2c, 2048, 0, 0));
-	CHECK(set_is(2, RT_L2_LIMACT_SET, 0x34, RT_PORT_LAN, 0x30, RT_LIMACT_FORWARD, 0, 0));
-	CHECK(set_is(3, RT_L2_FLUSH_SET, 0, 1, 4, 0, 4, 0));
+	CHECK(fake.nsets == 1);
+	CHECK(set_is(0, RT_RG_SALIMIT_SET, 0, (uint32_t)RT_RG_SA_UNLIMITED, 4, RT_RG_SA_DROP, 8,
+		     RT_PORT_LAN));
 
-	/* live, one key: only it is set; the action alone without a limit
-	 * sets nothing */
+	/* live, unchanged: nothing */
 	fake_reset();
-	cfg_init(&c2);
-	set1(&c2, "switch.learning_limit_action", "trap", err, sizeof(err));
-	CHECK(apply_l2(&c1, &c2, &h->rt, null) == 0 && fake.nsets == 0);
-	set1(&c1, "switch.learning_limit", "10", err, sizeof(err));
-	set1(&c2, "switch.learning_limit", "10", err, sizeof(err));
-	CHECK(apply_l2(&c1, &c2, &h->rt, null) == 0);
-	CHECK(fake.nsets == 2);
-	CHECK(set_is(1, RT_L2_LIMACT_SET, 0x34, RT_PORT_LAN, 0x30, RT_LIMACT_TRAP, 0, 0));
+	CHECK(apply_l2(&c2, &c2, &h->rt, null) == 0 && fake.nsets == 0);
 
-	/* drift: only keys off their defaults are compared (the fake reads
-	 * 300 s, no limit at 2048, flush on) */
-	cfg_init(&c1);
-	CHECK(l2_drift(&c1, &h->rt.ro) == 0);
-	set1(&c1, "switch.aging", "300", err, sizeof(err));
-	set1(&c1, "switch.flush_on_link_down", "on", err, sizeof(err));
-	CHECK(l2_drift(&c1, &h->rt.ro) == 0);
-	set1(&c1, "switch.aging", "600", err, sizeof(err));
-	set1(&c1, "switch.learning_limit", "64", err, sizeof(err));
-	CHECK(l2_drift(&c1, &h->rt.ro) == 3); /* ageing, count, action */
+	/* a failing set is reported */
 	fake_reset();
-	CHECK(apply_l2(cfg_defaults(), &c1, &h->rt, null) == 0);
-	CHECK(fake.nsets == 4); /* ageing, limit, action, flush: no record read */
-	CHECK(fake.ngets == 0);
+	fake.set_rc = 0x10008;
+	CHECK(apply_l2(&c1, &c2, &h->rt, null) != 0);
+	fake.set_rc = 0;
 
-	/* an unreadable chip maximum is not written */
+	/* drift: only with a limit; the fake's RG reads none, or
+	 * $FAKE_L2_LIMIT with drop */
 	fake_reset();
-	fake.learn_max = 0x10000;
-	cfg_init(&c1);
-	CHECK(apply_l2(&c2, &c1, &h->rt, null) != 0);
-	CHECK(fake.nsets == 0);
-
-	/* nothing recorded at boot: the default cannot be restored */
+	CHECK(l2_drift(&c1, &h->rt.ro) == 0 && fake.ngets == 0);
+	CHECK(l2_drift(&c2, &h->rt.ro) == 1);
+	setenv("FAKE_L2_LIMIT", "64", 1);
+	CHECK(l2_drift(&c2, &h->rt.ro) == 0);
+	setenv("FAKE_L2_LIMIT", "63", 1);
+	CHECK(l2_drift(&c2, &h->rt.ro) == 1);
+	unsetenv("FAKE_L2_LIMIT");
 	fake_reset();
-	unlink(odi_path(P_L2CHIP));
-	cfg_init(&c1);
-	cfg_init(&c2);
-	set1(&c2, "switch.aging", "600", err, sizeof(err));
-	CHECK(apply_l2(&c2, &c1, &h->rt, null) != 0);
-	CHECK(fake.nsets == 0);
-	rmdir(dir);
+	CHECK(apply_l2(cfg_defaults(), &c2, &h->rt, null) == 0);
+	CHECK(fake.nsets == 1 && fake.ngets == 0);
 	fclose(null);
 }
 

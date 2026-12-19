@@ -30,10 +30,6 @@ const char *const en_log_format[] = { "rfc5424", "rfc3164", NULL };
 /* syslog severities, 0..7 */
 const char *const en_log_level[] = { "emerg",  "alert", "crit",  "err", "warning",
 				     "notice", "info",  "debug", NULL };
-/* in RT_LIMACT_* order */
-const char *const en_limit_action[] = { "forward", "drop", "trap", NULL };
-/* "chip": odi leaves the chip's own value (read at boot) */
-const char *const en_chip_onoff[] = { "chip", "on", "off", NULL };
 const char *const en_host_speed[] = { "auto", "1000", "100", "10", NULL };
 const char *const en_host_duplex[] = { "auto", "full", "half", NULL };
 const char *const en_host_fc[] = { "auto", "on", "off", NULL };
@@ -571,16 +567,10 @@ const struct key reg_keys[] = {
 	  "re-assert storm control when OMCI changes it"),
 	I("switch.max_frame", AC_LIVE, BK_MAXFRAME, 0, 1518, 16383, "1536",
 	  "max frame length: the PON port's, and the one LAN, port 1 and CPU share"),
-	I("switch.aging", AC_LIVE, BK_L2, 0, 0, 1000000, "0",
-	  "MAC table ageing time in seconds; 0 = the chip's own"),
 	I("switch.learning_limit", AC_LIVE, BK_L2, KF_CONFIRM, 0, 2048, "0",
-	  "most MACs learned on the LAN port; 0 = unlimited"),
-	E("switch.learning_limit_action", AC_LIVE, BK_L2, KF_CONFIRM, en_limit_action, "\"drop\"",
-	  "frames from a new MAC once the limit is reached: forward unlearned, drop, trap to CPU"),
-	E("switch.flush_on_link_down", AC_LIVE, BK_L2, 0, en_chip_onoff, "\"chip\"",
-	  "flush the LAN port's MACs when its link goes down; chip = the chip's own"),
+	  "most MACs RG learns on the LAN port, frames from more dropped; 0 = unlimited"),
 	B("switch.enforce_mac_table", AC_LIVE, BK_DAEMON, 0, "false",
-	  "re-assert the MAC table keys when OMCI changes them (the 2C3's does)"),
+	  "re-assert switch.learning_limit when OMCI's MAC learning depth changes it"),
 
 	B("pon.cdr_reset", AC_LIVE, BK_DAEMON, 0, "true",
 	  "reset the PON SerDes CDR while there is signal without sync"),

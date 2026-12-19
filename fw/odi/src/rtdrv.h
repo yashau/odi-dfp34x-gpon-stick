@@ -80,6 +80,8 @@ enum rt_call {
 	RT_VLAN_IGRFLT_GET,
 	RT_ACL_ENTRY_GET,
 	RT_ACL_STATE_GET,
+	/* switch.learning_limit: RG's software learning limit */
+	RT_RG_SALIMIT_GET,
 	/* sets */
 	RT_CDR_RESET,
 	RT_STAT_RESET,
@@ -91,10 +93,7 @@ enum rt_call {
 	RT_PORT_ADMIN_SET,
 	RT_GPON_DEACT,
 	RT_GPON_ACT,
-	RT_L2_AGING_SET,
-	RT_L2_LIMIT_SET,
-	RT_L2_LIMACT_SET,
-	RT_L2_FLUSH_SET,
+	RT_RG_SALIMIT_SET,
 	RT_MACFORCE_SET,
 	RT_MACFORCE_ST_SET,
 	RT_GPIO_DATA_SET,
@@ -152,11 +151,6 @@ enum {
 	RT_STORM_IGMP,
 	RT_STORM_NTYPES
 };
-
-/* rtk_l2_limitLearnCntAction_t, from diag's parser (`l2-table set
- * limit-learning port ... action`): the same mapping in both sticks'
- * diag (2IY3 4eaf40.., 2C3 4f70c0..). */
-enum { RT_LIMACT_FORWARD, RT_LIMACT_DROP, RT_LIMACT_TRAP, RT_LIMACT_COPY };
 
 /* Transceiver data types, from diag's parser. */
 enum {
@@ -257,11 +251,22 @@ void rt_enc_reg_set(uint8_t *buf, uint32_t addr, uint32_t value);
 /* rtk_gpon_activate(initState): 0 = O1, what stock boa passes. */
 enum { RT_GPON_INIT_O1 = 0 };
 void rt_enc_gpon_activate(uint8_t *buf, uint32_t init_state);
-void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths);
 void rt_enc_l2_limit_get(uint8_t *buf, enum rt_call c, int port); /* LIMIT_GET, LIMACT_GET */
-void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count);
-void rt_enc_l2_limact_set(uint8_t *buf, int port, int action);
-void rt_enc_l2_flush_set(uint8_t *buf, int enable);
+/* RG learns the MACs of every port but the CPU's in software: at init
+ * it sets the switch's own learning limit to 0 with trap to CPU on
+ * them, turns the switch's ageing off on every port, ages its LUT
+ * copy itself and flushes a port's learned MACs on link down. The
+ * switch's rtk_l2_* learning, ageing and flush sets would change the
+ * table behind RG's copy (rg_db), so odi makes none; a port's limit
+ * goes through rtk_rg_softwareSourceAddrLearningLimit_set, as pf_rg's
+ * pf_rtl96xx_SetMacLearnLimit sends OMCI's. The 12-byte buffer:
+ * rtk_rg_saLearningLimitInfo_t (the limit @0, -1 = none; the action
+ * @4, which RG takes only as drop) and the RG port index @8. */
+enum { RT_RG_SA_UNLIMITED = -1 };
+enum { RT_RG_SA_DROP = 2 }; /* rtk_rg_sa_learning_exceed_action_t */
+void rt_enc_rg_salimit_set(uint8_t *buf, int port, int32_t limit);
+void rt_enc_rg_salimit_get(uint8_t *buf, int port);
+void rt_dec_rg_salimit(const uint8_t *buf, int32_t *limit, uint32_t *action);
 void rt_enc_gpio_data_set(uint8_t *buf, int pin, int value);
 void rt_enc_l2_lmiss_set(uint8_t *buf, int port, int type, int action);
 void rt_enc_pon_led_set(uint8_t *buf, uint32_t type);
@@ -282,6 +287,26 @@ struct rt_rg_init {
 };
 void rt_enc_rg_init(uint8_t *buf, const struct rt_rg_init *p);
 void rt_dec_rg_init(const uint8_t *buf, struct rt_rg_init *p);
+
+/* The VLANs odi init gives RG (stock's MIB defaults, boot.c), and the
+ * one stock's LAN interface sits on. With MAC-based tag decision on,
+ * rtk_rg_lanInterface_add refuses (RT_ERR_RG_VLAN_USED_BY_SYSTEM) the
+ * CPU, CPU SVLAN, protocol-block and bind-internet VLANs and the bind
+ * range from bind-other to bind-other + DEFAULT_BIND_LAN_OFFSET, which
+ * is 5 on a kernel without RG's WLAN0 support (the 2IY3's pf_rg.ko
+ * uses the 28-byte rtk_rg_cvlan_info_t that has no WLAN0 fields). */
+enum {
+	RT_RG_VLAN_PROTO_BLOCK = 4000,
+	RT_RG_VLAN_CPU = 4001,
+	RT_RG_VLAN_CPU_SVLAN = 4002,
+	RT_RG_VLAN_BIND_INTERNET = 4005,
+	RT_RG_LAN_VLAN = 4009,
+	RT_RG_VLAN_BIND_OTHER = 4012,
+	RT_RG_BIND_LAN_OFFSET = 5
+};
+/* What holds vid in RG ("RG's CPU VLAN", ...), or NULL if it is free
+ * for management.vlan. */
+const char *rt_rg_vlan_use(long long vid);
 
 /* rtk_rg_lanIntfConf_t, 72 bytes (libmib Init_RG_ELan, 2IY3 36778..),
  * then the interface index in and out @0x48: 76 on the wire. */

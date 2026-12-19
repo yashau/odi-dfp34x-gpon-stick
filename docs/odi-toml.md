@@ -183,7 +183,7 @@ need `--confirm`.
 | Key | Note |
 |---|---|
 | `address` | `a.b.c.d/n` (default `192.168.1.1/24`) |
-| `vlan` | 0 = untagged on `br0`, else `br0.<vid>` |
+| `vlan` | 0 = untagged on `br0`, else `br0.<vid>`. Not 4000-4002, 4005 or 4012-4017, which RG keeps for itself and refuses a LAN interface on, nor 4009, the untagged interface's |
 | `extra_addresses` | up to 4 more untagged addresses (`br0:0`..`br0:3`), e.g. one in the router's LAN |
 | `gateway` | optional; must be on `address`'s subnet |
 | `dns` | up to 3 resolvers `IPv4[:port]` for odi's own host names (NTP, syslog, traps); empty = `gateway` |
@@ -218,7 +218,7 @@ authorized_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin@laptop"]
 ## [switch]
 
 The switch between the host port and the PON. All `live`;
-the learning limit and its action need `--confirm`.
+the learning limit needs `--confirm`.
 
 | Key | Note |
 |---|---|
@@ -227,10 +227,12 @@ the learning limit and its action need `--confirm`.
 | `storm_control.ports` | ingress ports: `lan`, `pon` |
 | `enforce_storm_control` | `odi daemon` re-asserts storm control every 10 s when OMCI changes it. The Calix 0-kbps meter no longer needs it: the patched rate limiter uses the OLT's PIR ([calix-axos.md](calix-axos.md#storm-control)) |
 | `max_frame` | max frame length (1518..16383). The chip has two lengths: the PON port's, and one every other port shares, so this also sets port 1's and the CPU port's |
-| `aging` | MAC ageing, s; 0 = the chip's own |
-| `learning_limit`, `learning_limit_action` | MACs learned on the LAN port (0 = no limit), and `forward`, `drop` or `trap` beyond it |
-| `flush_on_link_down` | `chip`, `on`, `off` |
-| `enforce_mac_table` | re-assert the MAC table keys when OMCI changes them (2C3) |
+| `learning_limit` | MACs RG learns on the LAN port (0 = no limit); frames from new MACs beyond it are dropped. Setting it clears the MACs learnt on the port |
+| `enforce_mac_table` | `odi daemon` re-asserts `learning_limit` every 10 s when the OLT's MAC learning depth changes it |
+
+RG learns the LAN port's MACs in software, and ages and flushes them
+itself: odi leaves the switch's own learning, ageing and flush alone, and
+MAC ageing is the OLT's (OMCI's MAC bridge profile).
 
 ```toml
 [switch]
@@ -423,10 +425,7 @@ authorized_keys = []              # live + confirm; ssh-ed25519, besides the bak
 [switch]                          # live
 enforce_storm_control = false
 max_frame = 1536
-aging = 0                         # 0 = the chip's own
-learning_limit = 0                # + confirm; 0 = no limit
-learning_limit_action = "drop"    # + confirm; forward | drop | trap
-flush_on_link_down = "chip"       # chip | on | off
+learning_limit = 0                # + confirm; 0 = no limit, else drop beyond it
 enforce_mac_table = false
 
 [switch.storm_control]            # live; 0 = off

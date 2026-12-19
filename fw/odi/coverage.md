@@ -8,9 +8,9 @@ do not edit. Method, SerDes tables, batches and decisions:
 
 | Device | a: key exists | b: needs a key | c: read-only state | d: out of scope | functions |
 |---|---|---|---|---|---|
-| 2iy3 | 182 | 3 | 215 | 1297 | 1697 |
-| 2c3 | 174 | 2 | 208 | 1005 | 1389 |
-| either (rows) | 193 | 4 | 215 | 1334 | 1746 |
+| 2iy3 | 177 | 3 | 219 | 1299 | 1698 |
+| 2c3 | 165 | 2 | 212 | 1009 | 1388 |
+| either (rows) | 187 | 4 | 219 | 1336 | 1746 |
 
 | Source | a | b | c | d |
 |---|---|---|---|---|
@@ -36,7 +36,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | daemon | 1 | 0 | 0 | 8 |
 | odi | 20 | 0 | 0 | 0 |
 | serdes | 13 | 1 | 0 | 2 |
-| rtdrv | 35 | 0 | 190 | 961 |
+| rtdrv | 29 | 0 | 194 | 963 |
 
 ### Class b: proposed keys, by batch
 
@@ -108,7 +108,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `ssh.authorized_keys` | odi dropbear authorized_keys |
 | `management.gateway` | odi default route for management |
 | `switch.enforce_storm_control` | odi storm-control re-assert loop (examples rc.local) |
-| `switch.enforce_mac_table` | 2c3 odi MAC table re-assert (pf_rtk.ko writes the OLT ageing and limit to the chip) |
+| `switch.enforce_mac_table` | 2iy3 odi MAC learning limit re-assert (pf_rg.ko sends the OLT's MAC learning depth to RG) |
 | `system.trial_timeout` | odi trial guard: health deadline of a new bank |
 | `system.trial_omci` | odi trial guard: omci_app required for a healthy trial |
 | `system.safe_mode.boots` | odi boot-loop safe mode threshold |
@@ -125,11 +125,8 @@ do not edit. Method, SerDes tables, batches and decisions:
 | `pon.recovery.enable,pon.recovery.stall,pon.recovery.max_backoff` | odi PON stall recovery (stuck in O2..O4: omci_app restart, PON re-activation, backoff) |
 | `metrics.enable,metrics.listen,metrics.port,metrics.allowed_sources` | odi Prometheus /metrics (plain HTTP, GET only) |
 | `pon.recovery.enable` | rtdrv rtk_gpon_activate, rtdrv rtk_gpon_deActivate |
-| `switch.aging` | rtdrv rtk_l2_aging_get, rtdrv rtk_l2_aging_set |
-| `switch.flush_on_link_down` | rtdrv rtk_l2_flushLinkDownPortAddrEnable_get, rtdrv rtk_l2_flushLinkDownPortAddrEnable_set |
-| `switch.learning_limit_action` | rtdrv rtk_l2_portLimitLearningCntAction_get, rtdrv rtk_l2_portLimitLearningCntAction_set |
-| `switch.learning_limit` | rtdrv rtk_l2_portLimitLearningCnt_get, rtdrv rtk_l2_portLimitLearningCnt_set |
 | `pon.link_drop.enable` | rtdrv rtk_port_adminEnable_get, rtdrv rtk_port_adminEnable_set |
+| `switch.learning_limit` | 2iy3 rtdrv rtk_rg_softwareSourceAddrLearningLimit_get, 2iy3 rtdrv rtk_rg_softwareSourceAddrLearningLimit_set |
 | `switch.max_frame` | rtdrv rtk_switch_maxPktLenByPort_get, rtdrv rtk_switch_maxPktLenByPort_set |
 
 ### Class c: read-only state (odi show, metrics)
@@ -154,6 +151,10 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | GPON state/counters (odi show pon, SNMP ODI-MIB odiGpon) | rtk_gpon_alarmStatus_get, rtk_gpon_ponStatus_get, rtk_gpon_serialNumber_get |
 | both | rtdrv | emulated SFP EEPROM contents | rtk_i2c_eepMirror_get, rtk_i2c_eepMirror_read |
 | both | rtdrv | MAC table / learning state (odi show mac-table) | rtk_l2_addr_get, rtk_l2_camState_get, rtk_l2_extMemberConfig_get, rtk_l2_extPortEgrFilterMask_get, rtk_l2_illegalPortMoveAction_get, rtk_l2_ip6mcReservedAddrEnable_get, rtk_l2_ipMcastAddr_get, rtk_l2_ipmcGroupExtMemberIdx_get, rtk_l2_ipmcGroupExtPortmask_get, rtk_l2_ipmcGroupLookupMissHash_get, rtk_l2_ipmcGroup_get, rtk_l2_ipmcMode_get, rtk_l2_ipmcSipFilter_get, rtk_l2_ipmcVlanMode_get, rtk_l2_ipv6mcMode_get, rtk_l2_learningCnt_get, rtk_l2_limitLearningCntAction_get, rtk_l2_limitLearningCnt_get, rtk_l2_limitLearningEntryAction_get, rtk_l2_limitLearningOverStatus_clear, rtk_l2_limitLearningOverStatus_get, rtk_l2_limitLearningPortMask_get, rtk_l2_lookupMissAction_get, rtk_l2_lookupMissFloodPortMask_get, rtk_l2_mcastAddr_get, rtk_l2_newMacOp_get, rtk_l2_nextValidAddrOnPort_get, rtk_l2_nextValidAddr_get, rtk_l2_nextValidEntry_get, rtk_l2_nextValidIpMcastAddr_get, rtk_l2_nextValidMcastAddr_get, rtk_l2_portAgingEnable_get, rtk_l2_portIpmcAction_get, rtk_l2_portLearningCnt_get, rtk_l2_portLimitLearningOverStatus_clear, rtk_l2_portLimitLearningOverStatus_get, rtk_l2_portLookupMissAction_get, rtk_l2_srcPortEgrFilterMask_get, rtk_l2_vidUnmatchAction_get |
+| both | rtdrv | odi probe: RG turns the switch's per-port ageing off and ages its LUT copy itself | rtk_l2_aging_get |
+| both | rtdrv | odi probe: RG flushes a port's learnt MACs itself on link down | rtk_l2_flushLinkDownPortAddrEnable_get |
+| both | rtdrv | odi probe: RG's trap to CPU, its software learning | rtk_l2_portLimitLearningCntAction_get |
+| both | rtdrv | odi probe: RG's 0, its software learning | rtk_l2_portLimitLearningCnt_get |
 | both | rtdrv | PON MAC state (odi show pon/optics) | rtk_ponmac_bwThreshold_get, rtk_ponmac_egrBandwidthCtrlRate_get, rtk_ponmac_egrScheduleIdRate_get, rtk_ponmac_flow2Queue_get, rtk_ponmac_losState_get, rtk_ponmac_mode_get, rtk_ponmac_queue_get, rtk_ponmac_schedulingType_get, rtk_ponmac_sidValid_get, rtk_ponmac_txDisGpioId_get, rtk_ponmac_txPowerGpioId_get |
 | both | rtdrv | PON MAC state (odi show pon/optics, SNMP ODI-MIB odiGpon/odiOptics) | rtk_ponmac_linkState_get, rtk_ponmac_transceiver_get |
 | both | rtdrv | link state (odi show status) | rtk_port_cpuPortId_get, rtk_port_flowctrl_get, rtk_port_speedDuplex_get |
@@ -202,7 +203,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | mib-cs | router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs) | ACL_CAPABILITY, DDNS_CAPABILITY, DMZ_ENABLE, DMZ_IP, FWD_BIND_INTERNET_VLAN_ID, FWD_BIND_OTHER_VLAN_ID, FWD_CPU_SVLAN_ID, FWD_CPU_VLAN_ID, FWD_PROTO_BLOCK_VLAN_ID, IGMP_PROXY, IGMP_PROXY_ITF, IPF_IN_ACTION, IPF_OUT_ACTION, MACF_IN_ACTION, MACF_OUT_ACTION, MIB_IP_ALG_FTP, MIB_IP_ALG_H323, MIB_IP_ALG_PPTP, MIB_IP_ALG_SIP, PORT_FW_ENABLE, RIP_ENABLE, RIP_VERSION |
 | both | mib-cs | DSL/ATM: no DSL hardware | ADSLDBG, ADSL_HIGH_INP, ADSL_MODE, ADSL_OLR, ADSL_TONE, LAN_AUTOSEARCH, VC_AUTOSEARCH |
 | both | mib-cs | router (routing, firewall, NAT, ALG, UPnP, DHCP options, RG router VLANs) | BOOT_FILENAME, LAN_RIP, NTP_EXT_ITF, SPC_ENABLED, SPC_IPTYPE, TFTP_SERVER_ADDR, UPNP, UPNP_EXT_ITF |
-| both | mib-cs | brctl setageing on br0, whose only port is eth0.2 (management): no effect; switch ageing is switch.aging | BR_AGEING_TIME |
+| both | mib-cs | brctl setageing on br0, whose only port is eth0.2 (management): no effect; switch MAC ageing is RG's | BR_AGEING_TIME |
 | both | mib-cs | STP on br0 (one port); 2C3 default 0, 2IY3 1; stock default differs: 2IY3 '1', 2C3 '0' | BR_STP_ENABLED |
 | both | mib-hs | configd self-test entry | BYTE, DWORD, INT1, INT2, WORD |
 | both | mib-cs | router host name (DHCP/UPnP) | DEVICE_NAME |
@@ -361,8 +362,11 @@ do not edit. Method, SerDes tables, batches and decisions:
 | both | rtdrv | not offered (owner): vendor fields only matter to a host that whitelists SFP vendors, and stick-side writes are unproven | rtk_i2c_eepMirror_set, rtk_i2c_eepMirror_write |
 | both | rtdrv | kernel interrupt plumbing | rtk_intr_gphyStatus_clear, rtk_intr_gphyStatus_get, rtk_intr_imr_get, rtk_intr_imr_restore, rtk_intr_imr_set, rtk_intr_ims_clear, rtk_intr_ims_get, rtk_intr_init, rtk_intr_isr_counter_dump, rtk_intr_isr_get, rtk_intr_isr_set, rtk_intr_linkdownStatus_clear, rtk_intr_linkdownStatus_get, rtk_intr_linkupStatus_clear, rtk_intr_linkupStatus_get, rtk_intr_polarity_get, rtk_intr_polarity_set, rtk_intr_speedChangeStatus_clear, rtk_intr_speedChangeStatus_get |
 | both | rtdrv | L2/multicast table entries and modes: programmed by omci_app/pf_rg from the OLT provisioning; a static key would be overwritten or break the OMCI flows; IGMP snooping owns the multicast groups | rtk_l2_addr_add, rtk_l2_addr_del, rtk_l2_addr_delAll, rtk_l2_camState_set, rtk_l2_extMemberConfig_set, rtk_l2_extPortEgrFilterMask_set, rtk_l2_illegalPortMoveAction_set, rtk_l2_init, rtk_l2_ip6mcReservedAddrEnable_set, rtk_l2_ipMcastAddr_add, rtk_l2_ipMcastAddr_del, rtk_l2_ipmcGroupExtMemberIdx_add, rtk_l2_ipmcGroupExtPortmask_add, rtk_l2_ipmcGroupLookupMissHash_set, rtk_l2_ipmcGroup_add, rtk_l2_ipmcGroup_del, rtk_l2_ipmcMode_set, rtk_l2_ipmcSipFilter_set, rtk_l2_ipmcVlanMode_set, rtk_l2_ipv6mcMode_set, rtk_l2_limitLearningPortMask_set, rtk_l2_lookupMissAction_set, rtk_l2_lookupMissFloodPortMask_add, rtk_l2_lookupMissFloodPortMask_del, rtk_l2_lookupMissFloodPortMask_set, rtk_l2_mcastAddr_add, rtk_l2_mcastAddr_del, rtk_l2_newMacOp_set, rtk_l2_portAgingEnable_set, rtk_l2_portIpmcAction_set, rtk_l2_srcPortEgrFilterMask_set, rtk_l2_vidUnmatchAction_set |
-| both | rtdrv | the chip-wide limit's action; switch.learning_limit_action sets the LAN port's (portLimitLearningCntAction_set), as OMCI does | rtk_l2_limitLearningCntAction_set, rtk_l2_limitLearningEntryAction_set |
-| both | rtdrv | the chip-wide limit; switch.learning_limit limits the LAN port (portLimitLearningCnt_set), as OMCI does | rtk_l2_limitLearningCnt_set |
+| both | rtdrv | RG turns the switch's per-port ageing off and ages its LUT copy itself (l2_timeout, OMCI's MAC ageing through pf_rg); no userland call reaches it | rtk_l2_aging_set |
+| both | rtdrv | RG flushes a port's learnt MACs itself on link down; a switch flush would leave RG's LUT copy stale | rtk_l2_flushLinkDownPortAddrEnable_set |
+| both | rtdrv | the chip-wide limit's action; RG learns in software, switch.learning_limit is RG's | rtk_l2_limitLearningCntAction_set, rtk_l2_limitLearningEntryAction_set |
+| both | rtdrv | the chip-wide limit; RG learns in software, switch.learning_limit is RG's | rtk_l2_limitLearningCnt_set |
+| both | rtdrv | RG learns the LAN port's MACs in software: at init it sets this to 0 with trap to CPU; switch.learning_limit is RG's (rtk_rg_softwareSourceAddrLearningLimit_set) | rtk_l2_portLimitLearningCntAction_set, rtk_l2_portLimitLearningCnt_set |
 | both | rtdrv | fixed: odi init writes stock 2IY3 startup's ip-mcast forward on ports 2 and 0; other types and ports are the chip's | rtk_l2_portLookupMissAction_set |
 | both | rtdrv | an action, not config: candidate for an odi command | rtk_l2_table_clear, rtk_l2_ucastAddr_flush |
 | both | rtdrv | L3/L4 routing/NAT engine: router | rtk_l34_arpTable_del, rtk_l34_arpTable_get, rtk_l34_arpTable_set, rtk_l34_arpTrfIndicator_get, rtk_l34_arpTrfIndicator_get_all, rtk_l34_arpTrfTb_get, rtk_l34_arp_add, rtk_l34_arp_del, rtk_l34_arp_get, rtk_l34_bindingAction_get, rtk_l34_bindingAction_set, rtk_l34_bindingTable_get, rtk_l34_bindingTable_set, rtk_l34_connectTrack_add, rtk_l34_connectTrack_del, rtk_l34_connectTrack_get, rtk_l34_dsliteControl_get, rtk_l34_dsliteControl_set, rtk_l34_dsliteInfTable_get, rtk_l34_dsliteInfTable_set, rtk_l34_dsliteMcTable_get, rtk_l34_dsliteMcTable_set, rtk_l34_extIntIPTable_del, rtk_l34_extIntIPTable_get, rtk_l34_extIntIPTable_set, rtk_l34_flowRouteTable_get, rtk_l34_flowRouteTable_set, rtk_l34_flowTrfIndicator_get, rtk_l34_globalCfg_get, rtk_l34_globalState_get, rtk_l34_globalState_set, rtk_l34_hsaData_get, rtk_l34_hsabMode_get, rtk_l34_hsabMode_set, rtk_l34_hsbData_get, rtk_l34_hsdState_get, rtk_l34_hsdState_set, rtk_l34_hwArpTrfWrkTbl_Clear, rtk_l34_hwArpTrfWrkTbl_get, rtk_l34_hwArpTrfWrkTbl_set, rtk_l34_hwL4TrfWrkTbl_Clear, rtk_l34_hwL4TrfWrkTbl_get, rtk_l34_hwL4TrfWrkTbl_set, rtk_l34_init, rtk_l34_ip6mcRoutingTransIdx_get, rtk_l34_ip6mcRoutingTransIdx_set, rtk_l34_ipmcTransTable_get, rtk_l34_ipmcTransTable_set, rtk_l34_ipv6NeighborTable_get, rtk_l34_ipv6NeighborTable_set, rtk_l34_ipv6RoutingTable_get, rtk_l34_ipv6RoutingTable_set, rtk_l34_l4TrfTb_get, rtk_l34_lite_init, rtk_l34_lookupMode_get, rtk_l34_lookupMode_set, rtk_l34_lookupPortMap_get, rtk_l34_lookupPortMap_set, rtk_l34_lutLookupMiss_get, rtk_l34_lutLookupMiss_set, rtk_l34_mib_get, rtk_l34_mib_reset, rtk_l34_naptInboundTable_get, rtk_l34_naptInboundTable_set, rtk_l34_naptOutboundTable_get, rtk_l34_naptOutboundTable_set, rtk_l34_naptTrfIndicator_get, rtk_l34_naptTrfIndicator_get_all, rtk_l34_neigh6_add, rtk_l34_neigh6_del, rtk_l34_neigh6_get, rtk_l34_neighTrfIndicator_get, rtk_l34_netifGateway_set, rtk_l34_netifIp6addr_add, rtk_l34_netifIp6addr_del, rtk_l34_netifIpaddr_set, rtk_l34_netifMac_set, rtk_l34_netifMtu_set, rtk_l34_netifNat_set, rtk_l34_netifPPPoE_set, rtk_l34_netifRoutingState_set, rtk_l34_netifState_set, rtk_l34_netifTable_get, rtk_l34_netifTable_set, rtk_l34_netifVlan_set, rtk_l34_netif_create, rtk_l34_netif_del, rtk_l34_netif_get, rtk_l34_netif_set, rtk_l34_nexthopTable_get, rtk_l34_nexthopTable_set, rtk_l34_portWanMap_get, rtk_l34_portWanMap_set, rtk_l34_pppTrfIndicator_get, rtk_l34_pppTrfIndicator_get_all, rtk_l34_pppoeTable_get, rtk_l34_pppoeTable_set, rtk_l34_route6_add, rtk_l34_route6_del, rtk_l34_route6_get, rtk_l34_route_add, rtk_l34_route_del, rtk_l34_route_get, rtk_l34_routingTable_del, rtk_l34_routingTable_get, rtk_l34_routingTable_set, rtk_l34_table_reset, rtk_l34_wanRoutMode_get, rtk_l34_wanRoutMode_set, rtk_l34_wanTypeTable_get, rtk_l34_wanTypeTable_set |
@@ -398,7 +402,7 @@ do not edit. Method, SerDes tables, batches and decisions:
 | 2iy3 | rtdrv | fixed: odi probe reads it back to compare with stock | rtk_rg_initParam_get |
 | 2iy3 | rtdrv | fixed: odi init sets stock Init_rg_api's factory values | rtk_rg_initParam_set |
 | 2iy3 | rtdrv | RG table plumbing | rtk_rg_interfaceMibCounter_del, rtk_rg_macEntry_add, rtk_rg_macEntry_del, rtk_rg_macEntry_find, rtk_rg_portMibInfo_clear |
-| 2iy3 | rtdrv | RG wrapper of a direct rtk_* call; keys use the direct call | rtk_rg_phyPortForceAbility_get, rtk_rg_phyPortForceAbility_set, rtk_rg_portEgrBandwidthCtrlRate_get, rtk_rg_portEgrBandwidthCtrlRate_set, rtk_rg_portIgrBandwidthCtrlRate_get, rtk_rg_portIgrBandwidthCtrlRate_set, rtk_rg_shareMeter_get, rtk_rg_softwareSourceAddrLearningLimit_get, rtk_rg_softwareSourceAddrLearningLimit_set, rtk_rg_stormControl_add, rtk_rg_stormControl_del, rtk_rg_stormControl_find |
+| 2iy3 | rtdrv | RG wrapper of a direct rtk_* call; keys use the direct call | rtk_rg_phyPortForceAbility_get, rtk_rg_phyPortForceAbility_set, rtk_rg_portEgrBandwidthCtrlRate_get, rtk_rg_portEgrBandwidthCtrlRate_set, rtk_rg_portIgrBandwidthCtrlRate_get, rtk_rg_portIgrBandwidthCtrlRate_set, rtk_rg_shareMeter_get, rtk_rg_stormControl_add, rtk_rg_stormControl_del, rtk_rg_stormControl_find |
 | 2iy3 | rtdrv | debug or RG-owned port plumbing | rtk_rg_portIsolation_get, rtk_rg_portIsolation_set, rtk_rg_portMirror_clear, rtk_rg_portMirror_get, rtk_rg_portMirror_set, rtk_rg_stpBlockingPortmask_get, rtk_rg_stpBlockingPortmask_set |
 | 2iy3 | rtdrv | fixed: odi init sets stock's DHCPv6 meter (14, rate 80) for its ACLs; storm control uses the direct call | rtk_rg_shareMeter_set |
 | 2iy3 | rtdrv | Wi-Fi | rtk_rg_wlanDevBasedCVlanId_get, rtk_rg_wlanDevBasedCVlanId_set, rtk_rg_wlanSoftwareSourceAddrLearningLimit_get, rtk_rg_wlanSoftwareSourceAddrLearningLimit_set |

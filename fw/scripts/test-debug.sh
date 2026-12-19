@@ -62,6 +62,13 @@ EOF
 echo "console=ttyS0 root=31:5" > "$R/proc/cmdline"
 printf 'mib\n' > "$R/etc/omci_mib.cfg"
 printf 'opt\n' > "$R/etc/omci_custom_opt.conf"
+# the image's patched copies (extvlan.h): odi init mounts them. The fake
+# switch has the RTL9602C's 16 shared meters: pf_rg's 15, the ACL's 14,
+# storm control's from 13 down (apply.h)
+mkdir -p "$R/lib/odi"
+for f in mib_ExtVlanTagOperCfgData.so mib_Dot1RateLimiter.so pf_rg.ko; do
+	echo patched > "$R/lib/odi/$f"
+done
 printf '[identity]\ngpon_sn = "ABCD12345678"\n' > "$T/cfg/odi.toml"
 : > "$T/cfg/dropbear_ed25519_host_key"
 echo "10.00 5.00" > "$P/uptime"
@@ -287,9 +294,9 @@ has '^== \[180.00\] snapshot$' "$S2"
 lacks '^== \[185.00\] snapshot$' "$S2"
 has '^pon O1 initial sd=1 sync=1 alarms=SD rx=-20.00dBm$' "$S2"
 has '^mib lan inU=1 inM=2 inB=3 outU=7 outM=8 outB=9 outD=6 drop=26 tpD=11$' "$S2"
-has '^storm lan uc=1/m7 umc=1/m7 mc=1/m7 bc=1/m7$' "$S2"
+has '^storm lan uc=1/m13 umc=1/m13 mc=1/m13 bc=1/m13$' "$S2"
 has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$S2"
-has '^meter 7 rate=1000 ifg=0 mode=pps$' "$S2"
+has '^meter 13 rate=1000 ifg=0 mode=pps$' "$S2"
 has '^net eth0 rx 789/123456B err 1 drop 2 tx 987/654321B err 3 drop 4$' "$S2"
 has '^net br0 rx 10/1000B' "$S2"
 lacks '^net lo ' "$S2"
@@ -353,7 +360,7 @@ has '^mib cpu inU=' "$F2"
 # first 10 s and then every 10 s
 c=$(grep -c '^-- state changed:$' "$F2")
 if [ "$c" = 1 ]; then ok; else bad "fast state printed $c times, want 1"; fi
-has '^storm lan uc=1/m7' "$F2"
+has '^storm lan uc=1/m13' "$F2"
 has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$F2"
 has '^l2 br0 vid 1: ' "$F2"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$F2"
@@ -440,8 +447,8 @@ has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$O2"
 has '^port lan accept=0 igr-filter=1 acl=1$' "$O2"
 has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$O2"
 has '^rg-vlan 1: ivl=1 member=0x9 untag=0x9 customer=0$' "$O2"
-has '^meter 0-7: rate=1000 ifg=0 mode=pps$' "$O2"
-has '^rg-meter 0-7: rate=2000 ifg=1$' "$O2"
+has '^meter 0-15: rate=1000 ifg=0 mode=pps$' "$O2"
+has '^rg-meter 0-15: rate=2000 ifg=1$' "$O2"
 has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$O2"
 has '^rg-acl 0 weight=500 ' "$O2"
 has '^rg-intf 0 vlan=4009 ' "$O2"

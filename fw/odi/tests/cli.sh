@@ -154,33 +154,29 @@ run 0 set switch.max_frame 2000
 run 0 config apply
 has 'no changes' "$T/out"
 
-# -- MAC table: ageing is live; the learning limit needs --confirm
+# -- MAC table: the learning limit is RG's (the 12-byte
+# softwareSourceAddrLearningLimit_set: limit, drop, port 0) and needs
+# --confirm; odi leaves the switch's own learning, ageing and flush to RG
 : >"$T/log"
-run 0 set switch.aging 600
-run 0 set switch.flush_on_link_down off
-run 0 config apply
-has 'MAC ageing 600 s' "$T/out"
-has 'flush on link down off' "$T/out"
-has 'set 10829 len 516' "$T/log"
-has 'set 10820 len 516' "$T/log"
 run 0 set switch.learning_limit 64
 run 1 config apply
 has 'switch.learning_limit' "$T/out"
-run 0 config apply --confirm 5m
-has 'learning limit 64 on lan, then drop' "$T/out"
-run 0 config confirm
-run 0 unset switch.aging
-run 0 unset switch.flush_on_link_down
-run 0 unset switch.learning_limit
-run 1 config apply --confirm 5m
-has "the chip's own MAC table values were not read at boot" "$T/out"
-printf '3000 1\n' >"$T/run/l2-chip" # what `odi init` records
 : >"$T/log"
 run 0 config apply --confirm 5m
-has "MAC ageing back to the chip's own" "$T/out"
-has 'learning limit off on lan (chip maximum 2048)' "$T/out"
-has 'flush on link down chip' "$T/out"
+has 'learning limit 64 on lan, then drop' "$T/out"
+has 'set 13239 len 12' "$T/log"
+lacks 'set 1082[0-9] len 516' "$T/log"
 run 0 config confirm
+run 0 unset switch.learning_limit
+: >"$T/log"
+run 0 config apply --confirm 5m
+has 'learning limit off on lan' "$T/out"
+has 'set 13239 len 12' "$T/log"
+lacks 'set 1082[0-9] len 516' "$T/log"
+run 0 config confirm
+for k in switch.aging switch.learning_limit_action switch.flush_on_link_down; do
+	run 1 set "$k" 1
+done
 
 # -- host port force: live, needs --confirm; back to auto turns the force off
 run 0 show status
@@ -227,6 +223,13 @@ run 0 config confirm
 absent "$T/run/confirm"
 absent "$T/run/rollback.toml"
 run 1 config confirm
+run 0 unset management.vlan
+# a VLAN RG keeps for itself is refused before anything is applied
+run 0 set management.vlan 4001
+: >"$T/log"
+run 1 config apply --confirm 5m
+has "management.vlan 4001 is RG's CPU VLAN: RG refuses a LAN interface there" "$T/out"
+lacks 'mgmt ' "$T/log"
 run 0 unset management.vlan
 
 # -- rollback restores the previous applied config through the backends
@@ -462,9 +465,9 @@ has '^part          (/proc/lan_sds/eeprom: format not recognised)$' "$T/out"
 unset ODI_FAKE_ROOT
 run 0 show identity
 run 0 show status
-has 'mac table   ageing 300.0 s, learning limit none, flush on link down on$' "$T/out"
+has "mac table   RG learning limit on lan none  \[unverified\]$" "$T/out"
 FAKE_L2_LIMIT=64 "$ODI" show status >"$T/out" 2>&1
-has 'learning limit 64 then drop' "$T/out"
+has 'RG learning limit on lan 64, then drop' "$T/out"
 run 0 show counters lan
 # only counters the chip has (stock librtk's RTL9602C table)
 lacks 'RT_ERR' "$T/out"
@@ -480,6 +483,8 @@ has 'shared meters=16 (@0xb4) learning max=2048 (@0x160)' "$T/out"
 has 'value aging=3000 (@0x38, 0.1 s)' "$T/out"
 has 'rtk_l2_portLimitLearningCnt_get(port 0)  get opt 10828 len 516: ok' "$T/out"
 has 'diag l2-table get link-down-flush state' "$T/out"
+has 'rtk_rg_softwareSourceAddrLearningLimit_get(port 0)  get opt 13275 len 12: ok' "$T/out"
+has 'value limit=-1 (@0x0, -1 none) action=2 (@0x4, 2 drop)' "$T/out"
 has 'single layout (crc), crc little-endian' "$T/out"
 has 'rtk_rg_initParam_get()  get opt 13218 len 156: ok' "$T/out"
 has 'rtk_rg_intfInfo_find(index 0 @0x188)  get opt 13235 len 396: ok' "$T/out"
