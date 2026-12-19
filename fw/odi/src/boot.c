@@ -135,12 +135,8 @@ static int step_config(const struct hw *h, FILE *o, int cfg_ok, int safe, struct
 				odi_path(P_STARTUP));
 		}
 	}
-	if (cfg_ok) {
-		r = do_boot(o);
-		if (r == 2)
-			return -1;
-		fails += r != 0;
-	}
+	if (cfg_ok)
+		fails += do_boot(o) != 0;
 	if (safe) {
 		/* odi.toml stays as it is: the owner fixes it (config save) */
 		r = load(&cb, P_STARTUP);
@@ -163,7 +159,9 @@ static int step_config(const struct hw *h, FILE *o, int cfg_ok, int safe, struct
 	}
 	unlink(odi_path(P_PENDING));
 	unlink(odi_path(P_FLASHSET));
-	if (write_cfg(P_APPLIED, c))
+	/* applied.toml moves with every apply; booted.toml keeps what this
+	 * boot runs for the reboot-class keys (load_running) */
+	if (write_cfg(P_APPLIED, c) || write_booted(c))
 		fails++;
 	return fails;
 }
@@ -896,9 +894,7 @@ static int init_steps(const struct hw *h, FILE *o)
 	/* before omci_app and the daemons: their lines carry this time */
 	STEP(o, "clock");
 	fails += clock_restore(h, o);
-	if ((r = step_config(h, o, cfg_ok, safe, c)) < 0)
-		return -1;
-	fails += r;
+	fails += step_config(h, o, cfg_ok, safe, c);
 	guard_configure((unsigned)cfg_int(c, K("system.trial_timeout")),
 			(int)cfg_int(c, K("system.trial_omci")), (int)cfg_int(c, K("ssh.port")));
 
@@ -1116,12 +1112,9 @@ int odi_init(const struct hw *h, FILE *out)
 	fflush(out);
 #ifdef ODI_DEBUG
 	/* before the guard hears it: a failure makes it reboot at once */
-	if (rc < 0)
-		dbg_note("debug: odi init finished: init-done 255 (stopped early)");
-	else
-		dbg_note("debug: odi init finished: init-done %d (%d failures)", rc, rc);
+	dbg_note("debug: odi init finished: init-done %d (%d failures)", rc, rc);
 #endif
-	guard_init_done(rc < 0 ? 255 : rc);
+	guard_init_done(rc);
 	if (o != out)
 		fclose(o);
 	return rc;
@@ -1142,7 +1135,7 @@ int odi_sshd(const struct hw *h)
 	int k;
 
 	(void)h;
-	if (load_applied(&ca))
+	if (load_running(&ca)) /* ssh.port is reboot-class */
 		cfg_init(&ca);
 	snprintf(port, sizeof(port), "%lld", cfg_int(&ca, K("ssh.port")));
 	if (getenv("ODI_SSHD_DRYRUN")) {

@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "confirm.h"
+#include "ctl.h"
 #include "dns.h"
 #include "extvlan.h"
 #include "l2hint.h"
@@ -327,18 +328,14 @@ static void confirm_line(FILE *out)
 
 void show_reboot_line(FILE *out)
 {
-	char buf[512], *p;
-	FILE *f = fopen(odi_path(P_REBOOTREQ), "r");
-	size_t n;
+	int keys[REG_MAX], n = reboot_pending(keys), i;
 
-	if (!f)
+	if (n <= 0)
 		return;
-	n = fread(buf, 1, sizeof(buf) - 1, f);
-	fclose(f);
-	buf[n] = 0;
-	for (p = buf; (p = strchr(p, '\n'));)
-		*p = ' ';
-	fprintf(out, "%-12sneeded for: %s\n", "reboot", buf);
+	fprintf(out, "%-12sneeded for: ", "reboot");
+	for (i = 0; i < n; i++)
+		fprintf(out, "%s ", reg_keys[keys[i]].path);
+	fprintf(out, "\n");
 }
 
 /* MAC table: RG learns the LAN port's MACs in software, so the limit

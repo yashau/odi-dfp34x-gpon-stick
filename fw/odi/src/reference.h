@@ -5,7 +5,8 @@
 
 #include <stdio.h>
 
-/* usage: the CLI's usage text, "usage:\n" then one command per line. */
+/* usage: the CLI's usage text (main.c's command table), "usage:\n" then
+ * one command per line. */
 int odi_reference(const char *usage, FILE *o);
 
 #endif

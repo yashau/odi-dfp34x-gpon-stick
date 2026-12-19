@@ -17,8 +17,7 @@ enum {
 	P_LOCK,
 	P_AUTHKEYS,    /* authorized_keys dropbear reads */
 	P_BAKED_KEYS,  /* keys built into the image */
-	P_REBOOTREQ,   /* keys waiting for a reboot */
-	P_REBOOTREQ_PREV, /* P_REBOOTREQ before an apply --confirm */
+	P_BOOTED,      /* run dir: the reboot-class keys odi init booted with (ctl.h) */
 	P_XML_HS,      /* stock lastgood_hs.xml (identity, MAC, MAC_KEY, SerDes) */
 	P_XML_CS,      /* stock lastgood.xml (everything else) */
 	P_STARTUP_RST, /* odi.toml moved aside by rst2dfl=1 */

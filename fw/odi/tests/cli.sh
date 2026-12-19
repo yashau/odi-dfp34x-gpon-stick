@@ -20,10 +20,25 @@ run() {
 	rc=$?
 	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
 }
-has() { if grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
-lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
+# has/lacks on a file that is not there fail: a missing file proves nothing
+has() { if [ ! -e "$2" ]; then bad "no file $2 (has $1)"; elif grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
+lacks() { if [ ! -e "$2" ]; then bad "no file $2 (lacks $1)"; elif grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
+# What odi init leaves for this boot: the reboot-class keys it booted
+# with (odi.toml's, or the defaults when there is none), in booted.toml.
+booted() { mkdir -p "$T/run"; if [ -f "$T/cfg/odi.toml" ]; then cp "$T/cfg/odi.toml" "$T/run/booted.toml"; else : >"$T/run/booted.toml"; fi; }
+booted
+
+# -- the usage text: every command, from main.c's command table
+run 2
+has '^  odi config keys \[--markdown\] ' "$T/out"
+has '^  odi daemon \[--foreground\] \[--passes <n>\] ' "$T/out"
+has '^  odi --version ' "$T/out"
+has '^  odi flash get|set|all ' "$T/out"
+has '^  odi clock save ' "$T/out"
+run 2 no-such-command
+has '^usage:$' "$T/out"
 
 # -- config keys --markdown (docs/odi-reference.md): every key and command
 run 0 config keys --markdown
@@ -31,6 +46,7 @@ cp "$T/out" "$T/ref.md"
 "$ODI" config keys 2>&1 | awk '/^[^ ]/ { print $1 }' > "$T/keys"
 while read -r k; do has "^| \`$k\` | " "$T/ref.md"; done < "$T/keys"
 has '^odi version  ' "$T/ref.md"
+has '^odi flash get|set|all ' "$T/ref.md"
 has '^odi system firmware install --manifest ' "$T/ref.md"
 # shellcheck disable=SC2016 # literal backticks: markdown code spans
 has '| `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear port |' "$T/ref.md"
@@ -63,14 +79,38 @@ run 0 config apply
 has 'takes effect at the next boot' "$T/out"
 has 'startup config written; reboot to use it' "$T/out"
 lacks 'omci_restart' "$T/log"
-has 'identity.gpon_sn' "$T/run/reboot-required"
 absent "$T/run/pending.toml"
 has 'gpon_sn = "ABCD12345678"' "$T/run/applied.toml"
+run 0 show status
+has '^reboot      needed for: identity.gpon_sn $' "$T/out"
 run 0 config apply
 has 'nothing to apply' "$T/out"
 
 # -- save writes the startup config once (that apply wrote it)
 has 'gpon_sn = "ABCD12345678"' "$T/cfg/odi.toml"
+run 0 config save
+has 'already up to date' "$T/out"
+
+# -- a reboot-class apply writes only its own keys to odi.toml: a live
+# change applied but not saved stays unsaved
+run 0 set pon.cdr_reset false
+run 0 config apply
+run 0 set omci.fake_ok 0
+run 0 config apply
+has 'fake_ok = 0' "$T/cfg/odi.toml"
+lacks 'cdr_reset' "$T/cfg/odi.toml"
+has 'cdr_reset = false' "$T/run/applied.toml"
+run 0 config diff startup
+has 'pon.cdr_reset *true -> false  \[live\]' "$T/out"
+has '^reboot      needed for: identity.gpon_sn omci.fake_ok $' "$T/out"
+# a reboot key put back to what runs leaves the reboot list
+run 0 unset omci.fake_ok
+run 0 config apply
+lacks 'fake_ok' "$T/cfg/odi.toml"
+run 0 show status
+has '^reboot      needed for: identity.gpon_sn $' "$T/out"
+run 0 unset pon.cdr_reset
+run 0 config apply
 run 0 config save
 has 'already up to date' "$T/out"
 
@@ -88,9 +128,36 @@ run 0 config save
 has 'saved to' "$T/out"
 has 'broadcast = 500' "$T/cfg/odi.toml"
 
+# -- a plain apply with a failing step: the steps that worked are rolled
+# back, as under --confirm; applied.toml and the hardware stay as they were
+# and the pending config is kept (storm control fails: three rates, two
+# meters; max frame, after it, worked)
+cp "$T/run/applied.toml" "$T/applied.before"
+run 0 set switch.storm_control.broadcast 600
+run 0 set switch.storm_control.multicast 700
+run 0 set switch.max_frame 1600
+: >"$T/log"
+FAKE_METERS=2 run 1 config apply
+has 'storm control needs 3 shared meters, the switch reports 2' "$T/out"
+has 'max frame 1600 on lan and pon' "$T/out"
+has '1 step failed; rolling back' "$T/out"
+has '^rolling back 3 keys$' "$T/out"
+has 'max frame 2000 on lan and pon' "$T/out"
+has 'storm control set (2 meters)' "$T/out"
+lacks 'failed too' "$T/out"
+has 'the pending config is kept' "$T/out"
+if cmp -s "$T/run/applied.toml" "$T/applied.before"; then ok; else bad "applied.toml changed"; fi
+exists "$T/run/pending.toml"
+run 0 unset switch.storm_control.multicast
+run 0 set switch.storm_control.broadcast 500
+run 0 set switch.max_frame 2000
+run 0 config apply
+has 'no changes' "$T/out"
+
 # -- MAC table: the learning limit is RG's (the 12-byte
 # softwareSourceAddrLearningLimit_set: limit, drop, port 0) and needs
 # --confirm; odi leaves the switch's own learning, ageing and flush to RG
+: >"$T/log"
 run 0 set switch.learning_limit 64
 run 1 config apply
 has 'switch.learning_limit' "$T/out"
@@ -211,14 +278,12 @@ has 'no changes' "$T/out"
 run 0 set vlan.mode pvid
 run 0 set vlan.vid 66
 run 0 config apply --confirm 5m
-has '^vlan.mode$' "$T/run/reboot-required"
+run 0 show status
+has '^reboot      needed for: identity.gpon_sn vlan.mode vlan.vid $' "$T/out"
 has 'mode = "pvid"' "$T/cfg/odi.toml"
 run 0 config rollback
 has 'startup config restored' "$T/out"
-lacks 'vlan' "$T/run/reboot-required"
-has '^identity.gpon_sn$' "$T/run/reboot-required"
 lacks 'mode = "pvid"' "$T/cfg/odi.toml"
-absent "$T/run/reboot-required.prev"
 run 0 show status
 has '^reboot      needed for: identity.gpon_sn $' "$T/out"
 
@@ -265,7 +330,6 @@ run 0 config apply --confirm 5m
 has 'startup config written; reboot' "$T/out"
 has 'mac = "02:11:22:33:44:55"' "$T/cfg/odi.toml"
 has 'mac=1' "$T/cfg/odi.confirm"
-has 'identity.mac' "$T/run/reboot-required"
 exists "$T/cfg/odi.toml.prev"
 run 0 show status
 has 'reboot      needed for: identity.gpon_sn identity.mac identity.mac_key ' "$T/out"
@@ -313,6 +377,18 @@ rm -rf "${T:?}/run"; run 0 config boot
 rm -rf "${T:?}/run"; run 0 config boot
 has 'startup config restored' "$T/out"
 if cmp -s "$T/cfg/odi.toml" "$T/prev"; then ok; else bad "startup not restored after 2nd boot"; fi
+# the boot goes on with the restored file (no reboot); a restore that
+# fails is exit 1 (odi.toml.prev a directory)
+run 0 set host.sds_mode 1000base-x
+run 0 config apply --confirm 5m
+rm -rf "${T:?}/run"; run 0 config boot
+rm "$T/cfg/odi.toml.prev" && mkdir "$T/cfg/odi.toml.prev"
+: >"$T/log"
+rm -rf "${T:?}/run"; run 1 config boot
+has '^odi: restoring .*odi.toml: ' "$T/out"
+lacks '^reboot' "$T/log"
+rmdir "$T/cfg/odi.toml.prev"
+cp "$T/prev" "$T/cfg/odi.toml"
 
 # -- unknown keys survive
 printf '\n[future]\nknob = "x"\n' >>"$T/cfg/odi.toml"
@@ -432,6 +508,19 @@ has 'set 11821 len 376' "$T/log"
 run 2 show nonsense
 run 0 config keys
 has 'identity.mac' "$T/out"
+
+# -- no odi.toml (the boot ran on the defaults): a reboot-class apply
+# writes one with only its keys, and a rollback takes it away again
+mv "$T/cfg/odi.toml" "$T/odi.toml.kept"
+run 0 set omci.fake_ok 0
+run 0 config apply --confirm 1m
+has 'fake_ok = 0' "$T/cfg/odi.toml"
+lacks 'gpon_sn' "$T/cfg/odi.toml"
+absent "$T/cfg/odi.toml.prev"
+run 0 config rollback
+has 'startup config restored' "$T/out"
+absent "$T/cfg/odi.toml"
+mv "$T/odi.toml.kept" "$T/cfg/odi.toml"
 
 # -- nv: bank writes refused
 ln -s "$ODI" "$T/nv"

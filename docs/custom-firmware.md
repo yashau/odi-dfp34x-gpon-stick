@@ -366,7 +366,8 @@ new firmware keeps none of them, because the kept binaries don't need it:
   `flash set` and `flash default cs|hs`. `omci_app` runs `flash set <KEY> <n>`.
 
 So `/etc/scripts/flash` (and `/bin/flash`, since `omci_app` finds it through
-`PATH`) becomes a link to `odi`. It answers `get` from the applied config in
+`PATH`) becomes a link to `odi`. It answers `get` from the config this boot
+runs (the applied config with the reboot keys `odi init` booted with) in
 the exact `KEY=value` form the vendor script prints, answers a key it has no
 value for with the vendor's failure line (`[ERR] entry(KEY) get failed`, exit
 0, no `=`: `omci_app` takes the text after the first `=` up to the newline,
@@ -478,8 +479,10 @@ In order:
    the trial, and a boot that finds the trial still unconfirmed restores the
    saved previous config first ([CLI](#cli)). Load and validate `odi.toml`,
    or fall back to the built-in defaults; clear the last boot's pending
-   config and `flash set` values; write the applied config. The `flash` shim
-   needs nothing rendered: it reads the applied config when called. The
+   config and `flash set` values; write the applied config, and its reboot
+   keys to `booted.toml`. The `flash` shim needs nothing rendered: it reads
+   the running config (applied, with the reboot keys from `booted.toml`) when
+   called. The
    passwd file is the image's own (`root` with no password, for the console).
 6. **Host SerDes.** Write `host.sds_mode` to `/proc/lan_sds/lan_sds_cfg`:
    for `auto` that is 0, what stock `runlansds.sh` writes on the 2IY3 (its
@@ -1047,7 +1050,9 @@ The register calls are `diag`'s: `register get/set <address>` goes through
 `rtusr_reg_address_get` (get 12822) and `rtusr_reg_address_set` (set
 12819), 8 bytes: the address @0, the value @4.
 
-The applied config is re-read only when `applied.toml` changes. All state is
+The applied config is re-read only when `applied.toml` changes; its reboot
+keys come from `booted.toml`, so restarts of `omci_app` use what the boot
+started with. All state is
 static; nothing is allocated after start. Resident size: the MIPS binary is
 296 KB (text 285 KB, data 8 KB, `.bss` 465 KB of which the daemon touches
 only the config, log, DNS, SNMP and file buffers; the 64 KB firmware
@@ -1245,7 +1250,10 @@ key is `live` or `reboot`, with a `confirm` flag for keys that can cut off
 management and a `secret` flag for masked ones. Reboot keys include every
 OMCI-facing key (`[identity]`, `[omci]`, `[vlan]`): `config apply` writes them
 to `odi.toml` and never restarts `omci_app`, as stock reads its settings at
-boot and never restarts it.
+boot and never restarts it. Until the reboot every consumer of a reboot key
+(`omci_app`'s arguments, files and ME 171 mount when `odi daemon` restarts it,
+the `flash` shim, `odi sshd`, `show`) reads the value the boot started with,
+kept in `/var/run/odi/booted.toml`.
 
 The user-facing description is in [odi-toml.md](odi-toml.md) (files, format,
 classes, every table) and [odi-cli.md](odi-cli.md#config) (the commands);
@@ -1348,8 +1356,8 @@ Every command, with its options, output and exit codes, is in
   words (see the [temperature note](#how-the-userland-reaches-the-hardware)).
 - `config apply --confirm` is a small state machine (`fw/odi/src/confirm.h`):
   idle, armed, and trial (an armed reboot-class change across a reboot). The
-  rollback point is the applied config, plus `odi.toml.prev` and the reboot
-  list when the apply wrote `odi.toml`. The deadline is checked by `odi
+  rollback point is the applied config, plus `odi.toml.prev` when the apply
+  wrote `odi.toml`. The deadline is checked by `odi
   daemon` every 5 s, or by a detached `odi config tick` child when no daemon
   runs. Only a reboot-class confirm writes to flash (`/var/config/odi.confirm`).
 

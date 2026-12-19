@@ -431,9 +431,10 @@ static int debug_copy(int which)
 	return keep;
 }
 
-static int put_file(int which, const char *data, size_t n, FILE *out)
+/* write 0: only check that the rendered file fits */
+static int put_file(int which, const char *data, size_t n, int write, FILE *out)
 {
-	if (debug_copy(which)) {
+	if (write && debug_copy(which)) {
 		fprintf(out, "  %s has DEBUG_MODE set: kept\n", odi_path(which));
 		return 0;
 	}
@@ -441,19 +442,19 @@ static int put_file(int which, const char *data, size_t n, FILE *out)
 		fprintf(out, "  %s: too large\n", odi_path(which));
 		return -1;
 	}
-	if (atomic_write(odi_path(which), data, n) < 0) {
+	if (write && atomic_write(odi_path(which), data, n) < 0) {
 		fprintf(out, "  %s: %s\n", odi_path(which), strerror(errno));
 		return -1;
 	}
 	return 0;
 }
 
-int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out)
+static int omci_files(const struct cfg *c, const struct hw *hw, int write, FILE *out)
 {
 	/* the image's file (8 KB on stock) plus up to 32 lines of 160 */
 	static char buf[12288 + 32 * 168];
 	enum { IMG_MAX = 12288 };
-	int bad = put_file(P_OMCI_OPT, buf, omci_render_opt(c, buf, sizeof(buf)), out) != 0;
+	int bad = put_file(P_OMCI_OPT, buf, omci_render_opt(c, buf, sizeof(buf)), write, out) != 0;
 	long n = hw->read_file(hw->ctx, ODI_OMCI_MIB_IMAGE, buf, IMG_MAX);
 
 	if (n < 0 || n == IMG_MAX) {
@@ -461,8 +462,14 @@ int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out)
 			n < 0 ? strerror((int)-n) : "too large");
 		return -1;
 	}
-	bad += put_file(P_OMCI_MIB, buf, omci_render_mib(c, buf, (size_t)n, sizeof(buf)), out) != 0;
+	bad += put_file(P_OMCI_MIB, buf, omci_render_mib(c, buf, (size_t)n, sizeof(buf)), write,
+			out) != 0;
 	return bad ? -1 : 0;
+}
+
+int apply_omci_files(const struct cfg *c, const struct hw *hw, FILE *out)
+{
+	return omci_files(c, hw, 1, out);
 }
 
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
@@ -492,7 +499,7 @@ int apply_omci_next_boot(const struct cfg *c, const struct hw *hw, FILE *out)
 	struct omci_argv a;
 	char err[160];
 
-	if (apply_omci_files(c, hw, out))
+	if (omci_files(c, hw, 0, out))
 		return -1;
 	if (omci_build_argv(c, &a, err, sizeof(err))) {
 		fprintf(out, "  omci_app: %s\n", err);
@@ -543,8 +550,8 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		}
 		bad += apply_mgmt(from, to, hw, out) != 0;
 	}
-	/* omci_app's files only: stock never restarts omci_app and reads
-	 * its settings at boot */
+	/* a check only: stock never restarts omci_app and reads its
+	 * settings at boot; odi init writes the files then */
 	if (HAS(BK_OMCI))
 		bad += apply_omci_next_boot(to, hw, out) != 0;
 	if (HAS(BK_DAEMON))

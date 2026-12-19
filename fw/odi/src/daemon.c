@@ -143,7 +143,9 @@ static void on_sync(void)
 	logs.tq = LT_SYNCED;
 }
 
-/* Returns 1 when applied.toml was (re)read. */
+/* Returns 1 when applied.toml was (re)read. The daemon runs on the
+ * running config (load_running): a reboot-class change waiting in
+ * applied.toml never reaches an omci_app it restarts. */
 static int reload(struct dstate *d, FILE *o)
 {
 	struct stat st;
@@ -153,7 +155,7 @@ static int reload(struct dstate *d, FILE *o)
 
 	if (d->have_cfg && m == d->applied_mtime)
 		return 0;
-	if (load_applied(&ca) < 0) {
+	if (load_running(&ca) < 0) {
 		fprintf(o, "odi daemon: applied config unreadable; using defaults\n");
 		cfg_init(&ca);
 	}
@@ -933,7 +935,7 @@ int odi_daemon(const struct hw *h, int passes, FILE *echo)
 		return err1("%s: %s", odi_path(P_DAEMONPID), strerror(errno));
 	if (!(o = logd_stream(echo)))
 		return err1("logd_stream: %s", strerror(errno));
-	if (load_applied(&ca) < 0)
+	if (load_running(&ca) < 0)
 		cfg_init(&ca);
 	dns_init(&dns);
 	agent_dns(&dns);
