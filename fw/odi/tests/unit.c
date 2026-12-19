@@ -1349,7 +1349,7 @@ static void test_apply_storm(void)
 	CHECK(apply_storm(&c1, &h->rt, null) != 0);
 	CHECK(fake.nsets == 1);
 
-	/* max frame on lan and pon */
+	/* max frame: the PON profile and the shared one */
 	fake_reset();
 	cfg_init(&c1);
 	set1(&c1, "switch.max_frame", "2000", err, sizeof(err));
