@@ -1625,7 +1625,7 @@ the same loop: no extra process, no thread.
 | `odi_gpon_alarm{alarm}` | gauge | the 7 PON alarms, 0 or 1 |
 | `odi_gpon_signal_detect`, `odi_gpon_sync` | gauge | the PON link |
 | `odi_gpon_receive_bytes_total`, `odi_gpon_transmit_bytes_total` | counter | PON port octets |
-| `odi_gpon_recovery_state`, `odi_gpon_recovery_actions_total` | gauge, counter | [PON stall recovery](#pon-stall-recovery) |
+| `odi_gpon_recovery_state{state}`, `odi_gpon_recovery_actions_total` | gauge (one sample per state, 1 for the current one), counter | [PON stall recovery](#pon-stall-recovery) |
 | `odi_optics_temperature_celsius`, `_voltage_volts`, `_bias_amperes`, `_tx_power_dbm`, `_rx_power_dbm` | gauge | the optics, in base units |
 | `odi_omci_app_up`, `odi_omci_app_restarts_total` | gauge, counter | `omci_app` |
 | `odi_firmware_bank{bank="running"\|"committed"}`, `odi_host_link_dropped`, `odi_config_rollbacks_total`, `odi_daemon_uptime_seconds` | gauge, counter | odi |
