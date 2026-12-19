@@ -6,7 +6,8 @@
 
 Every command and config key of the stick's `odi`, straight from its source.
 [odi-cli.md](odi-cli.md) explains the commands, [odi-toml.md](odi-toml.md)
-the config file and [custom-firmware.md](custom-firmware.md) the design.
+the config file, [monitoring.md](monitoring.md) SNMP, /metrics and syslog, and
+[custom-firmware.md](custom-firmware.md) the design.
 
 ## Commands
 
@@ -178,6 +179,8 @@ Defaults are TOML values, as in `odi.toml`.
 
 ### [snmp]
 
+Details: [monitoring.md, SNMP](monitoring.md#snmp).
+
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
 | `snmp.enable` | bool | `true`, `false` | `false` | live | SNMPv2c agent and traps in odi daemon (read-only; needs snmp.community) |
@@ -194,6 +197,8 @@ Defaults are TOML values, as in `odi.toml`.
 
 ### [log]
 
+Details: [monitoring.md, Syslog](monitoring.md#syslog).
+
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
 | `log.ring_kb` | integer | 4 to 64 | `16` | live | the log ring in RAM, KiB (4, 8, 16, 32 or 64); never written to flash |
@@ -204,6 +209,8 @@ Defaults are TOML values, as in `odi.toml`.
 
 ### [ntp]
 
+Details: [monitoring.md, Time](monitoring.md#time).
+
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
 | `ntp.servers` | list | 0 to 4 items of up to 80 bytes | `[]` | live | SNTP servers, host[:port], tried in turn; empty = no NTP |
@@ -211,6 +218,8 @@ Defaults are TOML values, as in `odi.toml`.
 | `ntp.step_ms` | integer | 1 to 3600000 | `128` | live | a larger offset steps the clock, a smaller one is slewed with adjtime |
 
 ### [metrics]
+
+Details: [monitoring.md, Prometheus metrics](monitoring.md#prometheus-metrics).
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|

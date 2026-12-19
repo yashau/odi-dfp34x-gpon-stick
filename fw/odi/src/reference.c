@@ -41,6 +41,24 @@ static void type_and_values(FILE *o, const struct key *k)
 	}
 }
 
+/* The docs/monitoring.md section a table's keys feed, or NULL. */
+static const char *monitoring_doc(const char *table)
+{
+	static const char *const map[][2] = {
+		{ "snmp", "[monitoring.md, SNMP](monitoring.md#snmp)" },
+		{ "metrics",
+		  "[monitoring.md, Prometheus metrics](monitoring.md#prometheus-metrics)" },
+		{ "log", "[monitoring.md, Syslog](monitoring.md#syslog)" },
+		{ "ntp", "[monitoring.md, Time](monitoring.md#time)" },
+	};
+	size_t k;
+
+	for (k = 0; k < sizeof(map) / sizeof(map[0]); k++)
+		if (!strcmp(table, map[k][0]))
+			return map[k][1];
+	return NULL;
+}
+
 int odi_reference(const char *usage, FILE *o)
 {
 	const char *p = usage, *nl;
@@ -53,7 +71,8 @@ int odi_reference(const char *usage, FILE *o)
 	      "     `sh tools/odi-reference.sh --write`. CI fails when this file is stale. -->\n\n"
 	      "Every command and config key of the stick's `odi`, straight from its source.\n"
 	      "[odi-cli.md](odi-cli.md) explains the commands, [odi-toml.md](odi-toml.md)\n"
-	      "the config file and [custom-firmware.md](custom-firmware.md) the design.\n\n"
+	      "the config file, [monitoring.md](monitoring.md) SNMP, /metrics and syslog, and\n"
+	      "[custom-firmware.md](custom-firmware.md) the design.\n\n"
 	      "## Commands\n\n```\n",
 	      o);
 	if (!strncmp(p, "usage:\n", 7))
@@ -89,11 +108,12 @@ int odi_reference(const char *usage, FILE *o)
 
 		if (strlen(table) != tl || strncmp(table, k->path, tl)) {
 			snprintf(table, sizeof(table), "%.*s", (int)tl, k->path);
-			fprintf(o,
-				"\n### [%s]\n\n"
-				"| Key | Type | Values | Default | Applies | Description |\n"
-				"|---|---|---|---|---|---|\n",
-				table);
+			fprintf(o, "\n### [%s]\n\n", table);
+			if (monitoring_doc(table))
+				fprintf(o, "Details: %s.\n\n", monitoring_doc(table));
+			fputs("| Key | Type | Values | Default | Applies | Description |\n"
+			      "|---|---|---|---|---|---|\n",
+			      o);
 		}
 		cfg_fmt(cfg_defaults(), i, 1, d, sizeof(d));
 		fprintf(o, "| `%s` | ", k->path);

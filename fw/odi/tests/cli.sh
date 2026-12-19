@@ -53,6 +53,15 @@ has '| `ssh.port` | integer | 1 to 65535 | `22` | reboot + confirm | dropbear po
 # shellcheck disable=SC2016 # literal backticks
 has '| `omci.sw_version` | list | 2 items of up to 14 bytes | ' "$T/ref.md"
 has '(secret) |$' "$T/ref.md"
+# the monitoring tables link docs/monitoring.md, right under their heading
+for t in snmp:snmp metrics:prometheus-metrics log:syslog ntp:time; do
+	if awk -v t="### [${t%%:*}]" -v a="(monitoring.md#${t#*:})." \
+		'$0 == t { getline; getline; found = index($0, a) > 0 } END { exit !found }' "$T/ref.md"; then
+		ok
+	else
+		bad "odi-reference: [${t%%:*}] does not link monitoring.md#${t#*:}"
+	fi
+done
 run 2 config keys --html
 
 # -- set / diff / apply: omci keys take effect at the next boot
