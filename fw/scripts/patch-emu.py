@@ -269,14 +269,23 @@ def load_ko_section(path, elfmod, secname, imports):
 # ---- the tests -----------------------------------------------------------
 
 def test_pf_rg_untag(path, elfmod):
-    """omci_MaintainVlanTable's VLAN write loop (0x6a4..0x7a0): what it
-    passes rtk_rg_cvlan_add for each VID, given member and untag masks and
-    the VLANs RG already has."""
-    PON, EXT = 2, 0x40
-    rg = {66: (0x3d, 0x08), 10: (0x05, 0x08)}       # vid: (member, untag) in RG
-    member = {66: 0x01, 10: 0x01, 200: 0x01}         # what the rules built
-    untag = {66: 0x01, 200: 0x01}
-    adds = []
+    """omci_MaintainVlanTable from its delete loop to its frees (0xa0..
+    0x7a0), run several times against a fake RG: per run, what each VID is
+    left with after the OLT's rule list changes.
+
+    The fake RG keeps RG's customer-VLAN flag as the SDK's RG core does
+    (rtk_rg_apollo_cvlan_add/_del/_get; the 2IY3's RG core is not in the
+    dumps, so this part is inferred): an add that creates a VLAN sets
+    addedAsCustomerVLAN, an add to an existing VLAN keeps its flag, a get
+    returns it (struct +24), a del refuses a VLAN without it and drops the
+    entry. pf_rg deletes every VLAN with the flag first (0xbc..0x148), so the
+    VLANs it created are rebuilt from a zeroed struct on every run."""
+    PON, EXT, LAN, CPU = 2, 0x40, 0x01, 0x08
+    SYSTEM = (4001,)                                 # an add here fails (VLAN_USED_BY_SYSTEM)
+    rg = {4009: [0x19, LAN | CPU, 0],                # RG's untagged LAN interface
+          300: [0x19, CPU, 0],                       # RG's tagged one (management.vlan)
+          4001: [0x08, CPU, 0]}
+    calls = {"del": [], "add": 0}
 
     def memset(m):
         m.u.mem_write(m.r("a0"), bytes([m.r("a1") & 0xff]) * m.r("a2"))
@@ -289,50 +298,105 @@ def test_pf_rg_untag(path, elfmod):
             return 0x10003      # any RG error
         m.wr32(a + 8, rg[vid][0])
         m.wr32(a + 12, rg[vid][1])
+        m.wr32(a + 24, rg[vid][2])
+        return 0
+
+    def cvlan_del(m):
+        vid = m.r("a0")
+        if vid not in rg or not rg[vid][2]:
+            return 0x10004
+        del rg[vid]
+        calls["del"].append(vid)
         return 0
 
     def cvlan_add(m):
         a = m.r("a0")
-        adds.append((m.rd32(a), m.rd32(a + 8), m.rd32(a + 12)))
+        vid = m.rd32(a)
+        calls["add"] += 1
+        if vid in SYSTEM:
+            return 0x10005
+        flag = rg[vid][2] if vid in rg else 1
+        rg[vid] = [m.rd32(a + 8), m.rd32(a + 12), flag]
         return 0
 
     imports = {"memset": memset, "rtk_rg_cvlan_get": cvlan_get, "rtk_rg_cvlan_add": cvlan_add,
+               "rtk_rg_cvlan_del": cvlan_del, "rtk_rg_portBasedCVlanId_get": lambda m: 1,
                "gDrvCtrl": 4}
     m, placed, _ = load_ko_section(path, elfmod, ".text.omci_MaintainVlanTable", imports)
     bss = next(a for i, a in placed.items() if elfmod_name(m.elf, i) == ".bss")
-    plat = bss + 12
+    plat = bss + 12             # gPlatformDb: the rule list's head at +0
     m.wr32(plat + 168, PON)
+    m.wr32(plat + 184, 0)       # allPortMin
+    m.wr32(plat + 188, 3)       # allPortMax
     m.wr32(plat + 204, EXT)
     m.wr32(plat + 284, 0)
-    mem = m.alloc(4 * 4096)
-    unt = m.alloc(4 * 4096)
-    for v, x in member.items():
-        m.wr32(mem + 4 * v, x)
-    for v, x in untag.items():
-        m.wr32(unt + 4 * v, x)
-    regs = {"v0": 1, "s1": unt, "s2": mem, "fp": 0}
-    m.call(KO_TEXT + 0x6a4, [], until=KO_TEXT + 0x7a0, regs=regs)
-    got = {"s%d" % i: m.r("s%d" % i) for i in range(8)}
-    vids = [a[0] for a in adds]
-    check(vids == [v for v in range(4095) if v not in (4002, 4008)],
-          "rtk_rg_cvlan_add not called once per VID 0..4094 but 4002 and 4008")
-    want = {}
-    for v in vids:
-        if v in rg:
-            mm, uu = rg[v][0] | member.get(v, 0) | 1 << PON, rg[v][1]
-        else:
-            mm, uu = EXT | member.get(v, 0) | 1 << PON, 0
-        want[v] = (mm, uu | untag.get(v, 0))
-    for v, mm, uu in adds:
-        check(mm == want[v][0], "VID %d: member 0x%x, want 0x%x" % (v, mm, want[v][0]))
-    for v, mm, uu in adds:
-        check(uu == want[v][1], "VID %d: untag 0x%x, want 0x%x (RG's 0x%x | the rules' 0x%x)" %
-              (v, uu, want[v][1], rg.get(v, (0, 0))[1], untag.get(v, 0)))
-    check(got["s0"] == 4095 and got["s1"] == unt and got["s2"] == mem and
-          got["s5"] == mem + 4 * 4095, "the loop's registers differ at its end: %s" % got)
-    return "VID 66 untag 0x%x (RG 0x08 | LAN 0x01), VID 10 0x%x, VID 200 0x%x, %d VIDs" % (
-        dict((a[0], a[2]) for a in adds)[66], dict((a[0], a[2]) for a in adds)[10],
-        dict((a[0], a[2]) for a in adds)[200], len(adds))
+
+    def rule(cfilter, cact, cvid, fvid):
+        # l2_service_t: filter mode +44 (5: extended VLAN), C filter mode
+        # +76 (4: untagged, 8: VID), filter C VID +64, C action +108 (1:
+        # add), its VID +124, the UNI mask +172, the list node +176
+        e = m.alloc(256)
+        for o, v in ((44, 5), (76, cfilter), (64, fvid), (108, cact), (124, cvid), (172, LAN)):
+            m.wr32(e + o, v)
+        return e
+
+    def run(rules, adds=4093):
+        prev = plat
+        m.wr32(plat, plat)
+        for e in rules:
+            m.wr32(prev if prev == plat else prev + 176, e + 176)
+            prev = e
+        m.wr32(prev if prev == plat else prev + 176, plat)
+        del calls["del"][:]
+        calls["add"] = 0
+        mem, unt = m.alloc(4 * 4096), m.alloc(4 * 4096)
+        m.call(KO_TEXT + 0xa0, [], until=KO_TEXT + 0x7a0,
+               regs={"s0": 0, "s1": unt, "s2": mem, "v0": 1, "fp": 0})
+        check(m.r("s1") == unt and m.r("s2") == mem, "the arrays' registers differ at the end")
+        # once per VID 0..4094 but 4002 and 4008; none with no rules
+        check(calls["add"] == adds, "rtk_rg_cvlan_add called %d times, want %d" % (calls["add"], adds))
+
+    def want(step, vid, member, untag):
+        check(vid in rg, "%s: VID %d is gone" % (step, vid))
+        got = tuple(rg[vid][:2])
+        check(got == (member, untag), "%s: VID %d member 0x%x untag 0x%x, want 0x%x 0x%x" % (
+            (step, vid) + got + (member, untag)))
+
+    add66 = rule(4, 1, 66, 0)           # untagged in, add C-VID 66
+    add300 = rule(4, 1, 300, 0)         # untagged in, add C-VID 300 (RG's VLAN)
+    f10 = rule(8, 0, 0, 10)             # C-VID 10 in, kept
+    f66 = rule(8, 0, 0, 66)             # C-VID 66 in, kept: 66 now tagged
+    out = []
+
+    run([add66, f10, add300])
+    want("rules added", 66, EXT | LAN | 1 << PON, LAN)
+    want("rules added", 10, EXT | LAN | 1 << PON, 0)
+    want("rules added", 4009, 0x19 | 1 << PON, LAN | CPU)
+    want("rules added", 300, 0x19 | 1 << PON, LAN | CPU)
+    want("rules added", 200, EXT | 1 << PON, 0)
+    out.append("added: 66 untag 0x%x" % rg[66][1])
+
+    run([f10])
+    check(66 in calls["del"] and 10 in calls["del"] and 4009 not in calls["del"],
+          "the run did not delete pf_rg's VLANs (66, 10) alone")
+    want("rule 66 removed", 66, EXT | 1 << PON, 0)
+    want("rule 66 removed", 4009, 0x19 | 1 << PON, LAN | CPU)
+    # RG's own VLAN is never deleted: a LAN bit the OR put there stays
+    # until reboot (docs/custom-firmware.md, The untag sets)
+    want("rule 66 removed", 300, 0x19 | 1 << PON, LAN | CPU)
+    out.append("removed: 0x%x" % rg[66][1])
+
+    run([add66, f10])
+    want("rule 66 back", 66, EXT | LAN | 1 << PON, LAN)
+    run([f10, f66])
+    want("66 tagged", 66, EXT | LAN | 1 << PON, 0)
+    out.append("back: 0x%x, tagged: 0x%x" % (LAN, rg[66][1]))
+
+    run([], adds=0)
+    check(66 not in rg and 10 not in rg and 4009 in rg and 300 in rg,
+          "no rules: pf_rg's VLANs are not all deleted, or RG's are")
+    out.append("no rules: pf_rg's VLANs deleted, 4009 0x%x" % rg[4009][1])
+    return ", ".join(out)
 
 
 def elfmod_name(elf, i):

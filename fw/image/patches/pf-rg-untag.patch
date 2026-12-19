@@ -20,6 +20,14 @@
 # rtk_rg_cvlan_add replaces the whole VLAN entry with the struct's masks.
 # The 2C3's pf_rtk writes both masks (rtk_vlan_port_set).
 #
+# Nothing goes stale in the VLANs pf_rg makes: each run starts with a loop
+# (0xbc..0x148) that gets every VID and rtk_rg_cvlan_del's those whose
+# addedAsCustomerVLAN (struct +24, sp+48) is set, which RG sets when
+# rtk_rg_cvlan_add creates a VLAN (SDK RG core; the 2IY3's is not in the
+# dumps). The write loop then finds no VLAN and starts from the zeroed
+# struct: untag = untag[vid] alone. Only RG's own VLANs (LAN interfaces)
+# keep an OR'd bit after the OLT drops the rule.
+#
 # In the loop (section offsets), stock:
 #   740 00561004  sllv  v0,s6,v0           1 << PON port
 #   744 00621825  or    v1,v1,v0           member |= PON

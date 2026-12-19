@@ -952,12 +952,17 @@ returned; the members are unchanged, and a VID no such rule names keeps RG's
 mask exactly, the CPU port included. When one VID has both a rule that tags
 untagged frames and one that passes tagged frames, the rule loop leaves the
 last one's verdict (the first sets the UNI's bit, the second clears it), so
-the result depends on the rules' order, as it does on the 2C3. Bits are only
-ever added to RG's mask: a LAN port made untagged in a VLAN stays so until
-the stick reboots (the loop never clears one), even if the OLT later drops
-the rule. `odi init` mounts it over `/lib/modules/pf_rg.ko` before
-the `insmod`, in every mode; in safe mode the stock module loads. `odi show
-status`: `pf_rg       untag-write patch loaded`.
+the result depends on the rules' order, as it does on the 2C3. Each run
+first deletes every VLAN RG marks as made by its VLAN calls
+(`addedAsCustomerVLAN`), so the VLANs `pf_rg` created are rebuilt from the
+current rules: when the OLT drops or changes a rule, the LAN port's bit
+goes with it. RG's own VLANs (the LAN interfaces': 4009,
+`management.vlan`) are kept, and the patch only adds to their mask: if an
+OLT rule ever tags untagged frames with one of those VIDs, the LAN port
+stays untagged there until the stick reboots. `odi init` mounts it over
+`/lib/modules/pf_rg.ko` before the `insmod`, in every mode; in safe mode
+the stock module loads. `odi show status`: `pf_rg       untag-write patch
+loaded`.
 
 **What the OLT expects.** In O5 `odi daemon` reads `/proc/omci/l2` (pf_rg
 prints the rules into the kernel log) and keeps the upstream rules for the
