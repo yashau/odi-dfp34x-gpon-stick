@@ -82,7 +82,7 @@ there is no test OLT. So:
 
   ```sh
   mkdir -p ~/first-flash/backup && cd ~/first-flash
-  export STICK=10.0.2.1 REPO=~/odi-dfp34x-gpon-stick
+  export STICK=10.0.2.1 REPO=~/ymod-dfp34x
   ```
 
 ## 1. Look

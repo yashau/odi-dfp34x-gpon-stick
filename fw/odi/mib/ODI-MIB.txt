@@ -11,10 +11,10 @@ IMPORTS
         FROM SNMPv2-CONF;
 
 odiMIB MODULE-IDENTITY
-    LAST-UPDATED "202612181200Z"
-    ORGANIZATION "odi-dfp34x-gpon-stick"
+    LAST-UPDATED "202612190000Z"
+    ORGANIZATION "ymod-dfp34x"
     CONTACT-INFO
-        "https://github.com/yashau/odi-dfp34x-gpon-stick"
+        "https://github.com/yashau/ymod-dfp34x"
     DESCRIPTION
         "Status of a DFP-34X-2IY3 GPON ONU stick running the odi
         firmware: the GPON state and alarms, the optics (DOM), and odi
@@ -30,6 +30,10 @@ odiMIB MODULE-IDENTITY
         Values read through the Realtek RTDRV interface are unverified
         until checked on a stick (docs/custom-firmware.md, Testing on a
         stick)."
+    REVISION "202612190000Z"
+    DESCRIPTION
+        "Project repository renamed ymod-dfp34x (ORGANIZATION,
+        CONTACT-INFO); no object changes."
     REVISION "202612181200Z"
     DESCRIPTION
         "odiFirmwareVersion renamed odiStockBase (same OID): odi is
