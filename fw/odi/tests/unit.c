@@ -390,6 +390,19 @@ static void test_cfg(void)
 	CHECK(cfg_set_args(&c2, K("switch.storm_control.ports"), 2, two, err, sizeof(err)) == 0);
 	CHECK_STR(cfg_list_item(&c2, K("switch.storm_control.ports"), 1), "pon");
 	CHECK(set1(&c2, "switch.storm_control.ports", "cpu", err, sizeof(err)) != 0);
+	/* PLOAM: 20 hex digits, or up to 10 characters; nothing between */
+	CHECK(set1(&c2, "identity.ploam_password", "0123456789abcdefABCD", err, sizeof(err)) == 0);
+	CHECK(set1(&c2, "identity.ploam_password", "dummypass1", err, sizeof(err)) == 0);
+	CHECK(set1(&c2, "identity.ploam_password", "dummypass12", err, sizeof(err)) != 0);
+	CHECK(strstr(err, "20 hex digits") != NULL);
+	CHECK(set1(&c2, "identity.ploam_password", "0123456789abcdefABCX", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "identity.ploam_password", "0123456789abcdefABCD0", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "identity.ploam_password", "dummy pw", err, sizeof(err)) != 0);
+	/* omci_app -f always takes a decimal mask */
+	CHECK(set1(&c2, "omci.log_mask", "", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "omci.log_mask", "0xff", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "omci.log_mask", "4294967296", err, sizeof(err)) != 0);
+	CHECK(set1(&c2, "omci.log_mask", "4294967295", err, sizeof(err)) == 0);
 	CHECK(set1(&c2, "identity.ploam_password", "secret123", err, sizeof(err)) == 0);
 	cfg_fmt(&c2, K("identity.ploam_password"), 0, v, sizeof(v));
 	CHECK_STR(v, "(set, hidden)");
@@ -520,7 +533,7 @@ static void test_argv(void)
 	set1(&c1, "identity.loid", "user", err, sizeof(err));
 	set1(&c1, "identity.loid_password", "lpw", err, sizeof(err));
 	set1(&c1, "omci.log", "both", err, sizeof(err));
-	set1(&c1, "omci.log_mask", "0xff", err, sizeof(err));
+	CHECK(set1(&c1, "omci.log_mask", "255", err, sizeof(err)) == 0);
 	set1(&c1, "omci.debug", "warn", err, sizeof(err));
 	set1(&c1, "omci.veip_slot", "3", err, sizeof(err));
 	set1(&c1, "omci.mac_filter_mc", "true", err, sizeof(err));
@@ -529,10 +542,33 @@ static void test_argv(void)
 	set1(&c1, "vlan.priority", "5", err, sizeof(err));
 	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
 	CHECK_STR(joined(&a),
-		  "/bin/omci_app -s ABCD12345678 -f both 0xff -m disable -d warn -t bridge "
-		  "-p pw -l user -w lpw -cb 136 -cr 0 -cmc 0 -cme 36928 "
+		  "/bin/omci_app -s ABCD12345678 -f both 255 -m disable -d warn -t bridge "
+		  "-p 70770000000000000000 -l user -w lpw -cb 136 -cr 0 -cmc 0 -cme 36928 "
 		  "-iot_vt 1 -iot_vm 1 -iot_vid 100 -iot_pri 5 -slot_veip 3 "
 		  "-voice_vendor 0 -pon_mac_filter_mc 1");
+	/* omci_app hex-decodes -p: 20 hex digits as they are, a shorter
+	 * password hex-encoded and 00-padded, as boa's ASCII format */
+	set1(&c1, "identity.ploam_password", "0123456789abcdefABCD", err, sizeof(err));
+	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
+	CHECK(strstr(joined(&a), " -p 0123456789abcdefABCD -l ") != NULL);
+	set1(&c1, "identity.ploam_password", "dummypass1", err, sizeof(err));
+	CHECK(omci_build_argv(&c1, &a, err, sizeof(err)) == 0);
+	CHECK(strstr(joined(&a), " -p 64756d6d797061737331 -l ") != NULL);
+	{
+		char hx[OMCI_PLOAM_HEX + 1];
+
+		CHECK(omci_ploam_from_stock("", hx) == 0 && !strcmp(hx, ""));
+		CHECK(omci_ploam_from_stock("0a1b", hx) == 0);
+		CHECK_STR(hx, "0a1b0000000000000000");
+		CHECK(omci_ploam_from_stock("0a1", hx) == 0); /* odd digit ignored */
+		CHECK_STR(hx, "0a000000000000000000");
+		CHECK(omci_ploam_from_stock("0123456789abcdefABCD", hx) == 0);
+		CHECK_STR(hx, "0123456789abcdefABCD");
+		CHECK(omci_ploam_from_stock("0123456789abcdefABCD012", hx) == 0); /* 11 bytes */
+		CHECK_STR(hx, "0123456789abcdefABCD");
+		CHECK(omci_ploam_from_stock("0123456789abcdefABCD0123", hx) != 0); /* 12 */
+		CHECK(omci_ploam_from_stock("plm", hx) != 0);
+	}
 
 	/* manual transparent (-iot_vm 0) is not offered */
 	CHECK(set1(&c1, "vlan.mode", "transparent", err, sizeof(err)) != 0);
@@ -1313,7 +1349,7 @@ static void test_apply_storm(void)
 	CHECK(apply_storm(&c1, &h->rt, null) != 0);
 	CHECK(fake.nsets == 1);
 
-	/* max frame on lan and pon */
+	/* max frame: the PON profile and the shared one */
 	fake_reset();
 	cfg_init(&c1);
 	set1(&c1, "switch.max_frame", "2000", err, sizeof(err));
@@ -1707,7 +1743,7 @@ static void test_import(void)
 	    "/>\n"
 	    "</Dir>\n"
 	    "<Dir Name=\"MIB_TABLE\">\n"
-	    "\t<Value Name=\"GPON_PLOAM_PASSWD\" Value=\"plm\"/>\n"
+	    "\t<Value Name=\"GPON_PLOAM_PASSWD\" Value=\"0a1b\"/>\n"
 	    "\t<Value Name=\"LOID\" Value=\"new\"/>\n"
 	    "\t<Value Name=\"LOID_PASSWD\" Value=\"npw\"/>\n"
 	    "\t<Value Name=\"LOID_OLD\" Value=\"old\"/>\n"
@@ -1748,7 +1784,8 @@ static void test_import(void)
 	CHECK_STR(w, "");
 	CHECK(n == 18);
 	CHECK_STR(cfg_str(&c1, K("identity.gpon_sn")), "ABCD12345678");
-	CHECK_STR(cfg_str(&c1, K("identity.ploam_password")), "plm");
+	/* hex whatever boa's format: odi's 20-digit form */
+	CHECK_STR(cfg_str(&c1, K("identity.ploam_password")), "0a1b0000000000000000");
 	/* runomci.sh: LOID_OLD wins when it differs */
 	CHECK_STR(cfg_str(&c1, K("identity.loid")), "old");
 	CHECK_STR(cfg_str(&c1, K("identity.loid_password")), "opw");
@@ -1821,6 +1858,13 @@ static void test_import(void)
 	w = import_warn(&x, &c1, &n);
 	CHECK(strstr(w, "identity.ploam_password not imported (stock GPON_PLOAM_PASSWD=***)") != NULL);
 	CHECK(strstr(w, "bad pass") == NULL);
+	/* not hex: omci_app would decode garbage, so not imported */
+	snprintf(x.v[X_PLOAM], sizeof(x.v[X_PLOAM]), "%s", "plm");
+	cfg_init(&c1);
+	w = import_warn(&x, &c1, &n);
+	CHECK(strstr(w, "identity.ploam_password not imported (stock GPON_PLOAM_PASSWD=***)") != NULL);
+	CHECK(strstr(w, "plm") == NULL);
+	CHECK_STR(cfg_str(&c1, K("identity.ploam_password")), "");
 
 	/* manual transparent: not offered, stays auto; LOID chains */
 	CHECK(xml_feed(&x,
@@ -2646,6 +2690,39 @@ static void test_mgmt_trap(void)
 			fclose(po);
 			p1 = pb ? strstr(pb, "value index=2147483647 as a LAN interface") : NULL;
 			CHECK(p1 != NULL && !strstr(p1 + 1, "value index="));
+			free(pb);
+		}
+	}
+	/* a WAN interface (is_wan @0x20) is named as one, not decoded as
+	 * a LAN interface */
+	fake_reset();
+	fake.wan_intf = 1;
+	{
+		struct hw_ro ro = hw_readonly(h);
+		char *pb = NULL;
+		size_t pn = 0;
+		FILE *po = open_memstream(&pb, &pn);
+
+		CHECK(po != NULL);
+		if (po) {
+			probe_bridge(&ro, po);
+			fclose(po);
+			CHECK(pb && strstr(pb, "\nrg-intf 0 vlan=4009 ") != NULL);
+			CHECK(pb &&
+			      strstr(pb, "\nrg-intf 1 wan type=bridge mac=00:e0:4c:86:70:02\n"));
+			CHECK(pb && !strstr(pb, "\nrg-intf 1 vlan="));
+			free(pb);
+		}
+		pb = NULL;
+		pn = 0;
+		po = open_memstream(&pb, &pn);
+		CHECK(po != NULL);
+		if (po) {
+			(void)probe_run(&ro, 0, po);
+			fclose(po);
+			CHECK(pb && strstr(pb, "value index=1 is a WAN interface (is_wan @0x20): "
+					       "wan_type=3 (bridge) mac=00:e0:4c:86:70:02"));
+			CHECK(pb && !strstr(pb, "value index=1 as a LAN interface"));
 			free(pb);
 		}
 	}

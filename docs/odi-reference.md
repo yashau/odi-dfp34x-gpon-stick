@@ -60,7 +60,7 @@ Defaults are TOML values, as in `odi.toml`.
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
 | `identity.gpon_sn` | string | up to 12 bytes | `""` | reboot | GPON serial (GPON_SN), omci_app -s |
-| `identity.ploam_password` | string | up to 36 bytes | `""` | reboot | PLOAM password (GPON_PLOAM_PASSWD), omci_app -p (secret) |
+| `identity.ploam_password` | string | up to 20 bytes | `""` | reboot | PLOAM password (GPON_PLOAM_PASSWD), omci_app -p: 20 hex digits, or up to 10 characters (sent hex-encoded, zero-padded) (secret) |
 | `identity.loid` | string | up to 24 bytes | `""` | reboot | LOID, omci_app -l |
 | `identity.loid_password` | string | up to 12 bytes | `""` | reboot | LOID password, omci_app -w (secret) |
 | `identity.vendor_id` | string | up to 4 bytes | `""` | reboot | PON_VENDOR_ID; empty = the first 4 characters of gpon_sn |
@@ -83,7 +83,7 @@ Defaults are TOML values, as in `odi.toml`.
 | `omci.veip_slot` | integer | 0 to 255 | `255` | reboot | omci_app -slot_veip (OMCI_VEIP_SLOT_ID, stock default 255) |
 | `omci.mac_filter_mc` | bool | `true`, `false` | `false` | reboot | omci_app -pon_mac_filter_mc |
 | `omci.log` | enum | `off`, `raw`, `parsed`, `both`, `time`, `console` | `"off"` | reboot | omci_app -f |
-| `omci.log_mask` | string | up to 10 bytes | `"0"` | reboot | omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted |
+| `omci.log_mask` | string | up to 10 bytes | `"0"` | reboot | omci_app -f mask (OMCI_LOGFILE_MASK), decimal; 0 = omci_app's default (0x8150) |
 | `omci.debug` | enum | `off`, `err`, `warn`, `info`, `dbg` | `"err"` | reboot | omci_app -d (stock OMCI_DBGLVL 0 = err) |
 | `omci.wan_qos_queues` | integer | 1 to 8 | `1` | reboot | OMCI_WAN_QOS_QUEUE_NUM: queues per T-CONT (stock default 1) |
 | `omci.port_remapping` | string | up to 11 bytes | `"00,01,00,00"` | reboot | PORT_REMAPPING: UNI port remapping, four hex bytes (stock default) |
@@ -150,7 +150,7 @@ Defaults are TOML values, as in `odi.toml`.
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
 | `switch.enforce_storm_control` | bool | `true`, `false` | `false` | live | re-assert storm control when OMCI changes it |
-| `switch.max_frame` | integer | 1518 to 16383 | `1536` | live | max frame length on the LAN and PON ports |
+| `switch.max_frame` | integer | 1518 to 16383 | `1536` | live | max frame length: the PON port's, and the one LAN, port 1 and CPU share |
 | `switch.aging` | integer | 0 to 1000000 | `0` | live | MAC table ageing time in seconds; 0 = the chip's own |
 | `switch.learning_limit` | integer | 0 to 2048 | `0` | live + confirm | most MACs learned on the LAN port; 0 = unlimited |
 | `switch.learning_limit_action` | enum | `forward`, `drop`, `trap` | `"drop"` | live + confirm | frames from a new MAC once the limit is reached: forward unlearned, drop, trap to CPU |

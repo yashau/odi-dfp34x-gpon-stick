@@ -111,7 +111,7 @@ What runs afterwards and what each one is for:
 | `omci_app` | OMCI stack; builds the data path from the OLT's provisioning | yes |
 | `configd` | settings store for everything linked to `libmib` | no, see [mib store](#the-vendor-mib-store-bypassed) |
 | `pondetect` | every 2 s reads the PON link state; resets the SerDes CDR while there is signal without sync; with detection on, rewrites `PON_MODE` and reboots on a GPON/EPON mismatch | the CDR reset only; `odi` takes it over |
-| `sfpapp` | registers a packet-redirect hook so the host side can set the LOID or run `flash default cs` in-band; spawns `omcicli get loidauth \| sed`, which was seen hung on a live stick | no, and it's a remote factory-reset hook |
+| `sfpapp` | registers a packet-redirect hook so the host side can set the LOID, run `flash default cs` or read the LOID auth status in-band; for the last it spawns `omcicli get loidauth \| sed`, which was seen hung on a live stick | no, and it's a remote factory-reset hook |
 | `systemd` | Realtek netlink listener: WAN IP changes, OMCI "configuration complete" events, PPPoE offload into RG | no (router mode) |
 | `boa`, `udhcpd`, `dnsmasq`, `spppd`, `inetd`/`telnetd` | web UI, DHCP, DNS, PPP, telnet | no |
 | kernel threads `watchdog`, `sfp_main`, `led_swBlink`, `RG_CB_WQ` | watchdog kick, SFP DDM emulation, LEDs, RG callbacks | kept, kernel |
@@ -205,7 +205,7 @@ Enumerations read from `diag`'s parser:
   `ifOutUcastPkts`, `ifOutMulticastPkts`, `ifOutBroadcastPkts`,
   `dot1dPortDelayExceedDiscards`, `dot1dTpPortInDiscards`, … in the order of
   `diag`'s `diagStr_mibName` table. The chip keeps 46 of them: librtk's
-  `dal_rtl9602c_stat_port_get` answers `RT_ERR_FAILED` for indices 4, 10,
+  `dal_rtl9602c_stat_port_get` answers 1, `RT_ERR_INPUT`, for indices 4, 10,
   12, 15–17, 23, 27–31, 36–42, 54–56 and 58 (no `ifInDiscards`, FCS,
   too-long, undersize or oversize counters). `odi show counters` lists only
   the rest; its short list shows `dot1dTpPortInDiscards`,
@@ -412,7 +412,8 @@ stock bank still boots with its own settings.
 
 | Stock value | Config key | Rule |
 |---|---|---|
-| `GPON_SN`, `GPON_PLOAM_PASSWD`, `PON_VENDOR_ID`, `HW_SERIAL_NO`, `GPON_ONU_MODEL`, `HW_HWVER` | `identity.*` | as is |
+| `GPON_SN`, `PON_VENDOR_ID`, `HW_SERIAL_NO`, `GPON_ONU_MODEL`, `HW_HWVER` | `identity.*` | as is |
+| `GPON_PLOAM_PASSWD` | `identity.ploam_password` | hex in both of boa's formats (ASCII is stored `%02x` × 10); imported as the 10 bytes `omci_app` makes of it, in 20 hex digits (a shorter value zero-padded). A value `omci_app` would misread (not hex, more than 23 characters) is reported and not imported |
 | `LOID`, `LOID_PASSWD`, `LOID_OLD`, `LOID_PASSWD_OLD` | `identity.loid`, `loid_password` | `runomci.sh`: the `_OLD` pair wins when it differs |
 | `ELAN_MAC_ADDR`, `MAC_KEY` | `identity.mac`, `mac_key` | only as a pair (a MAC without its key stays `auto`) |
 | `OMCI_OLT_MODE` | `omci.olt_mode` | 0–3; `OMCI_SW_VER1/2` and `OMCC_VER` only for modes 1–3 (generic takes them from U-Boot) |
@@ -487,13 +488,21 @@ In order:
    for `auto` that is 0, what stock `runlansds.sh` writes on the 2IY3 (its
    `LAN_SDS_MODE`), before `boa`'s search takes over (`odi daemon`). Then
    write 1 to `/proc/lan_sds/sfp_app`, as stock `runlansds.sh` does next;
-   don't start `sfpapp` (in-band LOID and factory-reset commands only).
-   The kernel then redirects host commands to user app 5, which is `sfpapp`
-   (libpr `ptk_redirect_userApp_reg(sock, 5, 1600)` on a NETLINK protocol 2
-   socket; commands 1 set LOID, 2 `flash default cs`, 3 LOID auth status),
-   and with no one registered says `send to user app (5) fail (-1)` every
-   1.2 s. `odi daemon` registers as app 5 the same way and drops what
-   comes; `odi show status`'s `sfp app` line counts it.
+   don't start `sfpapp`. The kernel then redirects host commands to user
+   app 5, which is `sfpapp` (libpr `ptk_redirect_userApp_reg(sock, 5,
+   1600)` on a NETLINK protocol 2 socket), and with no one registered says
+   `send to user app (5) fail (-1)` every 1.2 s. The command is the
+   payload's first byte (libpr's receive strips only the 16-byte netlink
+   header): 1 sets the LOID and its password from the next 24 and 12
+   bytes (`flash set LOID`, `flash set LOID_PASSWD`, `omcicli set loid`);
+   2 runs `flash default cs`; 3 asks the LOID auth status, which `sfpapp`
+   answers with one byte to user app 7 (`ptk_redirect_userApp_sendPkt(sock,
+   7, 0, 1, &status)`): the first digit `omcicli get loidauth` prints, the
+   ONT-G credentials status the OLT set. `odi daemon` registers as app 5
+   the same way and drops all three: the LOID is `identity.loid`, a reset
+   is `odi`'s own, and `odi` holds no LOID auth status, so a host that
+   asks gets no answer. `odi show status`'s `sfp app` line counts them
+   and shows the last command byte.
 7. **Banks.** `odi` writes no U-Boot variable at boot. Stock `chk_swver.sh`
    sets `sw_version0/1` to `/etc/version` when both are `0`; `odi`'s `flash`
    shim answers stock 2IY3's version, `V1.1.4-250620`, a constant in `odi`,
@@ -608,8 +617,8 @@ Weight 400 unless noted.
 | I4 | LAN, PON | IPv4 UDP with the source-port bit set and 67–68 in the destination range (so source port 0..0) | priority 7 | yes, as stock has it |
 | I5, I6 | LAN, PON | IPv6 (0x86dd, no ethertype mask, weight 400) UDP 547→546, 546→547 (DHCPv6) | share meter 14, after `rtk_rg_shareMeter_set(14, 80, 1)` | yes, with the meter |
 | I7, I8 | LAN, PON | the same | priority 7 | yes |
-| I9 | PON | IPv6 to ff02::1:ff00:0/104 (solicited-node) | priority 7 | yes |
-| I10 | PON | IPv6 to ff02::1 | priority 7 | yes |
+| I9 | PON | ICMPv6 to ff02::1:ff00:0/104 (solicited-node) | priority 7 | yes |
+| I10 | PON | ICMPv6 to ff02::1 | priority 7 | yes |
 | I11 | LAN, PON | PPPoE discovery (0x8863) | priority 7 | yes |
 | I12 | LAN, PON | PPPoE session (0x8864), not IPv4, not IPv6 | priority 7 | yes |
 | I13 | LAN | IPv4 TCP to `LAN_IP_ADDR` port 80 (the web UI) | priority 7 | no: `odi` runs no web server |
@@ -1264,7 +1273,7 @@ calls above. v1 = exposed in the first release.
 | Knob | Stock key / path | Maps to | Apply | v1 |
 |---|---|---|---|---|
 | `identity.gpon_sn` | `GPON_SN` | `omci_app -s`, `flash get` | reboot | yes |
-| `identity.ploam_password` | `GPON_PLOAM_PASSWD` | `-p` | reboot | yes |
+| `identity.ploam_password` | `GPON_PLOAM_PASSWD` | `-p`, always 20 hex digits (`omci_app` hex-decodes it) | reboot | yes |
 | `identity.loid`, `loid_password` | `LOID`, `LOID_PASSWD` | `-l`, `-w` | reboot | yes |
 | `identity.vendor_id` | `PON_VENDOR_ID` | `flash get` | reboot | yes |
 | `identity.hw_serial` | `HW_SERIAL_NO` | `flash get` (hsq plugin) | reboot | yes |
@@ -1298,7 +1307,7 @@ calls above. v1 = exposed in the first release.
 | `ntp.servers`, `interval`, `step_ms` | `NTP_*` (stock never ran it on this image) | `odi daemon` | live | yes |
 | `switch.storm_control` | (`Init_rg_api` defaults) | shared meter, `stormControlEnable`, per-port calls | live | yes |
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
-| `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` | live | yes |
+| `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` on port 0 (the length every non-PON port shares) and port 2 (the PON's) | live | yes |
 | — (fixed) | (`startup`: ip-mcast lookup-miss flood-in-vlan) | `odi init`, `rtk_l2_portLookupMissAction_set` on ports 2 and 0 | boot | fixed |
 | `switch.aging` | (`BR_AGEING_TIME` is `br0`'s, not the switch's) | `rtk_l2_aging_set` | live | yes |
 | `switch.learning_limit`, `learning_limit_action` | — | `rtk_l2_portLimitLearningCnt(Action)_set` on port 0 | live + confirm | yes |
@@ -1581,9 +1590,10 @@ a Prometheus server in `fw/odi/tests/metrics-interop.sh`.
 The host reads the stick's diagnostics (SFF-8472 A2h: temperature, voltage,
 bias, TX and RX power) over the SFP I²C bus. The kernel keeps them fresh:
 the stock image runs no userland program that writes them. `sfpapp` (4 KB)
-only registers a packet redirect for setting the LOID and `flash default
-cs` in-band (its strings are the `flash set LOID`, `omcicli` and `flash
-default` commands and nothing about DDM); the only scripted access to
+only registers a packet redirect for the host's in-band LOID set, `flash
+default cs` and LOID auth status query (its strings are the `flash set
+LOID`, `omcicli set loid`, `omcicli get loidauth` and `flash default`
+commands and nothing about DDM); the only scripted access to
 `/proc/lan_sds` is `runlansds.sh` writing `lan_sds_cfg` and `sfp_app`;
 `europa_drv.ko`, the one module with "Update DDMI A2" code, drives a laser
 chip the 2IY3 doesn't load. What is left is the `sfp_main` kernel thread
@@ -1933,7 +1943,7 @@ what `odi` decodes.
 | `stormControlEnable_get` | `diag storm-control get broadcast` and the other types | each type's enable bit matches |
 | `stormControlPortEnable_get`, `MeterIdx_get` | `diag storm-control get <type> port 0` | same enable state and meter index |
 | `rg_initParam_get` | — (run `odi probe` on both banks) | on stock and on `odi`: `igmp_snooping=1 mac_based_tag=1 wan_gpon_mode=1 ivl_multicast=0`, `fwd_vlan cpu=4001 cpu_svlan=4002 proto_block=4000 bind_internet=4005 bind_other=4012`, and no other nonzero word in `raw` |
-| `rg_intfInfo_find` | — (run `odi probe` on both banks) | on stock, index 0 is `ip_version=2`, the `ELAN_MAC_ADDR`, `LAN_IP_ADDR`/`LAN_SUBNET`, `ports=0x19 untagged=0x9 vlan=4009 pri=-1 mtu=1500`; on `odi` with the same address the same, except the IPv6 words at @0x38..@0x48 of `raw` (0 on `odi`). With `management.vlan` or `extra_addresses`, one block per address as in [RG init](#rg-init-and-the-lan-interface) |
+| `rg_intfInfo_find` | — (run `odi probe` on both banks) | on stock, index 0 is `ip_version=2`, the `ELAN_MAC_ADDR`, `LAN_IP_ADDR`/`LAN_SUBNET`, `ports=0x19 untagged=0x9 vlan=4009 pri=-1 mtu=1500`; on `odi` with the same address the same, except the IPv6 words at @0x38..@0x48 of `raw` (0 on `odi`). With `management.vlan` or `extra_addresses`, one block per address as in [RG init](#rg-init-and-the-lan-interface). A WAN interface (`is_wan` @0x20 set; stock with a WAN connection) shows as `is a WAN interface` with its type and MAC, not as a LAN one |
 | U-Boot environment | `nv getenv sw_active`; `nv getenv sw_commit` | the same two values `odi` printed |
 
 **What a mismatch means.** Write down the block, its `raw` line and `diag`'s

@@ -24,6 +24,24 @@ struct omci_argv {
 /* 0, or -1 with err set (e.g. no GPON serial). */
 int omci_build_argv(const struct cfg *c, struct omci_argv *a, char *err, size_t cap);
 
+/* -p for identity.ploam_password (validated, non-empty): omci_app
+ * hex-decodes -p whatever it holds (toupper, '0'..'9', 'A'..'F', no
+ * check; omci_app 405870) and keeps its first 10 bytes (4060e4..
+ * 406194). 20 hex digits go as they are; a shorter password is
+ * hex-encoded and padded with 00 to 10 bytes, as stock boa stores its
+ * ASCII format (boa 41c330..41c41c: the bytes into a zeroed 10-byte
+ * buffer, then "%02x" x 10). out: 21 bytes. */
+void omci_ploam_hex(const char *pw, char *out);
+
+/* A stock GPON_PLOAM_PASSWD as identity.ploam_password: what omci_app
+ * makes of it as -p (runomci.sh passes it as is), in 20 hex digits.
+ * strlen/2 bytes decoded into omci_app's 11-byte buffer, the first 10
+ * kept, the rest 0; an odd last digit is ignored. "" stays "". -1 for a
+ * value omci_app would misread: a non-hex character (it decodes it
+ * anyway) or more than 23 characters (strlen/2 past the buffer). out:
+ * 21 bytes. */
+int omci_ploam_from_stock(const char *v, char *out);
+
 /* What `flash get OMCI_SW_VER1/2` and `OMCC_VER` answer: omci.olt_mode
  * turned into versions the way stock libmib checkOMCImib() does it.
  *
