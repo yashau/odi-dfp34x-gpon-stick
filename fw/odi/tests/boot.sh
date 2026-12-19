@@ -1306,6 +1306,37 @@ has 'odi config confirm' "$T/out"
 has '10.1.1.1' "$T/run/applied.toml"
 run 0 config rollback
 
+# -- an odi.toml from an older odi: keys it no longer has are ignored and
+# kept, and a management.vlan RG keeps runs untagged this boot; the rest
+# of the file (the address) still runs, and init leaves the file alone
+reboot
+printf '[identity]\ngpon_sn = "ABCD12345678"\nmac = "02:00:00:00:00:01"\nmac_key = "%064d"\n[management]\naddress = "10.1.1.1/24"\nvlan = 4001\n[switch]\naging = 600\nlearning_limit = 64\nlearning_limit_action = "drop"\nflush_on_link_down = "off"\n' 0 >"$T/cfg/odi.toml"
+cp "$T/cfg/odi.toml" "$T/stale"
+run 0 init
+has 'odi.toml: unknown key switch.aging, ignored (kept in the file)' "$T/out"
+has 'odi.toml: unknown key switch.learning_limit_action, ignored' "$T/out"
+has 'odi.toml: unknown key switch.flush_on_link_down, ignored' "$T/out"
+has 'odi.toml: management.vlan 4001 is RG.s CPU VLAN; management runs untagged this boot' "$T/out"
+lacks 'running on built-in defaults' "$T/out"
+has 'mgmt 10.1.1.1/24 vlan 0 ' "$T/log"
+has 'RG LAN interface 0: 10.1.1.1/24, vlan 4009, untagged' "$T/out"
+has 'learning limit 64 on lan, then drop' "$T/out"
+same "$T/stale" "$T/cfg/odi.toml"
+run 0 config show
+has '# switch.aging = 600' "$T/out"
+# what runs is untagged: an apply and save from it drops the VLAN from
+# odi.toml and keeps the unknown keys
+run 0 set pon.cdr_reset false
+run 0 config apply
+run 0 config save
+lacks 'vlan = 4001' "$T/cfg/odi.toml"
+has '^aging = 600' "$T/cfg/odi.toml"
+has '^address = "10.1.1.1/24"' "$T/cfg/odi.toml"
+run 0 set management.vlan 4001
+run 1 config apply --confirm 5m
+has 'management.vlan 4001 is RG.s CPU VLAN' "$T/out"
+run 0 unset management.vlan
+
 # -- management.vlan: the interface on that VLAN, tagged on the host port;
 # each extra address an untagged subnet on 4009. RG answers the second
 # extra address with the first one's interface (the same MAC, ports and

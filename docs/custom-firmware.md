@@ -478,8 +478,11 @@ In order:
    `apply --confirm` from the previous boot: the first boot after it becomes
    the trial, and a boot that finds the trial still unconfirmed restores the
    saved previous config first ([CLI](#cli)). Load and validate `odi.toml`,
-   or fall back to the built-in defaults; clear the last boot's pending
-   config and `flash set` values; write the applied config, and its reboot
+   or fall back to the built-in defaults. Keys this odi does not have are
+   named once on the console and ignored; a `management.vlan` it refuses
+   (one RG keeps) runs untagged that boot instead of dropping the whole
+   file; `odi.toml` keeps it until the next `odi config save`. Clear the
+   last boot's pending config and `flash set` values; write the applied config, and its reboot
    keys to `booted.toml`. The `flash` shim needs nothing rendered: it reads
    the running config (applied, with the reboot keys from `booted.toml`) when
    called. The
@@ -1845,8 +1848,9 @@ committed` or `guard       rebooting: <reason>`.
 mode) is left alone: the OLT keeps seeing stock's version string, never
 odi's (decision 30).
 
-The config is shared, so both banks must accept the same `odi.toml`: the
-schema only grows, and unknown keys are kept and reported, not rejected.
+The config is shared, so both banks must accept the same `odi.toml`:
+unknown keys (a newer bank's, or ones an older bank had and this one
+dropped, such as `switch.aging`) are kept and reported, not rejected.
 
 ## Verify on a stick
 
