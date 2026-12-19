@@ -170,17 +170,23 @@ fallback bank in router mode on this line.
 
 The cause, from the stock binaries (static analysis, not yet proven on a stick):
 
-- In bridge mode only, `pf_rg` rewrites the VLAN table on every bridge
-  connection change (`omci_MaintainVlanTable`). That moves the LAN port's
-  untagged frames out of VLAN 4009, where br0's MAC is known, so frames to the
-  stick count as unknown unicast.
+- In bridge mode, when the OLT sets the PPTP UNI's *Bridged or IP ind* to
+  bridged, stock `omci_app`'s `mib_EthUni.so` runs `brctl delif br0 eth0.2`.
+  br0 is left with no port: the stick still receives, but its replies go
+  nowhere.
 - The OLT's `Dot1RateLimiter` becomes 0-kbps unknown-unicast and broadcast
-  meters on the LAN port, as on the 2C3. Those drop every frame to the stick,
-  unicast included.
-- The 2C3 keeps unicast because its `pf_rtk` pins br0's MAC with a static L2
-  entry. Its broadcasts are dropped all the same (above).
+  meters on the LAN port, as on the 2C3, which can drop the router's
+  broadcasts, its ARP for the stick included.
 
-yMod does three things about it:
+Moving the LAN port's untagged frames to another VLAN (`pf_rg`'s
+`omci_MaintainVlanTable`) is not a cause: RG keeps br0's MAC in the one
+FID all its VLANs share
+([custom-firmware.md](custom-firmware.md#rg-init-and-the-lan-interface)).
+
+yMod does four things about it:
+
+- **eth0.2 back in br0.** `odi daemon` checks every second and adds it back
+  ([custom-firmware.md](custom-firmware.md#br0s-port)).
 
 - **The OLT's rate limits as it asks.** The stock `mib_Dot1RateLimiter.so`
   reads each TrafficDescriptor's CIR alone; Calix sets only PIR, hence the
@@ -229,8 +235,9 @@ the entry if the stick's MAC changes.
 Still open: whether the trap's action 4 (trap to the protocol stack) or 2 (trap)
 gets the frames to Linux. That is a trial with the debug image
 ([custom-firmware.md, Verify on a stick](custom-firmware.md#verify-on-a-stick)).
-Trapping ARP by its target IP, so that no static entry is needed, is a later
-change.
+No RG ACL can trap ARP by its target address (it has no such field), and
+trapping all of it would keep the router's own ARP from the PON; RG hands
+ARP for the stick to the stack once the meter lets it through.
 
 ## Timing
 

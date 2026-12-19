@@ -74,7 +74,7 @@ All `show` commands are read-only, except `counters --clear`.
 | `host port` | whether the host port's MAC is forced, and to what |
 | `management` | `management.address` on `br0` or `br0.<vlan>` |
 | `mac table` | RG's learning limit on the LAN port |
-| `mgmt pins` | the management pins (br0 port, L2 entries, ARP copy) |
+| `br0 port` | whether `eth0.2` is in `br0`, and how often `odi daemon` put it back ([br0's port](custom-firmware.md#br0s-port)) |
 | `vlan` | `vlan.mode`, and the upstream VLAN rule the OLT set for the LAN port |
 | `ext-vlan` | whether the ME 171 attach patch is mounted (pvid mode) |
 | `sfp app` | odi daemon's hold on the kernel's SFP user app |

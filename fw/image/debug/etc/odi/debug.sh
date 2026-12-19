@@ -23,8 +23,8 @@
 #                      debug-probe pon: switch VLANs, PVIDs, ingress
 #                      filtering, ACLs, meters and storm control, RG's
 #                      VLANs, interfaces, ACLs, meters and storm control,
-#                      br0's MAC in the L2 table and odi's management
-#                      pins; brctl showmacs br0; eth0, eth0.2 and br0's
+#                      br0's MAC in the L2 table and whether eth0.2 is
+#                      in br0; brctl showmacs br0; eth0, eth0.2 and br0's
 #                      MAC, flags and counters; ARP), whole the boot's
 #                      first time and after that as what changed since;
 #                      the kernel log at once and 10 s later, without

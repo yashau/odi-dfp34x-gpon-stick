@@ -644,7 +644,7 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
     debug-probe pon`): the PON state line; storm control,
     its meters and the MIB counters; the bridge-mode reads below; the switch's
     whole VLAN table and RG's, as runs of VLANs that read the same (`vlan
-    2-4095: member=0x9 untag=0x0 fid=0`, `rg-vlan 1: ivl=1 member=0x9
+    2-4095: member=0x9 untag=0x0 fid=1`, `rg-vlan 1: ivl=0 member=0x9
     untag=0x9 customer=0`); every switch and RG share meter, as runs (`meter
     0-7: rate=1000 ifg=0 mode=pps`, `rg-meter 0-7: rate=2000 ifg=1`; RG's
     only as many as the switch has, as RG logs a
@@ -691,17 +691,12 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   are noted here from now`, then `daemon: check: the management trap is there
   (or off)`, `daemon: check: storm control as configured, nothing to
   restore` or `... not enforced ...`, `daemon: storm control: <n> settings
-  changed (OMCI?); re-asserted`, `daemon: check: management pins there (VLAN
-  4009/fid 0, 66/fid 0)`, `daemon: management pin: <n> L2 entries added
-  (...)`, `daemon: check: the ARP copy RG ACL is there`, `daemon: the ARP
-  copy RG ACL was gone; added again`, `daemon: the ARP copy RG ACL is gone
-  and could not be added (<n> failed adds)`, `daemon: the LAN port's PVID changed 1 -> 66:
-  pinning br0's MAC there`, `daemon: eth0.2 had left br0; added it back (<n>
+  changed (OMCI?); re-asserted`, `daemon: eth0.2 had left br0; added it back (<n>
   since boot): eth0.2 brport=yes promisc=yes`). A result is noted when it changes; the same
   result again at most every 5 minutes, the same action at most every
   minute. The limit holds back lines, not checks: every line after a
   kind's first says how many checks of that kind ran since its last line
-  (`daemon: check: the ARP copy RG ACL is there (30 checks in 300 s since
+  (`daemon: check: the management trap is there (30 checks in 300 s since
   the last line)`; one every 10 s).
 - Outside fast windows it appends a snapshot to
   `/var/config/odi-debug/snap-<n>.log` every 10 s for the first 180 s of
@@ -750,19 +745,18 @@ image, byte for byte. Write and boot it as in stages 5 and 6.
   and from RG and whether VLANs are on (`pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1
   vlan-function=1`); for VLANs 4009, 4001, 66 and the LAN PVID, the
   member and untagged ports and FID in the switch and in RG (`vlan 4009
-  member=9 untag=0 fid=0 rg ivl=1 member=9 untag=0 customer=0`, port masks);
-  `br0`'s MAC in the L2 table in the LAN PVID and VLAN 4009 (`l2 br0 vid 1:
-  fid=0 port=3 flags=0x44 index=37`, or `miss`; port 3 is the CPU, flag 0x4
-  static, 0x40 by VLAN); RG's storm control entries and
+  member=9 untag=0 fid=1 rg ivl=0 member=9 untag=0 customer=0`, port masks);
+  `br0`'s MAC in the L2 table, looked up in the FID of the LAN PVID and of
+  VLAN 4009, where RG keeps it (`l2 br0 vid 1 fid 1: port=3 flags=0x4
+  index=37`, or `miss`; port 3 is the CPU, flag 0x4 static); RG's storm control entries and
   the share meters they use (`rg-storm 0 valid=1 port=0 type=3 meter=30`,
   `rg-meter 30 rate=2000 ifg=1`); and a checksum of each RG ACL and
   interface (`rg-acl 0 sum=...`), so that one changing shows; each port's
   VLAN ingress and ACL state (`port lan accept=0 igr-filter=1 acl=1`: which
   frames it accepts, 0 being all; whether it drops frames of VLANs it isn't
-  a member of; whether its switch ACLs apply); and odi's
-  [management pins](custom-firmware.md#management-pins) (`pin l2 vlan 4009
-  ivl 4009: ok (port=3 flags=0x44 index=...)`, `pin
-  arp rg-acl 12: ok (...)`).
+  a member of; whether its switch ACLs apply); and
+  [br0's port](custom-firmware.md#br0s-port) (`pin br0 port eth0.2: ok
+  (brport=yes promisc=yes flags=0x1103, re-added 0 times)`).
 - The [management ladder](#the-management-ladder) is off unless
   `/var/config/odi-debug/ladder` exists.
 - `<n>` counts boots of the debug image (`/var/config/odi-debug/seq`). The
@@ -875,34 +869,6 @@ trial and send them with its logs.
     ```
 
   - Interaction with skip-rg: with `skip-rg` there is no trap at all.
-- **`/var/config/odi-debug/no-l2pin`**: turns the [management
-  pins](custom-firmware.md#management-pins)' L2 entries off (they are on
-  without it); the ARP copy has its own switch, below.
-  - What it does: `odi init` adds no L2 entry for `br0`'s MAC
-    (`management pins: off (odi-debug/no-l2pin)`), and `odi daemon`
-    doesn't check them. `odi show status` says `mgmt pins   L2 off`.
-  - When to set it: to see whether the pins are what keeps management up
-    after O5. From the old firmware before the trial; it carries over until
-    you remove it:
-
-    ```sh
-    old 'mkdir -p /var/config/odi-debug; : > /var/config/odi-debug/no-l2pin'
-    old 'rm -f /var/config/odi-debug/no-l2pin'
-    ```
-- **`/var/config/odi-debug/no-arp-copy`**: turns the pins' ARP copy off (on
-  without it), apart from the L2 entries.
-  - What it does: `odi init` adds no ARP RG ACL (`ARP copy: off
-    (odi-debug/no-arp-copy)`), and `odi daemon` doesn't check it. `odi show
-    status` says `ARP copy off`. `skip-rg` turns it off too.
-  - When to set it: the ARP copy traps every ARP frame from the LAN port to
-    the stick's protocol stack. If the router's own ARP (for an IPoE
-    gateway on the PON side) stops getting answers, set it to see whether
-    the trap is why:
-
-    ```sh
-    old 'mkdir -p /var/config/odi-debug; : > /var/config/odi-debug/no-arp-copy'
-    old 'rm -f /var/config/odi-debug/no-arp-copy'
-    ```
 - **`switch.enforce_storm_control`**: re-asserts storm control every 10 s
   after OMCI changes it ([calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
   - Default: off.
@@ -962,10 +928,8 @@ as addressed to the stick), and an ICMP echo request that reached the stack
 counts too. Keep the 1 s ping running, from power-on: with no unicast
 before O5 + 15 s, the ladder says it is not armed and waits for the first.
 
-The [management pins](custom-firmware.md#management-pins) (br0's MAC on
-the CPU port in the L2 table, the ARP copy RG ACL) stay in place
-throughout: the ladder never removes them, and undoing a step leaves them
-alone. Its own RG ACL (step 2) is deleted by its index, and only while
+The ladder never removes the management trap, and undoing a step leaves
+it alone. Its own RG ACL (step 2) is deleted by its index, and only while
 that index still holds the ladder's rule.
 
 **The steps, in order.** Each is put in place, given 15 s, then judged.
@@ -1058,10 +1022,10 @@ time with the owner: it drops their internet.
    ladder](#the-management-ladder), if turned on, takes about 2). Note
    when it stopped and when, if ever, it came back. A gap of a second or
    two a few seconds after O5 is expected: OMCI takes `eth0.2` out of
-   `br0` and `odi daemon` puts it back within a second ([management
-   pins](custom-firmware.md#management-pins)). If management stays or
+   `br0` and `odi daemon` puts it back within a second ([br0's
+   port](custom-firmware.md#br0s-port)). If management stays or
    comes back, record `new 'odi show pon; odi show status; odi log | grep
-   "ladder\|br0"'`: the `mgmt pins` line says `br0 port eth0.2 ok
+   "ladder\|br0"'`: the `br0 port` line says `br0 port    eth0.2 ok
    (re-added <n> times)`, and `odi log` has `odi daemon: uptime <s> s:
    eth0.2 had left br0 (OMCI set the UNI to bridged?); added it back`
    with the time it happened.

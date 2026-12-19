@@ -164,7 +164,6 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_l2_portLimitLearningCntAction_get(port, &action)` | get | 10829 | 516 | port @0x34, action @0x30 (0 forward, 1 drop, 2 trap, 3 copy); `odi probe` only |
 | `rtk_l2_flushLinkDownPortAddrEnable_get(&en)` | get | 10819 | 516 | enable @0; `odi probe` only |
 | `rtk_rg_softwareSourceAddrLearningLimit_get/set(info, port)` | get 13275, set 13239 | — | 12 | limit (int, -1 none) @0, action @4 (2 drop, the only one RG takes), port @8 (2IY3 `librtk` cf494, c9f9c; the stock `diag` imports both); unverified on a stick |
-| `rtk_l2_addr_add(&ucast)` | set | 10837 | 516 | the 52-byte `rtk_l2_ucastAddr_t` @0x140: vid @0, MAC @4, fid @0xc, efid @0x10, port @0x14, flags @0x1c (0x4 static, 0x40 by VLAN), index @0x2c; the [management pins](#management-pins); unverified |
 | `rtk_acl_igrRuleEntry_get(&entry)` | get | 10221 | 500 | the entry @0x30: index (u16) @0, template (u16) @0x48, port mask @0x84, forward enable @0x98, action @0xd0 (0 copy, 3 trap), its port mask @0xd4, valid @0xfc; unverified |
 | `rtk_acl_igrRuleEntry_add(&entry)` | set 10222 per field, then 10223 | — | 500 | the entry as the get; the field @0x130: type @0 (1 DMAC: the MAC @4, mask @10; 9 ethertype: value @4, mask @8). `odi` makes no raw ACL adds: on the 2IY3 the add answers RT_ERR_FAILED, which shows as EPERM, while RG runs (a stick, 2026-12-18). No stock 2IY3 program but `diag` adds one; `pf_rg.ko`, `libmib` and `omci_app` use RG ACLs, and the one module that adds raw rules (`bdp_00000010.ko`) first puts its field in template 1 (`rtk_acl_template_set`). The kernel, which holds the check, is not in the dumps |
 | `rtk_acl_igrRuleEntry_del(idx)` | set | 10224 | 500 | index @0x158; no encoder, unverified |
@@ -710,18 +709,43 @@ the LAN interface, as `startup`'s `RTK_RG_gatewayService_add`. Stock
 registers 53, 123, 5060 and 67; `odi` registers 53 (DNS) and 123 (NTP), the
 two its clients use: it runs no SIP and no DHCP.
 
-**The management trap** (not in stock: the bridge-mode fix for a Calix
-line, [calix-axos.md](calix-axos.md#dfp-34x-2iy3)). In bridge mode `pf_rg`'s
-`omci_MaintainVlanTable` (`pf_rtl96xx_ActiveBdgConn` +0x164, only in
-bridge or hybrid mode, on every bridge connection change) moves the LAN
-port's untagged ingress out of VLAN 4009: the port's PVID becomes the CPU
-port's or the service VLAN's. br0's MAC is then no longer a known L2
-address for frames from the host, so they count as unknown unicast. On a
-Calix line the OLT's `Dot1RateLimiter` becomes 0-kbps unknown-unicast and
-broadcast meters on that port (`pf_rtl96xx_SetDot1RateLimiter`, the
-TrafficDescriptor's CIR, 0 on Calix). Every frame to the stick is then
-dropped, 3–8 s after the PON comes up. The 2C3 keeps management because its
-`pf_rtk` pins br0's MAC with a static L2 entry on the CPU port.
+**What RG does for management.** RG itself keeps the stick reachable
+from the host in every VLAN; `odi` adds nothing to the switch's L2 table
+and no ARP rule. From the RG source of this SDK generation (the
+`romeDriver` with the 28-byte `rtk_rg_cvlan_info_t` our `pf_rg.ko` uses)
+and the stock binaries:
+
+- **br0's MAC is known in every VLAN.** On the RTL9602C, `LAN_FID` and
+  `WAN_FID` are both 1. `rtk_rg_lanInterface_add` makes its VLAN (4009, or
+  `management.vlan`) SVL in `LAN_FID`, and `rtk_rg_cvlan_add` does the same
+  for every VLAN it writes; it refuses IVL while the MAC-based tag decision
+  `odi init` turns on is set. `pf_rg.ko` builds its VLANs only through
+  `rtk_rg_cvlan_add` (no raw `rtk_vlan_*` writes). The LAN interface add
+  puts br0's MAC in the L2 table as a static SVL entry on the CPU port, in
+  that FID. So when `omci_MaintainVlanTable` moves the LAN port's untagged
+  ingress to another VLAN (in bridge mode, on every bridge connection
+  change), frames to br0's MAC are still a known address there, not
+  unknown unicast.
+- **ARP for the stick goes to the stack.** RG's forwarding engine hands an
+  ARP whose target address is a LAN interface's address to the protocol
+  stack, and forwards every other ARP as any other frame. An RG ACL can't
+  do better: it has no ARP target field, an IPv4 address range also
+  requires an IPv4 frame in hardware, so it never matches ARP, and its
+  actions are drop, permit, trap, QoS, trap to the protocol stack and
+  policy route, with no copy. A rule that traps ARP from the LAN port to
+  the stack keeps the router's ARP for its own IPoE or DHCP gateway from
+  the PON, so `odi` adds none.
+
+What does cut management in bridge mode is OMCI taking `eth0.2` out of
+br0; `odi daemon` puts it back ([br0's port](#br0s-port)).
+
+**The management trap** (not in stock). `odi init` adds one ACL right
+after the gateway service ports, so frames to the stick reach the stack
+whatever the VLAN and whatever meters the OLT's `Dot1RateLimiter` puts on
+the LAN port (`pf_rtl96xx_SetDot1RateLimiter`; the stock plugin turns a
+Calix TrafficDescriptor into a 0-kbps meter, see [calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
+It matches only frames to br0's MAC, which nothing on the PON side is
+waiting for:
 
 `odi init` adds one ACL right after the gateway service ports:
 
@@ -747,10 +771,9 @@ holds `2`, `4` or `off` (no rule, no check). Without that file, and in
 every normal build, the action is 4.
 
 ARP stays out of the trap. The router's ARP request for the stick is a
-broadcast and still meets the 0-kbps broadcast meter, so on a Calix line
-the router needs a static ARP entry for the stick
-([calix-axos.md](calix-axos.md#dfp-34x-2iy3)), unless the management pins'
-ARP rule below gets it through.
+broadcast; where a 0-kbps broadcast meter is in place it may drop it
+before RG sees it, so on a Calix line the router keeps a static ARP entry
+for the stick ([calix-axos.md](calix-axos.md#dfp-34x-2iy3)).
 
 A call that fails is reported on the console with the SDK's code, the rest
 of `odi init` still runs, and it exits non-zero; if management is then
@@ -778,140 +801,89 @@ fields from `configd`'s `ATM_VC_TBL` layout: `ChannelMode` @20,
 from a stock boot and an `odi` boot can be compared
 ([Verify on a stick](#verify-on-a-stick)).
 
-### Management pins
+### br0's port
 
-What the 2C3's stock firmware does to keep management in bridge mode, done
-in the switch itself rather than in RG (not in the 2IY3's stock). `odi
-init` adds them after the management trap, and `odi daemon` keeps them:
+OMCI can take br0's one port away in bridge mode; `odi daemon` puts it
+back (not in stock). Nothing else is needed for management there: RG
+keeps br0's MAC known and hands ARP for the stick to the stack ([What RG
+does for management](#rg-init-and-the-lan-interface)).
 
-- **eth0.2 in br0.** br0's one port, which OMCI takes away. Stock
-  `omci_app`'s PPTP Ethernet UNI handler (`lib/omci/mib_EthUni.so`,
-  `EthUniDrvCfg` 3ac4 and `pptp_eth_uni_set_briIpInd` 3540) acts on the
-  UNI's *Bridged or IP ind* attribute. The ONU creates the ME with 2
-  ("depends on the parent", which the handler ignores). When the OLT
-  *sets* it to a new value, the handler runs:
-  - **0 (bridged):** `brctl delif br0 eth0.<n+2>`, n being the ME's
-    physical port ID, so `eth0.2` here;
-  - **1 (IP router):** `brctl addif br0 eth0.<n+2>`;
-  - **either way:** `echo <mask> > /proc/rg/hybrid_pptp_portmask`. The
-    mask starts as 1 << the PON port (2). A bridged UNI's switch port is
-    set in it and an IP-router one cleared, so a bridged LAN port 0 gives
-    5.
+**eth0.2 in br0.** br0's one port, which OMCI takes away. Stock
+`omci_app`'s PPTP Ethernet UNI handler (`lib/omci/mib_EthUni.so`,
+`EthUniDrvCfg` 3ac4 and `pptp_eth_uni_set_briIpInd` 3540) acts on the
+UNI's *Bridged or IP ind* attribute. The ONU creates the ME with 2
+("depends on the parent", which the handler ignores). When the OLT
+*sets* it to a new value, the handler runs:
+- **0 (bridged):** `brctl delif br0 eth0.<n+2>`, n being the ME's
+  physical port ID, so `eth0.2` here;
+- **1 (IP router):** `brctl addif br0 eth0.<n+2>`;
+- **either way:** `echo <mask> > /proc/rg/hybrid_pptp_portmask`. The
+  mask starts as 1 << the PON port (2). A bridged UNI's switch port is
+  set in it and an IP-router one cleared, so a bridged LAN port 0 gives
+  5.
 
-  It does nothing when the UNI-G says the UNI is not OMCI-managed.
+It does nothing when the UNI-G says the UNI is not OMCI-managed.
 
-  An OLT that sets the UNI to bridged a few seconds after O5 leaves br0
-  with no port. The stack still receives on eth0.2, but its replies go
-  out of br0 and are lost, and nothing in stock puts the port back.
+An OLT that sets the UNI to bridged a few seconds after O5 leaves br0
+with no port. The stack still receives on eth0.2, but its replies go
+out of br0 and are lost, and nothing in stock puts the port back.
 
-  **`odi daemon` checks every pass (1 s)** that
-  `/sys/class/net/br0/brif/eth0.2` exists. When it doesn't:
-  - it puts br0's MAC back on eth0.2 if it differs (see [RG init and the
-    LAN interface](#rg-init-and-the-lan-interface): br0 gets unicast only
-    to its ports' MACs);
-  - it adds eth0.2 back with `SIOCBRADDIF` (the same call as `odi init`,
-    with br0's MAC again);
-  - it checks that eth0.2 is promiscuous again, as `br_add_if` makes it.
+**`odi daemon` checks every pass (1 s)** that
+`/sys/class/net/br0/brif/eth0.2` exists. When it doesn't:
+- it puts br0's MAC back on eth0.2 if it differs (see [RG init and the
+  LAN interface](#rg-init-and-the-lan-interface): br0 gets unicast only
+  to its ports' MACs);
+- it adds eth0.2 back with `SIOCBRADDIF` (the same call as `odi init`,
+  with br0's MAC again);
+- it checks that eth0.2 is promiscuous again, as `br_add_if` makes it.
 
-  **What it logs:**
-  - each re-add: `odi daemon: uptime 160.42 s: eth0.2 had left br0 (OMCI
-    set the UNI to bridged?); added it back (1 since boot): eth0.2
-    brport=yes promisc=yes`, counted in `/var/run/odi/br0-readds`. The
-    fields after the colon are the ones the debug image's 1 s lines use
-    (`br0 ports=1 eth0.2 brport=yes promisc=yes`), read again after the
-    add;
-  - a failed add: at the 1st, 2nd, 4th... failure in a row.
+**What it logs:**
+- each re-add: `odi daemon: uptime 160.42 s: eth0.2 had left br0 (OMCI
+  set the UNI to bridged?); added it back (1 since boot): eth0.2
+  brport=yes promisc=yes`, counted in `/var/run/odi/br0-readds`. The
+  fields after the colon are the ones the debug image's 1 s lines use
+  (`br0 ports=1 eth0.2 brport=yes promisc=yes`), read again after the
+  add;
+- a failed add: at the 1st, 2nd, 4th... failure in a row.
 
-  **The cost:** management is cut from the `delif` to the next pass, at
-  most about a second. Forward delay is 0 and STP is off, so the port
-  forwards again at once. br0's forwarding database relearns the router's
-  MAC from its next frame, and ARP entries are not touched.
+**The cost:** management is cut from the `delif` to the next pass, at
+most about a second. Forward delay is 0 and STP is off, so the port
+forwards again at once. br0's forwarding database relearns the router's
+MAC from its next frame, and ARP entries are not touched.
 
-  **Why odi leaves the hybrid mask alone.** On the 2IY3 there is no
-  `/proc/rg/hybrid_pptp_portmask`: the shell's `echo` fails, and
-  `mib_EthUni.so` ignores `system()`'s result (0x36e8), so stock's write
-  goes nowhere. `odi probe` says so (`pin hybrid_pptp_portmask: absent`;
-  `unreadable (...)` for any other error, the value where a kernel has
-  the entry). No other name for it is in the dumps: `pf_rg.ko` creates no
-  `/proc` entry, and the RG core with its `/proc/rg` is in the kernel,
-  which isn't dumped. Nor would the mask matter to br0: br0 has no other
-  port, so the software bridge cannot forward anything from eth0.2 to the
-  PON; the service path is the switch's and OMCI's, not br0's.
+**Why odi leaves the hybrid mask alone.** On the 2IY3 there is no
+`/proc/rg/hybrid_pptp_portmask`: the shell's `echo` fails, and
+`mib_EthUni.so` ignores `system()`'s result (0x36e8), so stock's write
+goes nowhere. `odi probe` says so (`pin hybrid_pptp_portmask: absent`;
+`unreadable (...)` for any other error, the value where a kernel has
+the entry). No other name for it is in the dumps: `pf_rg.ko` creates no
+`/proc` entry, and the RG core with its `/proc/rg` is in the kernel,
+which isn't dumped. Nor would the mask matter to br0: br0 has no other
+port, so the software bridge cannot forward anything from eth0.2 to the
+PON; the service path is the switch's and OMCI's, not br0's.
 
-  **Why not stop the `delif` at its source.** `omci_app` calls `system()`
-  on `brctl`, so a shim on its `PATH` could refuse `delif br0 eth0.2`, as
-  the `nv` shim refuses bank writes ([OMCI hazards](#omci-hazards)). That
-  would avoid the second's gap, but:
-  - it only covers this one caller, while the daemon's check catches
-    eth0.2 leaving br0 for any reason;
-  - the gap happens once per provisioning (a set that changes the value),
-    not repeatedly.
+**Why not stop the `delif` at its source.** `omci_app` calls `system()`
+on `brctl`, so a shim on its `PATH` could refuse `delif br0 eth0.2`, as
+the `nv` shim refuses bank writes ([OMCI hazards](#omci-hazards)). That
+would avoid the second's gap, but:
+- it only covers this one caller, while the daemon's check catches
+  eth0.2 leaving br0 for any reason;
+- the gap happens once per provisioning (a set that changes the value),
+  not repeatedly.
 
-  So the daemon's re-add is the fix, and a shim waits for a stick showing
-  the gap matters.
-- **br0's MAC on the CPU port**, `rtk_l2_addr_add` (set 10837): a static
-  L2 entry (flags 0x4) for br0's MAC with port 3, the CPU, in VLAN 4009
-  and in the VLAN the LAN port's PVID names (the PVID OMCI's
-  `omci_MaintainVlanTable` moves it to), each by VLAN (IVL, flags 0x44)
-  and by that VLAN's FID (SVL, `rtk_vlan_fid_get`; VLANs that share a FID
-  share the entry). Frames from the host to br0 are then a known
-  address on the CPU port, not unknown unicast for the 0-kbps meter. A PVID
-  of 0 (no VLAN) or above 4095 gets no entry. An entry already there as a
-  static one on the CPU port is left alone.
-- **ARP to the CPU** (the "ARP copy"), `rtk_rg_aclFilterAndQos_add`: one
-  RG ACL, ingress port mask 0x1 (the LAN port) and ethertype 0x0806 (mask
-  0xffff), weight 500 (the management trap's), action 4, trap to the
-  protocol stack. The 2C3's `omci_copyArpToCpu` copies ARP with a raw
-  switch ACL; the 2IY3 refuses raw switch ACL adds while RG runs (see
-  `rtk_acl_igrRuleEntry_add` in the [RTDRV
-  table](#how-the-userland-reaches-the-hardware)), and RG has no copy
-  action (`diag`: 0 drop, 1 permit, 2 trap, 3 QoS, 4 trap to
-  the protocol stack, 5 policy route), so this is a trap. RG's ACL has no
-  ARP target address field either, so the rule matches every ARP frame
-  from the host, not only those for br0's address. **A trap is not a
-  copy**: whether RG still forwards the trapped ARP to the PON, which a
-  router's ARP for an IPoE gateway needs (PPPoE needs none), only a stick
-  can show. The debug image turns it off with `odi-debug/no-arp-copy`.
-  A failed add is not an `odi init` failure: `odi init` says `ARP copy:
-  warning: not added; odi daemon retries it`, the count of failed adds
-  goes in `/var/run/odi/arp-copy-fails`, and the daemon tries again every
-  10 s.
-- **`odi daemon`** reads the LAN port's PVID every 2 s and pins br0's MAC
-  there as soon as it changes (`odi daemon: the LAN port's PVID changed 1
-  -> 66 (OMCI?): pinning br0's MAC there`). Every 10 s it checks every
-  entry and walks RG's ACL table for the ARP copy (as for the trap), and
-  adds what is gone (`odi daemon: management pin: 1 L2 entry for br0's MAC
-  added (VLAN 4009/fid 0, 66/fid 0)`, `odi daemon: the ARP copy RG ACL was
-  gone; added again`). An ARP copy that is added three times in a row and
-  never stays is no longer checked (`the ARP copy did not stay after 3
-  tries`). An add that fails is tried again every 10 s; its line is printed
-  at the 1st, 2nd, 4th, 8th... failure.
-- **`odi show status`** has a line for them (`mgmt pins   br0 port eth0.2
-  ok, L2 4 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy RG ACL 12 ok
-  (unverified)`, with `(re-added <n> times)` after `eth0.2 ok` once the
-  daemon has put it back, `br0 port eth0.2 missing` while it is out,
-  `(<n> failed adds)` after the ARP copy once an add has failed, and `ARP
-  copy missing` while it is not there), and the end of `odi probe` reads
-  each back (`pin br0 port eth0.2: ok (brport=yes promisc=yes
-  flags=0x1103, re-added 0 times)` and `pin hybrid_pptp_portmask: absent`,
-  which the debug image's state dumps leave to its 1 s `br0 ports=N
-  eth0.2 brport=... promisc=...` lines; `pin l2 vlan 4009 ivl 4009: ok
-  (port=3 flags=0x44 index=...)`,
-  `pin arp rg-acl 12: ok (ports=0x1 ethertype=0x806 action=4)`), with each
-  port's VLAN ingress and ACL state (`port lan accept=0 igr-filter=1
-  acl=1`) and the switch ACL entries in use, all RG's (`acl 94 template=0
-  ports=0x4 ...`, `acl entries in use: 6 of 96 read`): the last line says
-  how big the table is.
+So the daemon's re-add is the fix, and a shim waits for a stick showing
+the gap matters.
 
-All of these RTDRV calls come from the 2IY3's `librtk.so` wrappers and
-`diag`'s `l2-table` and `rg` commands; no stick has run the L2 adds yet
-(`verified = 0`). Whether the pins keep management after O5, and whether
-the ARP trap gets the router's ARP through, only a stick on a Calix line
-can show. The debug image turns the L2 pins off with
-`/var/config/odi-debug/no-l2pin` and the ARP copy with
-`/var/config/odi-debug/no-arp-copy`, to compare
-([first-flash.md](first-flash.md#trial-variables)); normal builds always
-add them.
+**`odi show status`** has a line for it (`br0 port    eth0.2 ok`, with
+`(re-added <n> times)` once the daemon has put it back, `missing` while
+it is out), and the end of `odi probe` reads it back (`pin br0 port
+eth0.2: ok (brport=yes promisc=yes flags=0x1103, re-added 0 times)` and
+`pin hybrid_pptp_portmask: absent`, which the debug image's state dumps
+leave to its 1 s `br0 ports=N eth0.2 brport=... promisc=...` lines),
+with each port's VLAN ingress and ACL state (`port lan accept=0
+igr-filter=1 acl=1`) and the switch ACL entries in use, all RG's (`acl 94
+template=0 ports=0x4 ...`, `acl entries in use: 6 of 96 read`): the last
+line says how big the table is.
 
 ### The LAN port's VLAN
 
@@ -1073,16 +1045,14 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 |---|---|
 | always | log lines in from `/dev/log`, `/proc/kmsg` and `omci_app`'s FIFO, out to `log.targets`; DNS and NTP replies |
 | 1 s | an NTP query that is due, DNS timeouts |
-| 1 s | eth0.2 not a port of br0 (OMCI's `brctl delif`) → added back, with br0's MAC ([management pins](#management-pins)) |
+| 1 s | eth0.2 not a port of br0 (OMCI's `brctl delif`) → added back, with br0's MAC ([br0's port](#br0s-port)) |
 | 2 s | PON link: signal without sync → reset the SerDes CDR (`pon.cdr_reset`; stock `pondetect`), logged once per episode; a PON state change is logged with `[gpon@1187710599 state=... prev=...]` |
 | 2 s | `host.sds_mode = "auto"`: stock `boa`'s host search, below |
 | 5 s | a pending `config apply --confirm`: the deadline and the MAC trial check (the timer child of `config apply` is not forked while the daemon runs) |
 | 5 s | `omci_app` gone at two checks in a row → started again, at most once a minute; not during a MAC trial (there its exit means `mac_check` failed and the confirm rolls back), not while `identity.gpon_sn` is empty |
 | 5 s | the ONU stuck in O2..O4 with `omci_app` running → [PON stall recovery](#pon-stall-recovery) |
 | 10 s | the [management trap](#rg-init-and-the-lan-interface) missing from RG's ACL table → added again; after 3 checks in a row without it, no longer checked |
-| 2 s | the LAN port's PVID changed → br0's MAC pinned in the new VLAN ([management pins](#management-pins)) |
 | O5 +15, +45, +120 s, then 600 s | the OLT's upstream VLAN rules for the LAN port read and kept for `show status` and `probe`; a change is logged ([The LAN port's VLAN](#the-lan-ports-vlan)) |
-| 10 s | a [management pin](#management-pins) gone (an L2 entry, the ARP copy RG ACL) → added again |
 | 10 s | storm control differs from the config → re-asserted (`switch.enforce_storm_control`). It compares each port/type enable, the meter index of each enabled one, and each meter's rate (in kbps to the 8 kbps the switch holds) and mode. Calix's `Dot1RateLimiter` can change any of these: an RG share meter at 0 kbps on the LAN port |
 | 10 s | RG's learning limit on the LAN port differs from `switch.learning_limit` → re-asserted (`switch.enforce_mac_table`; `pf_rg.ko` sends the OLT's MAC learning depth to RG) |
 | 60 s | the fake-hwclock: the clock saved if a day has passed ([No RTC](#no-rtc-what-the-clock-says)) |
@@ -1762,7 +1732,7 @@ change. Usage: [odi-cli.md](odi-cli.md#system-backup-and-restore).
 - **UNI set to bridged**: the PPTP UNI handler runs `brctl delif br0
   eth0.2` and writes `/proc/rg/hybrid_pptp_portmask`, which cuts
   management; `odi daemon` adds the port back within a second
-  ([management pins](#management-pins)).
+  ([br0's port](#br0s-port)).
 - **Reboot**: `omci_app` reboots on the OLT's request and writes
   `/proc/load_reboot`. That's legitimate and stays.
 
@@ -1940,8 +1910,8 @@ own step-by-step procedure in [Testing on a stick](#testing-on-a-stick).
 | RTDRV sockopt layouts above | `odi probe`, step by step in [Testing on a stick](#testing-on-a-stick) |
 | `odi init`'s RG init and LAN interfaces match stock's ([RG init](#rg-init-and-the-lan-interface)) | the `rtk_rg_initParam_get` and `rtk_rg_intfInfo_find` blocks of `odi probe` on the stock bank and on the `odi` bank, compared ([Testing on a stick](#testing-on-a-stick)) |
 | The management trap keeps the stick reachable in bridge mode on a Calix line, and which action does it (4, trap to the protocol stack, or 2) ([RG init](#rg-init-and-the-lan-interface)) | a debug image with `odi-debug/trap-action` at `4`, then `2`. Each time, start with the fibre out and the router's static ARP entry in place. Ping the stick through the PON coming up, and `odi log \| grep 'management trap'` afterwards |
-| eth0.2 back in br0 restores management after OMCI's `delif` ([Management pins](#management-pins)) | a fibre trial: `odi log \| grep br0` for the re-add line and its uptime, the ping gap around it, `odi probe`'s `pin br0 port` line |
-| The management pins keep the stick reachable in bridge mode on a Calix line, and their RTDRV layouts ([Management pins](#management-pins)) | `odi probe`'s `pin` lines next to `diag l2-table get mac-ucast vid 4009 mac-address <br0's MAC>` and `diag rg get acl-filter entry <n>`; then a debug image's fibre trial with and without `odi-debug/no-l2pin` and `odi-debug/no-arp-copy`, the router's static ARP entry removed, the router's own ARP to the PON side watched |
+| eth0.2 back in br0 restores management after OMCI's `delif` ([br0's port](#br0s-port)) | a fibre trial: `odi log \| grep br0` for the re-add line and its uptime, the ping gap around it, `odi probe`'s `pin br0 port` line |
+| RG keeps br0's MAC as a static SVL entry in the FID every VLAN shares, and hands ARP for the stick to the stack ([What RG does for management](#rg-init-and-the-lan-interface)) | `odi probe`'s `l2 br0 vid <v> fid <f>: port=3 flags=0x4` lines for 4009 and the LAN PVID after O5 (one FID, the entry on the CPU port, static); then, with the router's static ARP entry removed, the router's ARP for the stick answered in auto and pvid mode and with `management.vlan`, and in an IPoE setup the router's ARP for its gateway answered over the PON |
 | `odi daemon`'s resident size | `grep -E 'VmRSS\|RssAnon' /proc/$(cat /var/run/odi/daemon.pid)/status` |
 | Optics: `/proc/lan_sds/eeprom` carries live DDM, so no RTDRV call is needed | `cat /proc/lan_sds/eeprom` twice, a minute apart, next to `diag pon get transceiver rx-power` |
 | `odi daemon` holding user app 5 stops the kernel's `send to user app (5) fail (-1)` lines | `odi show status`'s `sfp app` line counting up; no such line in `odi log` |
