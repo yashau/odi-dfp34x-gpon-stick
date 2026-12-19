@@ -39,6 +39,7 @@ struct fake {
 	int acl_gone; /* 1: the trap at RG ACL index 0 is gone; 2: every ACL ($FAKE_RG_ACL_GONE);
 		       * 3: every find answers a QoS rule at index INT32_MAX */
 	int find_last; /* RG storm and interface finds answer index INT32_MAX */
+	int wan_intf; /* the interface find has a WAN interface at index 1 */
 	uint32_t meter_rate; /* every shared meter's rate; 0 = 1000 (or $FAKE_METER_RATE) */
 	int meter_bits; /* every shared meter reads bit mode (0), not packets (1) */
 	int storm_idx; /* every port/type's meter index; 0 = 13 (or $FAKE_STORM_IDX) */

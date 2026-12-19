@@ -99,7 +99,8 @@ and the strings OMCI reports. Take them from the ONT you replace. `reboot`.
 | Key | Note |
 |---|---|
 | `gpon_sn` | 4 capital letters + 8 hex digits; empty = no `omci_app` |
-| `ploam_password`, `loid`, `loid_password` | as the OLT expects; secrets |
+| `ploam_password` | secret. 20 hex digits (the 10 bytes, as stock stores `GPON_PLOAM_PASSWD`), or up to 10 characters, which `odi` sends hex-encoded and padded with zero bytes, as stock's ASCII format does. `omci_app` reads `-p` as hex, so a short password of hex digits is still sent as characters: write the 20-digit form for those |
+| `loid`, `loid_password` | as the OLT expects, up to 24 and 12 characters (the ONT-G field widths); `loid_password` is secret |
 | `vendor_id` | empty = the first 4 characters of `gpon_sn` |
 | `hw_serial`, `onu_model`, `hw_version`, `vendor_product_code`, `manufacturer` | cosmetic on most OLTs |
 | `mac`, `mac_key` | `reboot + confirm`; change together. `auto` = the stock XML's pair (else the SDK's default MAC, which needs no key). A MAC without its matching key makes `omci_app` exit (`mac_check fail`): a trial boot rolls that back by itself |
@@ -107,7 +108,7 @@ and the strings OMCI reports. Take them from the ONT you replace. `reboot`.
 ```toml
 [identity]
 gpon_sn = "ABCD00000000"          # FSAN from the ONT label
-ploam_password = ""               # if the OLT uses one
+ploam_password = ""               # if the OLT uses one: 20 hex digits or up to 10 characters
 vendor_id = ""                    # "" = "ABCD"
 # mac = "auto"                    # leave both on auto
 # mac_key = "auto"
@@ -126,7 +127,7 @@ base's.
 | `feature_options` | `omci_custom_opt.conf` lines, `<bdp\|rdp\|mc\|me>:<8 hex digits>=<hex option>` |
 | `mib_cfg` | lines appended to the image's `omci_mib.cfg`: `[!^] <class id> <entity id> <values...>` |
 | `custom.bdp`, `.rdp`, `.mcast`, `.me` | `omci_app -cb -cr -cmc -cme` |
-| `log`, `log_mask`, `debug` | `omci_app`'s own logging (`-f`, `-d`); its output goes to the [log ring](#log) |
+| `log`, `log_mask`, `debug` | `omci_app`'s own logging (`-f`, `-d`); its output goes to the [log ring](#log). `log_mask` is decimal; `"0"` is `omci_app`'s default mask |
 
 ```toml
 [omci]
@@ -225,7 +226,7 @@ the learning limit and its action need `--confirm`.
 | `storm_control.unit` | `pps` or `kbps`; kbps limits act in steps of 8 kbps (rounded down). Limits go up to 524287 |
 | `storm_control.ports` | ingress ports: `lan`, `pon` |
 | `enforce_storm_control` | `odi daemon` re-asserts storm control every 10 s when OMCI changes it. The Calix 0-kbps meter no longer needs it: the patched rate limiter uses the OLT's PIR ([calix-axos.md](calix-axos.md#storm-control)) |
-| `max_frame` | max frame length on both ports (1518..16383) |
+| `max_frame` | max frame length (1518..16383). The chip has two lengths: the PON port's, and one every other port shares, so this also sets port 1's and the CPU port's |
 | `aging` | MAC ageing, s; 0 = the chip's own |
 | `learning_limit`, `learning_limit_action` | MACs learned on the LAN port (0 = no limit), and `forward`, `drop` or `trap` beyond it |
 | `flush_on_link_down` | `chip`, `on`, `off` |

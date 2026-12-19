@@ -174,7 +174,7 @@ enum {
 #define RT_MIB_NCOUNTERS 69
 extern const char *const rt_mib_names[RT_MIB_NCOUNTERS];
 /* 1 if the chip keeps counter idx: stock librtk's
- * dal_rtl9602c_stat_port_get answers RT_ERR_FAILED for the rest
+ * dal_rtl9602c_stat_port_get answers RT_ERR_INPUT (1) for the rest
  * (ifInDiscards, dot3StatsFcsErrors, FrameTooLongs, etherStats
  * Undersize/Oversize, the rx size bins, ...). */
 int rt_mib_supported(int idx);
@@ -305,8 +305,16 @@ void rt_dec_rg_lan(const uint8_t *conf, struct rt_rg_lan *c); /* conf: the 72 by
 int32_t rt_dec_rg_lan_idx(const uint8_t *buf);
 /* rtk_rg_intfInfo_find: the interface index in and out @0x188; a LAN
  * interface's rtk_rg_lanIntfConf_t is at @0x24 (libmib RG_reset_LAN,
- * 2IY3 36e18: memcpy(conf, info + 36, 72)). */
+ * 2IY3 36e18: memcpy(conf, info + 36, 72)). rtk_rg_intfInfo_t is
+ * intf_name[32], int is_wan @0x20, then a union of the LAN conf and the
+ * WAN info, whose rtk_rg_wanIntfConf_t starts with wan_type @0x24 and
+ * gmac @0x28: a WAN interface's @0x24 is not a LAN conf. */
+#define RT_RG_INTF_IS_WAN 0x20
 #define RT_RG_INTF_LANCONF 0x24
+int rt_dec_rg_intf_is_wan(const uint8_t *buf);
+/* rtk_rg_wan_type_t: wan_type @0x24 and gmac @0x28 of a WAN interface. */
+void rt_dec_rg_wan(const uint8_t *buf, uint32_t *type, uint8_t mac[6]);
+extern const char *const rt_wan_type_names[8];
 /* `odi probe` walks at most this many interfaces */
 #define RT_RG_MAX_INTF 8
 void rt_enc_rg_intf_find(uint8_t *buf, int32_t idx);
@@ -328,10 +336,11 @@ void rt_enc_rg_gwsvc(uint8_t *buf, unsigned port, uint32_t type);
 #define RT_ACL_F_UDP 0x400u
 #define RT_ACL_F_SPORT 0x8000u
 #define RT_ACL_F_DPORT 0x10000u
-#define RT_ACL_FH_DIP6 0x10u              /* high word (@0) */
-#define RT_ACL_FH_IPV4_TAGIF 0x40u
-#define RT_ACL_FH_IPV6_TAGIF 0x80u
-#define RT_ACL_FH_DIP6_MASK 0x100u
+/* high word (@0): filter_fields bits 32 and up */
+#define RT_ACL_FH_DIP6 0x10u        /* bit 36 INGRESS_IPV6_DIP */
+#define RT_ACL_FH_IPV4_TAGIF 0x40u  /* bit 38 */
+#define RT_ACL_FH_IPV6_TAGIF 0x80u  /* bit 39 */
+#define RT_ACL_FH_ICMPV6 0x100u     /* bit 40 INGRESS_L4_ICMPV6: ICMPv6 only */
 enum { RT_ACL_DROP, RT_ACL_PERMIT, RT_ACL_TRAP, RT_ACL_QOS, RT_ACL_TRAP_TO_PS };
 #define RT_ACL_QOS_SHARE_METER 0x20u
 #define RT_ACL_QOS_PRIORITY 0x80u

@@ -791,10 +791,19 @@ static void pass_l2scan(const struct hw *h, struct dstate *d, int n, FILE *o)
 
 /* The kernel's packet redirect to user app 5, stock sfpapp (hw.h
  * sfp_app_recv): with no one registered it says "send to user app (5)
- * fail (-1)" every 1.2 s. The daemon takes app 5 and drops what comes:
- * in-band LOID and factory-reset commands from the host, which odi does
- * not offer. Every pass (a failed registration every 60), the count to
- * P_SFPAPP for show status: "<count> <last command> <errno>". */
+ * fail (-1)" every 1.2 s. The daemon takes app 5 and drops what comes.
+ * Stock sfpapp's commands, the payload's first byte (libpr's receive
+ * strips only the 16-byte netlink header, libpr 1064..10a4): 1 set the
+ * LOID and its password (the 24 + 12 bytes after it, a payload of at
+ * least 37; flash set, then omcicli set loid), 2 `flash default cs`, 3
+ * the LOID auth status, which it answers with one byte to user app 7
+ * (ptk_redirect_userApp_sendPkt(sock, 7, 0, 1, &status), sfpapp
+ * 400b40..400be4): the first digit `omcicli get loidauth` prints, the
+ * OLT's ONT-G credentials status. odi holds no LOID auth status and
+ * offers none of the three in-band: the LOID is identity.loid, a reset
+ * is odi's own, and a host that asks 3 gets no answer. Every pass (a
+ * failed registration every 60), the count to P_SFPAPP for show status:
+ * "<count> <last command> <errno>". */
 static void pass_sfp_app(const struct hw *h, int n)
 {
 	static long long count;

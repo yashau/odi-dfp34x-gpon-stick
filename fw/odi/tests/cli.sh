@@ -139,10 +139,10 @@ run 0 set switch.max_frame 1600
 : >"$T/log"
 FAKE_METER_FAIL=600 run 1 config apply
 has 'rtk_rate_shareMeter_set' "$T/out"
-has 'max frame 1600 on lan and pon' "$T/out"
+has 'max frame 1600: the PON profile and the one lan, port 1 and cpu share' "$T/out"
 has '1 step failed; rolling back' "$T/out"
 has '^rolling back 3 keys$' "$T/out"
-has 'max frame 2000 on lan and pon' "$T/out"
+has 'max frame 2000: the PON profile and the one lan, port 1 and cpu share' "$T/out"
 has 'storm control set (2 meters)' "$T/out"
 lacks 'failed too' "$T/out"
 has 'the pending config is kept' "$T/out"

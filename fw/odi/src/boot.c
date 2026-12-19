@@ -443,11 +443,14 @@ static void acl_dhcp6(struct rt_rg_acl *a, uint16_t sport, uint16_t dport, int m
 	}
 }
 
-/* An IPv6 destination with its mask, from the PON. */
+/* ICMPv6 to an IPv6 destination with its mask, from the PON: stock
+ * libmib sets the destination and IPv6 bits (0x90, 2IY3 2ee5c), then
+ * INGRESS_L4_ICMPV6 (0x100, 2ee7c), so only ICMPv6 (neighbour
+ * discovery) to these groups is prioritised, not all IPv6 to them. */
 static void acl_dip6(struct rt_rg_acl *a, const uint8_t dip[16], const uint8_t mask[16])
 {
-	acl_prio(a, RT_ACL_FH_DIP6 | RT_ACL_FH_IPV6_TAGIF | RT_ACL_FH_DIP6_MASK,
-		 RT_ACL_F_INGRESS_PORT, RG_ACL_PON);
+	acl_prio(a, RT_ACL_FH_DIP6 | RT_ACL_FH_IPV6_TAGIF | RT_ACL_FH_ICMPV6, RT_ACL_F_INGRESS_PORT,
+		 RG_ACL_PON);
 	memcpy(a->dip6, dip, 16);
 	memcpy(a->dip6_mask, mask, 16);
 	a->ipv6_tagif = 1;
@@ -508,11 +511,12 @@ static int step_rg_acls(const struct hw *h, FILE *o, const unsigned char *macp)
 	fails += acl_add(h, o, "DHCPv6 to the client", &a);
 	acl_dhcp6(&a, 546, 547, 0);
 	fails += acl_add(h, o, "DHCPv6 to the server", &a);
-	/* neighbour discovery multicast from the PON */
+	/* neighbour discovery from the PON: ICMPv6 to the solicited-node
+	 * and all-nodes groups */
 	acl_dip6(&a, sn, sn_mask);
-	fails += acl_add(h, o, "IPv6 solicited-node multicast", &a);
+	fails += acl_add(h, o, "ICMPv6 to solicited-node multicast", &a);
 	acl_dip6(&a, all, all_mask);
-	fails += acl_add(h, o, "IPv6 all-nodes", &a);
+	fails += acl_add(h, o, "ICMPv6 to all-nodes", &a);
 	/* PPPoE discovery, then session (stock also sets the IPv4 and IPv6
 	 * tagif bits with both values 0: not IP) */
 	acl_eth(&a, 0, RG_ACL_LAN | RG_ACL_PON, 0x8863);
@@ -888,8 +892,9 @@ static int init_steps(const struct hw *h, FILE *o)
 	/* stock runlansds.sh's next line (2IY3; the 2C3 has no such entry).
 	 * No userland binary reads it, so what the kernel does with it is
 	 * not in the dumps: written as stock leaves it. sfpapp, which stock
-	 * starts next, only handles in-band LOID and factory-reset commands
-	 * and stays out; odi daemon takes its user app 5 (pass_sfp_app). */
+	 * starts next, only handles the host's in-band LOID set, factory
+	 * reset and LOID auth status query, and stays out; odi daemon takes
+	 * its user app 5 (pass_sfp_app). */
 	fails += wproc(h, o, "/proc/lan_sds/sfp_app", "1");
 
 	/* RG and the OMCI driver, in stock's order: rc3's initRGapi
@@ -976,6 +981,10 @@ rg_done:
 		fails++;
 	} else {
 		fails += wproc(h, o, "/sys/class/net/br0/bridge/forward_delay", "0");
+		/* stock startup 4022a0..4022f8: "/bin/echo %d %s >" it with
+		 * RG_get_lan_phyPortId(0) (LAN port 0) and ELANVIF[0], libmib's
+		 * "eth0.2". libmib's "%d nas0" write is the WAN connection
+		 * start's (21dac), and odi makes no WAN interface. */
 		fails += wproc(h, o, "/proc/rtl8686gmac/dev_port_mapping", "0 eth0.2");
 #ifdef ODI_DEBUG
 		if (!skip_rg)
@@ -988,6 +997,9 @@ rg_done:
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
 		fails += step_pins(h, c, o);
 	}
+	/* stock startup 402e94..402ecc writes "0" here; boa's "echo 3 >
+	 * /proc/power_flag" is the first thing its firmware upload handler
+	 * does (431428), not part of the start */
 	fails += wproc(h, o, "/proc/power_flag", "0");
 
 	STEP(o, "switch");
