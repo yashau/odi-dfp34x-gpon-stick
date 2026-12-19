@@ -49,6 +49,11 @@ int reg_find(const char *path);
 /* Names of classes/backends for output. */
 const char *reg_class_name(int c);
 
+/* The PLOAM password: 10 bytes (omci_app keeps at most 10 of -p, stock
+ * boa's ASCII format takes 10 characters), 20 hex digits written out. */
+#define OMCI_PLOAM_LEN 10
+#define OMCI_PLOAM_HEX 20
+
 /* Validators, exported for tests. */
 int chk_gpon_sn(const char *s, char *m, size_t cap);
 int chk_vendor_id(const char *s, char *m, size_t cap);

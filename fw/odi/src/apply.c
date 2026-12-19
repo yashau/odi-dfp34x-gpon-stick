@@ -208,9 +208,15 @@ int storm_drift(const struct cfg *c, const struct rtio *ro)
 	return n;
 }
 
-/* rtk_switch_maxPktLenByPort_set on the LAN and PON ports. The design
- * named maxPktLenLinkSpeed_set, but diag answers "Not support" for the
- * link-speed form on this chip and uses ByPort. */
+/* rtk_switch_maxPktLenByPort_set once per length profile: the 9602C
+ * has two, one for the PON port and one every other port shares (LAN,
+ * port 1 and the CPU port), so the set on the LAN port is the length of
+ * all three (dal_rtl9602c_switch_maxPktLenByPort_set: stock librtk's
+ * copy, 4528c, writes the port's profile and points the port at it;
+ * _maxPktLen_swap, 45074, flips every port's choice at once, so the
+ * split stays PON against the rest). The
+ * design named maxPktLenLinkSpeed_set, but diag answers "Not support"
+ * for the link-speed form on this chip and uses ByPort. */
 int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 {
 	uint32_t len = (uint32_t)cfg_int(c, K("switch.max_frame"));
@@ -219,11 +225,11 @@ int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 
 	rt_enc_maxpkt_set(buf, RT_PORT_LAN, len);
 	if ((rc = rt_do_set(rt, RT_MAXPKT_SET, buf)))
-		return rtfail(out, "rtk_switch_maxPktLenByPort_set (lan)", rc);
+		return rtfail(out, "rtk_switch_maxPktLenByPort_set (lan: the non-PON profile)", rc);
 	rt_enc_maxpkt_set(buf, RT_PORT_PON, len);
 	if ((rc = rt_do_set(rt, RT_MAXPKT_SET, buf)))
-		return rtfail(out, "rtk_switch_maxPktLenByPort_set (pon)", rc);
-	fprintf(out, "  max frame %u on lan and pon\n", len);
+		return rtfail(out, "rtk_switch_maxPktLenByPort_set (pon: the PON profile)", rc);
+	fprintf(out, "  max frame %u: the PON profile and the one lan, port 1 and cpu share\n", len);
 	return 0;
 }
 

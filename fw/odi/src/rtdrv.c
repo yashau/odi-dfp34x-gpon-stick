@@ -253,7 +253,8 @@ const char *const rt_mib_names[RT_MIB_NCOUNTERS] = {
 int rt_mib_supported(int idx)
 {
 	/* dal_rtl9602c_stat_port_get's jump table (librtk 0x4a2fc): these
-	 * types go to its RT_ERR_FAILED return */
+	 * types go to its "return 1" (4a3cc), RT_ERR_INPUT, the code its
+	 * port and index checks return too (RT_ERR_FAILED is -1) */
 	static const unsigned char none[] = { 4,  10, 12, 15, 16, 17, 23, 27, 28, 29, 30, 31,
 					      36, 37, 38, 39, 40, 41, 42, 54, 55, 56, 58 };
 	unsigned i;
@@ -1067,6 +1068,21 @@ void rt_enc_rg_intf_find(uint8_t *buf, int32_t idx)
 int32_t rt_dec_rg_intf_idx(const uint8_t *buf)
 {
 	return (int32_t)rt_be32(buf + 0x188);
+}
+
+int rt_dec_rg_intf_is_wan(const uint8_t *buf)
+{
+	return rt_be32(buf + RT_RG_INTF_IS_WAN) != 0;
+}
+
+const char *const rt_wan_type_names[8] = {
+	"static", "dhcp", "pppoe", "bridge", "pptp", "l2tp", "dslite", "pppoe-dslite",
+};
+
+void rt_dec_rg_wan(const uint8_t *buf, uint32_t *type, uint8_t mac[6])
+{
+	*type = rt_be32(buf + 0x24);
+	memcpy(mac, buf + 0x28, 6);
 }
 
 void rt_enc_rg_intf_del(uint8_t *buf, int32_t idx)

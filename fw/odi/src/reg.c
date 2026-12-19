@@ -61,6 +61,46 @@ static int ishex(int c)
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
+/* The PLOAM password: 20 hex digits (the 10 bytes, as stock boa stores
+ * GPON_PLOAM_PASSWD), or at most 10 printable characters without spaces
+ * (boa's ASCII format), or empty (no -p). omci_app hex-decodes -p
+ * whatever it holds (omci.c omci_ploam_hex), so a 10-character password
+ * of hex digits is still ASCII: the hex form is 20 digits. */
+static int chk_ploam(const char *s, char *m, size_t cap)
+{
+	size_t n = strlen(s), k;
+
+	if (n == OMCI_PLOAM_HEX) {
+		for (k = 0; k < n && ishex((unsigned char)s[k]); k++)
+			;
+		if (k == n)
+			return 0;
+	}
+	if (n > OMCI_PLOAM_LEN)
+		return msg(m, cap,
+			   "must be 20 hex digits (the 10 bytes) or at most 10 printable "
+			   "characters");
+	return chk_token(s, m, cap);
+}
+
+/* omci_app -f's mask: strtoul(mask, NULL, 10), 0 = its default; -f
+ * always takes it (omci_app 406404). */
+static int chk_log_mask(const char *s, char *m, size_t cap)
+{
+	unsigned long long v = 0;
+
+	if (!*s)
+		return msg(m, cap, "must be a decimal number (0 = omci_app's default mask)");
+	for (; *s; s++) {
+		if (*s < '0' || *s > '9')
+			return msg(m, cap, "must be a decimal number (0 = omci_app's default mask)");
+		v = v * 10 + (unsigned)(*s - '0');
+		if (v > 0xffffffffULL)
+			return msg(m, cap, "must be at most 4294967295");
+	}
+	return 0;
+}
+
 /* GPON serial: 4-character vendor ID + 8 hex digits, or empty (unset). */
 int chk_gpon_sn(const char *s, char *m, size_t cap)
 {
@@ -421,8 +461,14 @@ const char *reg_class_name(int c)
 const struct key reg_keys[] = {
 	S("identity.gpon_sn", AC_REBOOT, BK_OMCI, 0, 12, chk_gpon_sn, "\"\"",
 	  "GPON serial (GPON_SN), omci_app -s"),
-	S("identity.ploam_password", AC_REBOOT, BK_OMCI, KF_SECRET, 36, chk_token, "\"\"",
-	  "PLOAM password (GPON_PLOAM_PASSWD), omci_app -p"),
+	S("identity.ploam_password", AC_REBOOT, BK_OMCI, KF_SECRET, OMCI_PLOAM_HEX, chk_ploam, "\"\"",
+	  "PLOAM password (GPON_PLOAM_PASSWD), omci_app -p: 20 hex digits, or up to 10 "
+	  "characters (sent hex-encoded, zero-padded)"),
+	/* 24 and 12: omci_app's loid[24] and loidPwd[12] (omci_app 4061c4,
+	 * 406238), the widths of ONT-G's Logical ONU ID and password, which
+	 * it copies whole (libomci_mib 31d10..31da0). A full 24-character
+	 * LOID has no NUL there; only omci_app's own config dump prints
+	 * it with %s (libomci_mib 24e18), running on into the password. */
 	S("identity.loid", AC_REBOOT, BK_OMCI, 0, 24, chk_token, "\"\"", "LOID, omci_app -l"),
 	S("identity.loid_password", AC_REBOOT, BK_OMCI, KF_SECRET, 12, chk_token, "\"\"",
 	  "LOID password, omci_app -w"),
@@ -452,8 +498,8 @@ const struct key reg_keys[] = {
 	  "omci_app -slot_veip (OMCI_VEIP_SLOT_ID, stock default 255)"),
 	B("omci.mac_filter_mc", AC_REBOOT, BK_OMCI, 0, "false", "omci_app -pon_mac_filter_mc"),
 	E("omci.log", AC_REBOOT, BK_OMCI, 0, en_omci_log, "\"off\"", "omci_app -f"),
-	S("omci.log_mask", AC_REBOOT, BK_OMCI, 0, 10, chk_token, "\"0\"",
-	  "omci_app -f mask (OMCI_LOGFILE_MASK); empty = omitted"),
+	S("omci.log_mask", AC_REBOOT, BK_OMCI, 0, 10, chk_log_mask, "\"0\"",
+	  "omci_app -f mask (OMCI_LOGFILE_MASK), decimal; 0 = omci_app's default (0x8150)"),
 	E("omci.debug", AC_REBOOT, BK_OMCI, 0, en_omci_debug, "\"err\"",
 	  "omci_app -d (stock OMCI_DBGLVL 0 = err)"),
 	I("omci.wan_qos_queues", AC_REBOOT, BK_OMCI, 0, 1, 8, "1",
@@ -518,7 +564,7 @@ const struct key reg_keys[] = {
 	B("switch.enforce_storm_control", AC_LIVE, BK_DAEMON, 0, "false",
 	  "re-assert storm control when OMCI changes it"),
 	I("switch.max_frame", AC_LIVE, BK_MAXFRAME, 0, 1518, 16383, "1536",
-	  "max frame length on the LAN and PON ports"),
+	  "max frame length: the PON port's, and the one LAN, port 1 and CPU share"),
 	I("switch.learning_limit", AC_LIVE, BK_L2, KF_CONFIRM, 0, 2048, "0",
 	  "most MACs RG learns on the LAN port, frames from more dropped; 0 = unlimited"),
 	B("switch.enforce_mac_table", AC_LIVE, BK_DAEMON, 0, "false",
