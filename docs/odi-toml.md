@@ -267,8 +267,7 @@ grace = 10
 A read-only SNMPv2c agent and traps in `odi daemon`. All `live` (the socket
 is reopened when `listen` or `port` change). Off until `enable = true` and a
 `community` are set. MIB: [`fw/odi/mib/ODI-MIB.txt`](../fw/odi/mib/ODI-MIB.txt);
-objects and traps: [custom-firmware.md, SNMP and
-events](custom-firmware.md#snmp-and-events).
+OIDs, traps and events: [monitoring.md, SNMP](monitoring.md#snmp).
 
 | Key | Note |
 |---|---|
@@ -293,7 +292,8 @@ rx_power_low = "-27"
 
 `odi daemon` keeps every line (kernel, `odi`, `omci_app`, dropbear) in a ring
 in RAM (`odi log`) and can forward them over UDP syslog. Nothing is written to
-flash. All `live`, `level` included.
+flash. All `live`, `level` included. Sources, format and the structured
+data odi sends: [monitoring.md, Syslog](monitoring.md#syslog).
 
 | Key | Note |
 |---|---|
@@ -327,8 +327,8 @@ servers = ["pool.ntp.org", "192.0.2.123"]
 ## [metrics]
 
 Prometheus `/metrics` (text format 0.0.4) over plain HTTP in `odi daemon`,
-read-only. All `live`. Metric list: [custom-firmware.md, Prometheus
-/metrics](custom-firmware.md#prometheus-metrics).
+read-only. All `live`. Metric list: [monitoring.md, Prometheus
+metrics](monitoring.md#prometheus-metrics).
 
 | Key | Note |
 |---|---|

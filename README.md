@@ -1,102 +1,142 @@
-# yMod for the ODI DFP-34X-2IY3
+# yMod
 
-**yMod** is a replacement firmware for the ODI **DFP-34X-2IY3** GPON SFP
-stick (the variant sold now), for running it in place of an ISP's ONT. It
-keeps the stock kernel and the Realtek OMCI stack (the **stock base**,
-`V1.1.4-250620`) and replaces everything else with one static C program,
-[`odi`](docs/odi-cli.md), configured by one file,
-[`/var/config/odi.toml`](docs/odi-toml.md). The stick is always a bridge.
+**yMod** is custom firmware for ODI DFP-34X GPON SFP sticks, for running a
+stick in place of an ISP's ONT. Per stick it keeps the stock kernel and the
+Realtek OMCI stack (the **stock base**) and replaces the rest of the
+userland with one static C program, [`odi`](docs/odi-cli.md), configured by
+one file, [`/var/config/odi.toml`](docs/odi-toml.md). The stick is always a
+bridge: no web server, router, DHCP or PPP.
 
-ODI is the stick's manufacturer; the command, config keys and paths keep the
+ODI is the sticks' manufacturer; the command, config keys and paths keep the
 name `odi`.
 
-## Status
+## Supported hardware
 
-| | |
-|---|---|
-| Stage | in trial on a live Calix AXOS OLT |
-| Service | PPPoE confirmed, router tagging VLAN 10 (`vlan.mode = "auto"`) |
-| Untagged router (`vlan.mode = "pvid"`) | built, pending a stick trial |
-| Other sticks | the DFP-34X-2C3 runs the stock firmware with the boot hook ([stock-firmware.md](docs/stock-firmware.md)); the two differ in hardware and firmware, and yMod targets the 2IY3 only |
+| Stick | yMod | Stock base | Notes |
+|---|---|---|---|
+| DFP-34X-2IY3 | supported; in trial on a live Calix AXOS OLT | `V1.1.4-250620` | PPPoE confirmed with the router tagging VLAN 10 (`vlan.mode = "auto"`); untagged router (`vlan.mode = "pvid"`) built, pending a stick trial. Stock: [dfp-34x-2iy3.md](docs/dfp-34x-2iy3.md) |
+| DFP-34X-2C3 | planned | | until then: stock firmware with the boot hook ([stock-firmware.md](docs/stock-firmware.md)) |
 
-Anything marked unverified in the docs (`[unverified]` in `odi show`) has not
-been proven on a stick yet.
+The sticks differ in hardware and firmware; each gets its own build, and
+facts about one don't carry over to the other. Values marked
+`[unverified]` in `odi show` have not been proven on a stick yet.
 
 ## Features
 
-| Area | yMod | Stock base |
-|---|---|---|
-| Config | one TOML file; `set` → `diff` → `apply [--confirm]` → `save`, with rollback | `lastgood*.xml` via `configd`, web UI |
-| Access | SSH as root, key-only (ed25519; at most 2 interactive sessions, unlimited without a PTY), serial console | telnet (one session), web UI |
-| Lockout safety | `--confirm <time>` on every change that can cut off management; rolls back unless confirmed, across a reboot too | none |
-| Firmware upgrade | `odi system firmware install`: streamed to the inactive bank, MD5-checked against the build's manifest, trial boot, health guard, explicit commit | web UI upload |
-| Boot safety | trial guard (reboots to the committed bank unless healthy), boot-loop safe mode | none |
-| OLT image control | the OLT can't activate or commit images; software download always fails | OLT may replace the firmware |
-| VLAN | `auto` (OLT rules) or `pvid` (untagged router) | auto, manual (manual PVID has no effect on the 2IY3) |
-| Host SerDes | stock's auto search, or a fixed mode under `--confirm` | auto search |
-| Switch | storm control (and re-asserting it against OMCI), max frame, MAC table, host port speed/duplex/pause | fixed storm-control defaults |
-| Monitoring | `odi show`, SNMPv2c agent and traps, Prometheus `/metrics`, events | web UI |
-| Logging and time | log ring in RAM, remote syslog (RFC 5424/3164), SNTP, saved clock | `syslogd` in RAM |
-| PON watchdogs | CDR reset, optional host link drop while PON is down, optional stall recovery | `pondetect` |
-| Backup | `odi system backup` / `restore` of identity, config and host key | none |
-| Size | 1.45 MB rootfs, 1.1 MB free; no web server, router, DHCP or PPP code | 2.5 MB, 33 KB free |
+GPON, OMCI and VLAN
 
-## Quick start
+- GPON identity (serial, PLOAM password, LOID, vendor strings, MAC and
+  `MAC_KEY`) and the stock `omci_app` options, from `odi.toml`
+  ([`[identity]`](docs/odi-toml.md#identity), [`[omci]`](docs/odi-toml.md#omci)).
+- VLAN modes: `auto` (the OLT's rules, router tags) or `pvid` (untagged
+  router, single-VLAN service); `odi show status` names the values to use
+  ([`[vlan]`](docs/odi-toml.md#vlan)).
+- The OLT can't replace the firmware: OMCI software download always fails
+  and its bank activate/commit are refused
+  ([OMCI hazards](docs/custom-firmware.md#omci-hazards)).
+- PON watchdogs: CDR reset, optional host link drop while the PON is down,
+  optional stall recovery ([`[pon]`](docs/odi-toml.md#pon)).
 
-Full runbook, with what each step should print and how to go back:
-[docs/first-flash.md](docs/first-flash.md). In short:
+Switch and host port
 
-1. **Back up** both banks and the config partition, MD5-checked
-   (`tools/stick-nc.py dump` on the stock base). yMod is built from your own
-   rootfs dump; no firmware image is in this repository.
-2. **Build** (Docker; the first build compiles a toolchain, 15 to 25 minutes):
+- Host SerDes: stock's auto search, or a fixed mode
+  ([`[host]`](docs/odi-toml.md#host)); host port speed, duplex and pause.
+- Storm control per type and port, in pps or kbps, optionally re-asserted
+  against OMCI; max frame length; LAN MAC learning limit
+  ([`[switch]`](docs/odi-toml.md#switch)).
+- Port counters: `odi show counters` ([odi-cli.md](docs/odi-cli.md#odi-show-counters-lanpon---all---clear)).
+
+Management
+
+- Management address, VLAN, up to 4 extra addresses, gateway, DNS
+  ([`[management]`](docs/odi-toml.md#management)).
+- SSH (dropbear) as root, key-only, ssh-ed25519; keys baked into the image
+  plus up to 16 in config ([`[ssh]`](docs/odi-toml.md#ssh)). Root shell
+  on the `ttyS0` serial console.
+
+Monitoring ([monitoring.md](docs/monitoring.md))
+
+- SNMPv2c agent, read-only, with ODI-MIB (GPON state and alarms, optics,
+  firmware banks, `omci_app`, config state) and traps
+  ([SNMP](docs/monitoring.md#snmp)).
+- Prometheus `/metrics` on TCP 9100 ([metrics](docs/monitoring.md#prometheus-metrics)).
+- Log ring in RAM (`odi log`), remote syslog over UDP, RFC 5424 or 3164,
+  with structured data ([syslog](docs/monitoring.md#syslog)).
+- Events for every failure and recovery: GPON down/up, PON alarms, RX
+  power low, `omci_app` down, config rollback, host link drop, PON
+  recovery, safe mode ([events](docs/monitoring.md#events)).
+- SNTP client and a saved clock (no RTC); DNS resolver for odi's host names
+  ([time](docs/monitoring.md#time)).
+- `odi show`: status, PON, optics, OMCI, identity, time, DNS
+  ([odi-cli.md](docs/odi-cli.md#show)).
+
+Configuration ([odi-cli.md, Config](docs/odi-cli.md#config))
+
+- Three copies: pending, applied, startup. `odi set` → `odi config diff`
+  → `odi config apply` → `odi config save`.
+- Apply classes: `live` (at once) or `reboot` (written to `odi.toml`, used
+  from the next boot; `odi show status` lists what waits).
+- `apply --confirm <time>` for anything that can cut off management: rolled
+  back unless confirmed, across a reboot too. `odi config rollback`.
+- First boot imports the stock XML settings; `odi import` again on demand
+  ([import](docs/odi-cli.md#import)).
+- Backup and restore of config, identity and host key
+  ([backup](docs/odi-cli.md#system-backup-and-restore)).
+
+Safety and upgrades
+
+- Firmware install to the inactive bank, streamed and MD5-checked against
+  the build's manifest, then a one-time trial boot and an explicit commit;
+  the running bank is never written
+  ([system firmware](docs/odi-cli.md#system-firmware)).
+- Trial guard: a trial boot that isn't healthy within
+  `system.trial_timeout` (180 s) reboots to the committed bank
+  ([design](docs/custom-firmware.md#the-trial-guard)).
+- Boot-loop safe mode: after 3 unhealthy boots in a row the stick runs on
+  built-in defaults, still sending syslog and traps
+  ([safe mode](docs/odi-cli.md#system-safe-mode)).
+- Hardware watchdog ([`[system]`](docs/odi-toml.md#system)).
+- Debug image (`ODI_DEBUG=1`): a boot log on the config partition that the
+  stock bank can read after a fallback; for trial boots only, never
+  committed ([first-flash.md](docs/first-flash.md#debug-image)).
+
+## Quick start (2IY3)
+
+Runbook with expected output and the way back:
+[docs/first-flash.md](docs/first-flash.md).
+
+1. Back up both banks and the config partition, MD5-checked
+   (`tools/stick-nc.py dump` on the stock base). The image is built from
+   your own rootfs dump; no firmware is in this repository.
+2. Build (Docker; the first build compiles a toolchain, 15 to 25 minutes;
+   [fw/README.md](fw/README.md)):
 
    ```sh
    fw/build-image.sh rN.bin ~/.ssh/id_ed25519.pub rootfs.bin
    ```
 
    Writes `rootfs.bin` and `rootfs.bin.manifest`; the key file's
-   ssh-ed25519 keys are baked in as the only way in.
-3. **Write the inactive bank** and arm a one-time trial boot: from the stock
-   base with `tools/flash-inactive-bank.sh <padded-md5>` on the stick, from
-   yMod with `odi system firmware install --manifest`. The running bank is
-   never written.
-4. **Trial boot**: `reboot`. The first boot imports the stock settings into
-   `odi.toml`. The **trial guard** reboots back to the committed bank unless,
-   within 180 s, `odi init` succeeded, SSH listens, `odi daemon` and
-   `omci_app` run, the host link is up and the stick has received unicast
-   traffic. Send it some (`ping`).
-5. **Check** as root over SSH: `odi system firmware status`, `odi show
-   status`, `odi show pon`.
-6. **Commit**: `odi system firmware install --commit`. Until then any reboot
-   returns to the committed (stock) bank.
-
-Then configure: [docs/odi-cli.md](docs/odi-cli.md#config).
+   ssh-ed25519 keys are the only way in.
+3. Write the inactive bank and arm a trial boot: from the stock base
+   `tools/flash-inactive-bank.sh <padded-md5>`, from yMod
+   `odi system firmware install --manifest`.
+4. `reboot`. The first boot imports the stock settings. Send the stick some
+   unicast (`ping`): the trial guard wants it.
+5. Check: `odi system firmware status`, `odi show status`, `odi show pon`.
+6. Commit: `odi system firmware install --commit`. Until then a reboot
+   returns to the committed bank.
 
 ```sh
 odi set vlan.mode pvid
 odi set vlan.vid 66                    # the PON-side VID from `odi show status`
 odi config diff
-odi config apply                       # reboot-class: written to odi.toml, used from the next boot
+odi config apply                       # reboot-class: used from the next boot
 ```
 
-## Safety
-
-- **Keep stock as the committed fallback** until yMod has run for a while.
-  The other bank stays untouched; going back is one trial boot
-  ([first-flash.md](docs/first-flash.md#8-keep-it-or-go-back)).
-- **The trial guard** only covers the first boot of a new bank. After
-  `--commit` the safety nets are `--confirm` and safe mode.
-- **Use `--confirm`** for anything that touches management, the host link,
-  SSH or the MAC; `odi` refuses those changes without it.
-- **It's the ISP's live OLT.** Reboot at quiet times and not in a loop: each
-  reboot drops the WAN for about 3 minutes, and a flapping ONU may be flagged.
-- **Debug image** (`ODI_DEBUG=1 fw/build-image.sh ...`) for a trial on a
-  stick that may become unreachable: it keeps a boot log on the config
-  partition, readable from the stock bank after the fallback
-  ([first-flash.md](docs/first-flash.md#debug-image)). Never commit it.
-- Never share an identity: GPON serials, PLOAM passwords, MACs, `MAC_KEY`s.
-  Backups hold them.
+Keep the stock bank committed as the fallback until yMod has run for a
+while. It's the ISP's live OLT: reboot at quiet times, never in a loop.
+Never share an identity (serials, PLOAM passwords, MACs, `MAC_KEY`s);
+backups hold them.
 
 ## Docs
 
@@ -104,13 +144,14 @@ odi config apply                       # reboot-class: written to odi.toml, used
 |---|---|
 | [docs/odi-cli.md](docs/odi-cli.md) | every `odi` command: synopsis, behaviour, output, exit codes |
 | [docs/odi-toml.md](docs/odi-toml.md) | `odi.toml`: files, format, apply classes, every table, full example |
-| [docs/odi-reference.md](docs/odi-reference.md) | every command and key (generated from the source) |
+| [docs/odi-reference.md](docs/odi-reference.md) | every command and key, generated from the source |
+| [docs/monitoring.md](docs/monitoring.md) | SNMP agent, ODI-MIB OIDs and traps, Prometheus metrics, syslog, events, time |
 | [docs/first-flash.md](docs/first-flash.md) | runbook: first flash, trial boot, commit, going back, debug image |
 | [docs/custom-firmware.md](docs/custom-firmware.md) | design: stock boot, hardware access, boot sequence, daemon, SNMP, upgrades, decisions |
 | [docs/odi-coverage.md](docs/odi-coverage.md) | which stock settings and functions `odi.toml` covers, per stick |
 | [fw/README.md](fw/README.md) | building, versioning, checks, image assembly |
 | [docs/dfp-34x-2iy3.md](docs/dfp-34x-2iy3.md) | the 2IY3 on its stock base: defaults, telnet, setup |
-| [docs/stock-firmware.md](docs/stock-firmware.md) | running a 2C3 or 2IY3 on stock firmware: identity, VLAN, boot hook, SerDes, router |
+| [docs/stock-firmware.md](docs/stock-firmware.md) | a 2C3 or 2IY3 on stock firmware: identity, VLAN, boot hook, SerDes, router |
 | [docs/ssh-firmware.md](docs/ssh-firmware.md) | stock 2IY3 with key-only SSH added |
 | [docs/firmware-mod.md](docs/firmware-mod.md) | stock flash layout, boot hook build, try-boot, commit, revert |
 | [docs/calix-axos.md](docs/calix-axos.md) | Calix AXOS OLT: identity, storm control, VLAN translation, management |
@@ -123,8 +164,8 @@ odi config apply                       # reboot-class: written to odi.toml, used
 
 ```
 fw/                            yMod: toolchain, BusyBox, dropbear, odi, image assembly (fw/README.md)
-fw/odi/                        the odi program, its tests and fuzzers
-fw/image/                      files laid into the image (inittab, rcS, patches, keep list)
+fw/odi/                        the odi program, its tests, fuzzers and ODI-MIB (fw/odi/mib)
+fw/image/                      files laid into the image (inittab, rcS, patches, keep list, debug overlay)
 tools/                         host and stick scripts (SSH/telnet helpers, flashing, MD5, checks)
 stick/, examples/              the stock-firmware boot hook and rc.local scripts
 docs/                          the docs above
@@ -133,8 +174,8 @@ docs/                          the docs above
 ## Disclaimer
 
 Only use an identity that belongs to your own service, keep the original
-firmware bank until the new one is proven, and keep backups of every partition
-you overwrite. No firmware images are included here.
+firmware bank until the new one is proven, and keep backups of every
+partition you overwrite. No firmware images are included here.
 
 ## License
 

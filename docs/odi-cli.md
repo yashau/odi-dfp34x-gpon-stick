@@ -222,7 +222,7 @@ The time column says how far to trust the clock:
 `[uptime]` only: clock not set. `~`: restored from the saved clock, an
 estimate. A plain date: NTP-synced, UTC. Lines lost to the ring wrapping
 while being read are reported on stderr. Remote syslog and its format:
-[odi-toml.md, \[log\]](odi-toml.md#log).
+[monitoring.md, Syslog](monitoring.md#syslog).
 
 ## Config
 
@@ -250,13 +250,8 @@ it per key):
 | Class | `config apply` does | Keys |
 |---|---|---|
 | `live` | applies it to the running stick at once; daemon keys on the daemon's next pass (1 s) | `[management]`, `[switch]`, `[pon]`, `[snmp]`, `[log]`, `[ntp]`, `[metrics]`, `host.speed`, `host.duplex`, `host.flow_control`, `ssh.authorized_keys` |
-<<<<<<< HEAD
-| `reboot` | writes it to the startup config at once (and `omci_app`'s files for OMCI keys), adds it to `/var/run/odi/reboot-required`; used from the next boot | `[identity]`, `[omci]` (including `omci.debug`), `[vlan]`, `host.sds_mode`, `ssh.port`, `[system]` |
-| `+ confirm` | refused without `--confirm <time>`: the change can cut off management | `identity.mac`, `identity.mac_key`, `host.*`, `management.address`, `management.vlan`, `management.extra_addresses`, `ssh.*`, `switch.learning_limit` |
-=======
 | `reboot` | writes that key into the startup config at once (no other key); used from the next boot. Until then everything runs on the boot's value: `omci_app` (also when `odi daemon` restarts it), the `flash` shim, `odi sshd`, `show` | `[identity]`, `[omci]` (including `omci.debug`), `[vlan]`, `host.sds_mode`, `ssh.port`, `[system]` |
 | `+ confirm` | refused without `--confirm <time>`: the change can cut off management | `identity.mac`, `identity.mac_key`, `host.*`, `management.address`, `management.vlan`, `management.extra_addresses`, `ssh.*`, `switch.learning_limit` |
->>>>>>> origin/main
 
 `odi config apply` never restarts `omci_app`: as on the stock base,
 `omci_app` reads its settings at boot. Keys waiting for a reboot show in
