@@ -160,21 +160,24 @@ acls="$acl_me,$acl_bc,$acl_dhcp,set 13253 len 12,rg rtk_rg_shareMeter_set 14 80 
 # the management trap: LAN port (0x1) and br0's MAC (0x80) -> trap to
 # the protocol stack (4), weight 500, after the gateway service ports
 rg_trap="$a @4=00000081 @c=000001f4 @10=00000001 @68=000002aa @6c=bbccdd01 @118=0000ffff @11c=ffffffff @154=00000004"
-# the pins' ARP copy: LAN port (0x1) and ethertype (0x8) 0x0806 -> trap
-# to the protocol stack (4), weight 500, after the address
-rg_arp="$a @4=00000009 @c=000001f4 @10=00000001 @34=00000806 @124=0000ffff @154=00000004"
 has "^$rg_init\$" "$T/log"
 has "^$rg_lan\$" "$T/log"
 has "^$rg_trap\$" "$T/log"
 has 'management trap: LAN port -> 02:aa:bb:cc:dd:01 to the CPU (action 4)' "$T/out"
 has 'RG LAN interface 0: 192.168.1.1/24, vlan 4009, untagged on the host port' "$T/out"
+# no RG ACL traps ARP from the LAN port (it would keep the router's ARP
+# from the PON: RG hands ARP for br0's address to the stack itself), and
+# nothing goes into the switch's L2 table (RG keeps br0's MAC)
+lacks '@10=00000001 @34=00000806 .*@154=0000000[24]$' "$T/log"
+lacks '^l2 add ' "$T/log"
+lacks 'ARP copy\|management pin' "$T/out"
 # stock's order: flood2CPU, initParam_set, port range, proc_to_pipe,
 # storm control, the ACLs (the meter before the DHCPv6 ones), omcidrv,
 # pf_rg; then br0, dev_port_mapping, the LAN interface, the gateway
-# service ports, the management trap, the address, the ARP copy
+# service ports, the management trap, the address
 order=$(grep -E '^(write /proc/rg/|rg |set 1272[5-9] |set 12732 |set 13253 |insmod |bridge |write /proc/rtl8686gmac|mgmt )' "$T/log" |
 	sed 's/^set 127[23][0-9] .*/storm/; s/^mgmt .*/mgmt/' | uniq | tr '\n' ,)
-want="write /proc/rg/layer2LookupMissFlood2CPU 1,$rg_init,write /proc/rg/port_range_used_by_ps 10000 12000,write /proc/rg/proc_to_pipe 1,storm,$acls,insmod /lib/modules/omcidrv.ko,insmod /lib/modules/pf_rg.ko,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01,write /proc/rtl8686gmac/dev_port_mapping 0 eth0.2,$rg_lan,$rg_dns,$rg_ntp,$rg_trap,mgmt,$rg_arp,"
+want="write /proc/rg/layer2LookupMissFlood2CPU 1,$rg_init,write /proc/rg/port_range_used_by_ps 10000 12000,write /proc/rg/proc_to_pipe 1,storm,$acls,insmod /lib/modules/omcidrv.ko,insmod /lib/modules/pf_rg.ko,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01,write /proc/rtl8686gmac/dev_port_mapping 0 eth0.2,$rg_lan,$rg_dns,$rg_ntp,$rg_trap,mgmt,"
 if [ "$order" = "$want" ]; then ok; else bad "RG order: $order"; fi
 has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p 0a1b2c00000000000000 -l us&r1 .*-iot_vid 100 ' "$T/log"
 has 'omci_app started' "$T/out"
@@ -453,128 +456,32 @@ has "^$a @4=00000081 @c=000001f4 @10=00000001 @68=000000e0 @6c=4c867001 @118=000
 FAKE_RG_ACL_GONE=1 run 0 daemon --passes 60
 if [ "$(grep -c '^rg rtk_rg_aclFilterAndQos_add @4=00000081 ' "$T/log")" = 3 ]; then ok; else bad "want 3 trap re-adds"; fi
 has 'management trap did not stay after 3 tries; no longer checked' "$T/out"
-# and the ARP copy likewise
-if [ "$(grep -c "^$rg_arp\$" "$T/log")" = 3 ]; then ok; else bad "want 3 ARP copy re-adds"; fi
-has 'the ARP copy did not stay after 3 tries; no longer checked' "$T/out"
-
-# -- the management pins (pin.h): odi init puts br0's MAC static on the
-# CPU port (3) in VLAN 4009 and the LAN port's PVID, by VLAN (IVL, flags
-# 0x44) and by its FID (0x4, one for both here: FID 0), and the ARP copy
-# (an RG ACL: no raw switch ACL, which the 2IY3 refuses with pf_rg
-# loaded, as the fake does)
+# -- no management pins (pin.h): odi init adds nothing to the switch's
+# L2 table (RG keeps br0's MAC) and no ARP rule to RG (RG hands ARP for
+# br0's address to the stack; a rule would keep the router's ARP from
+# the PON); show status has br0's port alone
 reboot
 run 0 init
-has "odi init:   management pin: br0's MAC static on the CPU port in VLAN 4009/fid 0, 1/fid 0$" "$T/out"
-has 'odi init:   ARP copy: ARP from the LAN port to the protocol stack (RG ACL, weight 500, action 4)$' "$T/out"
-has "^$rg_arp\$" "$T/log"
 lacks '^acl ' "$T/log"
-has '^l2 add vid 4009 fid 0 port 3 flags 0x44$' "$T/log"
-has '^l2 add vid 4009 fid 0 port 3 flags 0x4$' "$T/log"
-has '^l2 add vid 1 fid 0 port 3 flags 0x44$' "$T/log"
-if [ "$(grep -c '^l2 add ' "$T/log")" = 3 ]; then ok; else bad "want 3 L2 adds (the FID entry once)"; fi
+lacks '^l2 add ' "$T/log"
+lacks '@10=00000001 @34=00000806 .*@154=0000000[24]$' "$T/log"
 has 'done, 0 failures' "$T/out"
-absent "$T/run/arp-copy-fails"
-# odi show and odi probe show them (the fake's RG table has the ARP copy
-# at index 1)
 run 0 show status
-has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy RG ACL 1 ok (unverified)$' "$T/out"
+has '^br0 port    eth0.2 ok$' "$T/out"
+lacks '^mgmt pins' "$T/out"
 run 0 probe
-has '^pin l2 vlan 4009 ivl 4009: ok (port=3 flags=0x44 index=' "$T/out"
-has '^pin l2 vlan 1 fid 0: ok (port=3 flags=0x4 index=' "$T/out"
-has '^pin arp rg-acl 1: ok (ports=0x1 ethertype=0x806 action=4)$' "$T/out"
+lacks '^pin l2 \|^pin arp' "$T/out"
 # and the switch ACL entries in use: RG's alone (the fake's 0..3, 94, 95)
 has '^acl 94 template=0 ports=0x4 ' "$T/out"
 lacks '^acl [0-9]* template=0 ports=0x1 ' "$T/out"
 has '^acl entries in use: 6 of 96 read$' "$T/out"
-# the daemon: all there, nothing added
+# the daemon adds none either, also when OMCI moves the LAN port's PVID
+mkdir -p "$R/fake" && echo 66 >"$R/fake/lan_pvid"
 : >"$T/log"
 run 0 daemon --passes 10
 lacks '^l2 add\|^acl \|^rg \|^bridge ' "$T/log"
-lacks 'management pin\|ARP copy\|eth0.2' "$T/out"
-# the ARP copy's add fails in odi init: a warning, not a failure; show
-# status counts it, the daemon adds it (its count stays)
-reboot
-# the last ACL add: the control-packet ones, the trap, the ARP copy
-last=$(($(printf "%s\n" "$acls" | tr "," "\n" | grep -c "^rg rtk_rg_aclFilterAndQos_add") + 2))
-FAKE_RG_FAIL=rtk_rg_aclFilterAndQos_add@$last run 0 init
-has 'odi init:   ARP copy: rtk_rg_aclFilterAndQos_add failed: RT_ERR 0x1003$' "$T/out"
-has 'odi init:   ARP copy: warning: not added; odi daemon retries it (not counted as a failure)$' "$T/out"
-has 'done, 0 failures' "$T/out"
-has '^1$' "$T/run/arp-copy-fails"
-FAKE_ARP_GONE=1 run 0 show status
-has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy missing (1 failed add) (unverified)$' "$T/out"
-FAKE_ARP_GONE=1 run 0 probe
-has '^pin arp: missing (1 failed adds)$' "$T/out"
-# the daemon's add fails too: counted, said at the 2nd and 4th failure
-# only (the 3rd is quiet)
-: >"$T/log"
-FAKE_ARP_GONE=1 FAKE_RG_FAIL=rtk_rg_aclFilterAndQos_add run 0 daemon --passes 30
-if [ "$(grep -c "^$rg_arp\$" "$T/log")" = 3 ]; then ok; else bad "want 3 ARP copy tries"; fi
-if [ "$(grep -c 'odi daemon: ARP copy: rtk_rg_aclFilterAndQos_add failed' "$T/out")" = 2 ]; then ok; else bad "want 2 ARP copy failure lines"; fi
-has '^4$' "$T/run/arp-copy-fails"
-# then it works: added, found from then on
-: >"$T/log"
-FAKE_ARP_GONE=1 run 0 daemon --passes 30
-if [ "$(grep -c "^$rg_arp\$" "$T/log")" = 1 ]; then ok; else bad "want 1 ARP copy add"; fi
-has 'the ARP copy RG ACL was gone; added again' "$T/out"
-run 0 show status
-has '^mgmt pins   .*, ARP copy RG ACL 1 ok (4 failed adds) (unverified)$' "$T/out"
-reboot
-run 0 init
-# OMCI moves the LAN port's PVID while the daemon runs: pinned there
-# within 2 s
-: >"$T/log"
-ODI_DAEMON_TICK_MS=20 "$ODI" daemon --passes 150 >"$T/out" 2>&1 </dev/null &
-dpid=$!
-i=0
-while ! grep -q 'odi daemon: started' "$T/out" 2>/dev/null && [ $i -lt 100 ]; do
-	sleep 0.05
-	i=$((i + 1))
-done
-sleep 0.3
-mkdir -p "$R/fake" && echo 66 >"$R/fake/lan_pvid"
-wait $dpid
-has "odi daemon: the LAN port's PVID changed 1 -> 66 (OMCI?): pinning br0's MAC there" "$T/out"
-has '^l2 add vid 66 fid 0 port 3 flags 0x44$' "$T/log"
-has 'management pin: 1 L2 entry for br0.s MAC added (VLAN 4009/fid 0, 66/fid 0)' "$T/out"
-run 0 show status
-has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy RG ACL 1 ok' "$T/out"
-# the entries and the ARP copy gone: added again within 10 s
-: >"$T/log"
-FAKE_PIN_GONE=1 FAKE_ARP_GONE=1 run 0 daemon --passes 10
-has '^l2 add vid 4009 fid 0 port 3 flags 0x44$' "$T/log"
-has '^l2 add vid 66 fid 0 port 3 flags 0x44$' "$T/log"
-has "^$rg_arp\$" "$T/log"
-has 'the ARP copy RG ACL was gone; added again' "$T/out"
-FAKE_PIN_GONE=1 FAKE_ARP_GONE=1 run 0 show status
-has '^mgmt pins   br0 port eth0.2 ok, L2 0 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy missing (unverified)$' "$T/out"
+lacks 'management pin\|ARP copy\|PVID changed\|eth0.2' "$T/out"
 rm -f "$R/fake/lan_pvid"
-# vlan.mode pvid: the PON's VLAN (vlan.vid) is pf_rg's; the LAN PVID
-# moving there gets no pin
-run 0 set vlan.mode pvid
-run 0 set vlan.vid 66
-run 0 config apply
-reboot
-run 0 init
-: >"$T/log"
-ODI_DAEMON_TICK_MS=20 "$ODI" daemon --passes 150 >"$T/out" 2>&1 </dev/null &
-dpid=$!
-i=0
-while ! grep -q 'odi daemon: started' "$T/out" 2>/dev/null && [ $i -lt 100 ]; do
-	sleep 0.05
-	i=$((i + 1))
-done
-sleep 0.3
-echo 66 >"$R/fake/lan_pvid"
-wait $dpid
-has "odi daemon: the LAN port's PVID changed 1 -> 66 (OMCI?): the PON's VLAN (vlan.vid): not pinned there$" "$T/out"
-lacks '^l2 add vid 66 ' "$T/log"
-run 0 show status
-lacks '^mgmt pins   .* and 66 ' "$T/out"
-rm -f "$R/fake/lan_pvid"
-run 0 set vlan.mode auto
-run 0 unset vlan.vid
-run 0 config apply
 reboot
 run 0 init
 # -- vlan.mode pvid (extvlan.h): the patched ME 171 library is
@@ -903,7 +810,7 @@ rm -f "$R/fake/eeprom-kmsg"
 reboot
 run 0 init
 run 0 show status
-has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 ' "$T/out"
+has '^br0 port    eth0.2 ok$' "$T/out"
 absent "$T/run/br0-readds"
 run 0 probe
 has '^pin br0 port eth0.2: ok (brport=yes promisc=yes flags=0x1103, re-added 0 times)$' "$T/out"
@@ -923,7 +830,7 @@ rm -rf "$R/proc/rg"
 # gone before the daemon's first pass: added back at once
 : >"$R/fake/brport-gone"
 run 0 show status
-has '^mgmt pins   br0 port eth0.2 missing, L2 4 of 4 ' "$T/out"
+has '^br0 port    eth0.2 missing$' "$T/out"
 : >"$T/log"
 run 0 daemon --passes 1
 has '^bridge br0 eth0.2 mac 00:e0:4c:86:70:01$' "$T/log"
@@ -932,7 +839,7 @@ has '^odi daemon: uptime [0-9]*\.[0-9][0-9] s: eth0.2 had left br0 (OMCI set the
 absent "$R/fake/brport-gone"
 has '^1$' "$T/run/br0-readds"
 run 0 show status
-has '^mgmt pins   br0 port eth0.2 ok (re-added 1 time), L2 4 of 4 ' "$T/out"
+has '^br0 port    eth0.2 ok (re-added 1 time)$' "$T/out"
 # there: nothing done
 : >"$T/log"
 run 0 daemon --passes 5
@@ -959,7 +866,7 @@ if [ "$(grep -c '^bridge br0 eth0.2 ' "$T/log")" = 4 ]; then ok; else bad "want 
 if [ "$(grep -c 'eth0.2 is not a port of br0 and could not be added back: add the port: Invalid argument' "$T/out")" = 3 ]; then ok; else bad "want 3 failure lines"; cat "$T/out" >&2; fi
 has '(4 failed tries)$' "$T/out"
 run 0 show status
-has '^mgmt pins   br0 port eth0.2 missing (re-added 2 times), L2 4 of 4 ' "$T/out"
+has '^br0 port    eth0.2 missing (re-added 2 times)$' "$T/out"
 # back, but not promiscuous: said
 : >"$T/log"
 FAKE_NOPROMISC=1 run 0 daemon --passes 1
@@ -1596,11 +1503,9 @@ rg_is "del 0,del 1,add 0a010301 00000064,add c0a86401 00000fa9,add ac100001 0000
 recorded '0,1,'
 has 'address = "10.1.1.1/24"' "$T/run/applied.toml"
 absent "$T/run/confirm"
-# the management pins hang on br0's MAC, not its address: the apply and
-# its rollback leave the L2 entries and the ARP copy ACL as they were
+# the management trap hangs on br0's MAC, not its address: the apply
+# and its rollback leave RG's ACLs and the switch as they were
 lacks '^l2 add \|^acl \|^rg rtk_rg_aclFilterAndQos_' "$T/log"
-run 0 show status
-has '^mgmt pins   br0 port eth0.2 ok, L2 4 of 4 in VLAN 4009 and 1 (LAN PVID), ARP copy RG ACL 1 ok' "$T/out"
 # a delete that fails: that interface stays recorded, to be deleted next
 # time; the rollback deletes it and the ones added
 : >"$T/log"

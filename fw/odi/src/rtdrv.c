@@ -127,21 +127,17 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * the value @4. Stock boa's host SerDes search makes one write with
 	 * LAN_SDS_MODE 1. Not run on a stick yet. */
 	[RT_REG_SET] = { "rtusr_reg_address_set", 's', 12819, 8, 0 },
-	/* The management pins (pin.c), as the 2C3's pf_rtk.ko keeps
-	 * management: a static L2 entry for br0's MAC on the CPU port
-	 * (rtk_l2_addr_add, 2IY3 librtk ad600: setsockopt 10837, 516 bytes,
-	 * the 52-byte rtk_l2_ucastAddr_t @0x140, copied back), and ARP
-	 * copied to the CPU by a switch ACL (rtk_acl_igrRuleEntry_add,
+	/* The switch's own ACL (rtk_acl_igrRuleEntry_add, 2IY3 librtk
 	 * 9cd2c: setsockopt 10222 per field, then 10223, 500 bytes; _del,
-	 * 9cc9c: 10224, the index @0x158). The debug image's ladder also
-	 * uses the _del and these VLAN sets (9961c, 98cf4, 9907c:
+	 * 9cc9c: 10224, the index @0x158): no caller adds one, as the 2IY3
+	 * refuses raw adds while RG runs (rtdrv.h). The debug image's ladder
+	 * uses these VLAN sets (9961c, 98cf4, 9907c:
 	 * setsockopt 12425, 12438, 12433, 132 bytes; vlan_port_set the vid
 	 * @0, member @0x18, untag @0x1c; portPvid_set the port @0x34, pvid
 	 * @0x44; vlanFunctionEnable_set the enable @0x2c), encoded in
 	 * ladder.c: a debug-only build has their only callers. Not verified: no
 	 * stick has run any of them; the 2IY3's diag issues each through
 	 * the same librtk wrapper. */
-	[RT_L2_ADDR_ADD] = { "rtk_l2_addr_add", 's', 10837, 516, 0 },
 	[RT_ACL_FIELD_ADD] = { "rtk_acl_igrRuleField_add", 's', 10222, 500, 0 },
 	[RT_ACL_ENTRY_ADD] = { "rtk_acl_igrRuleEntry_add", 's', 10223, 500, 0 },
 	[RT_ACL_ENTRY_DEL] = { "rtk_acl_igrRuleEntry_del", 's', 10224, 500, 0 },
@@ -1177,37 +1173,6 @@ uint32_t rt_dec_vlan_accept(const uint8_t *buf)
 uint32_t rt_dec_vlan_igrflt(const uint8_t *buf)
 {
 	return rt_be32(buf + 0x2c);
-}
-
-/* rtk_l2_ucastAddr_t: diag's `l2-table add mac-ucast vid <vid>
- * mac-address <mac> spn <port>` (4e4e94) clears 52 bytes and stores
- * the vid @0, the MAC @4, the port @0x14 and flags |= 0x40 @0x1c; the
- * `filter-id <fid>` form (4e5630) the fid @0xc; `static state enable`
- * (4e536c) flags |= 0x4; every form prints the index @0x2c. */
-void rt_enc_l2_addr(uint8_t *buf, enum rt_call c, const struct rt_l2_ucast *u)
-{
-	uint8_t *e = buf + RT_L2_UCAST;
-
-	rt_enc(buf, c);
-	rt_put32(e, u->vid);
-	memcpy(e + 4, u->mac, 6);
-	rt_put32(e + 0xc, u->fid);
-	rt_put32(e + 0x10, u->efid);
-	rt_put32(e + 0x14, u->port);
-	rt_put32(e + 0x1c, u->flags);
-}
-
-void rt_dec_l2_addr(const uint8_t *buf, struct rt_l2_ucast *u)
-{
-	const uint8_t *e = buf + RT_L2_UCAST;
-
-	u->vid = rt_be32(e);
-	memcpy(u->mac, e + 4, 6);
-	u->fid = rt_be32(e + 0xc);
-	u->efid = rt_be32(e + 0x10);
-	u->port = rt_be32(e + 0x14);
-	u->flags = rt_be32(e + 0x1c);
-	u->index = rt_be32(e + 0x2c);
 }
 
 /* rtk_acl_ingress_entry_t: diag's `acl add entry index` (4d2180)

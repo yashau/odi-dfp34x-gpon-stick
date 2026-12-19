@@ -71,14 +71,8 @@ struct fake {
 		uint32_t val;
 	} state[FAKE_MAXSTATE];
 	int nstate;
-	/* the switch's L2 entries odi added (rtk_l2_addr_add) and its ACL
-	 * entries (rtk_acl_igrRuleEntry_add/_del): pin.c, the debug
-	 * build's ladder */
-	struct {
-		uint8_t mac[6];
-		uint32_t vid, fid, port, flags;
-	} l2[16];
-	int nl2;
+	/* the switch's ACL entries (rtk_acl_igrRuleEntry_add/_del): the
+	 * debug build's ladder */
 	struct {
 		int valid;
 		uint8_t entry[256];

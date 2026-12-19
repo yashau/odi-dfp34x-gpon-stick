@@ -362,7 +362,7 @@ c=$(grep -c '^-- state changed:$' "$F2")
 if [ "$c" = 1 ]; then ok; else bad "fast state printed $c times, want 1"; fi
 has '^storm lan uc=1/m13' "$F2"
 has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$F2"
-has '^l2 br0 vid 1: ' "$F2"
+has '^l2 br0 vid 1 fid 1: ' "$F2"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$F2"
 has '^rg-acl 0 weight=500 fields=0x0/0x81 ports=0x1 ' "$F2"
 # the daemon's trap lines: in the boot log, and new ones in the window
@@ -405,7 +405,7 @@ if [ "$c" = 3 ]; then ok; else bad "$c pon dumps, want 3"; fi
 # the later two as what changed: eth0.2 out of br0 at 255 s
 c=$(grep -c '^-- changed since the first dump:$' "$O2")
 if [ "$c" = 2 ]; then ok; else bad "$c pon dumps as changes, want 2"; fi
-c=$(grep -c '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$O2")
+c=$(grep -c '^vlan 2-4095: member=0x9 untag=0x0 fid=1$' "$O2")
 if [ "$c" = 1 ]; then ok; else bad "the VLAN table in $c dumps, want the first only"; fi
 has '^- path eth0.2 mac=00:00:00:01:00:02 flags=0x1103 ' "$O2"
 has '^+ path eth0.2 mac=00:00:00:01:00:02 flags=0x1003 ' "$O2"
@@ -445,7 +445,7 @@ if [ "$w" = 0 ]; then ok; else bad "$w kernel log lines over 120 bytes"; fi
 has '^pon O5 operation ' "$O2"
 has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$O2"
 has '^port lan accept=0 igr-filter=1 acl=1$' "$O2"
-has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$O2"
+has '^vlan 2-4095: member=0x9 untag=0x0 fid=1$' "$O2"
 has '^rg-vlan 1: ivl=1 member=0x9 untag=0x9 customer=0$' "$O2"
 has '^meter 0-15: rate=1000 ifg=0 mode=pps$' "$O2"
 has '^rg-meter 0-15: rate=2000 ifg=1$' "$O2"
@@ -453,8 +453,8 @@ has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$O2"
 has '^rg-acl 0 weight=500 ' "$O2"
 has '^rg-intf 0 vlan=4009 ' "$O2"
 has '^acl 95 template=0 ports=0x4 fwd=0 act=0 to=0x0$' "$O2"
-has '^l2 br0 vid 4009: fid=0 port=3 flags=0x44 ' "$O2"
-has '^pin arp rg-acl 1: ok ' "$O2"
+has '^l2 br0 vid 4009 fid 1: port=3 flags=0x4 index=37$' "$O2"
+lacks '^pin l2 \|^pin arp ' "$O2"
 has '^mib cpu inU=' "$O2"
 has '^-- brctl showmacs br0:$' "$O2"
 has '^path br0 mac=02:aa:bb:cc:dd:01 flags=0x1003 ' "$O2"

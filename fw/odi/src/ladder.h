@@ -35,8 +35,7 @@
  *                rate 0 at the maximum (diagnostic)
  *
  * With no unicast seen by O5 + LADDER_AFTER_O5 s it says once that it
- * is not armed, and arms at the first. The management pins (pin.h) stay
- * throughout: no step and no undo removes them.
+ * is not armed, and arms at the first.
  *
  * Every line goes to odi's log, to pon-<n>.log once the O5 capture
  * started it, and, rate-limited, to boot-<n>.log. Without

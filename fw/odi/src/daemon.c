@@ -27,13 +27,6 @@
  *   every 10 s  the management trap (boot.c) added again if RG's ACL
  *               table lost it; after 3 checks in a row that do not
  *               find it, the daemon stops and says so
- *   every 2 s   the LAN port's PVID: a new one gets its management pin
- *               at once (pin.h)
- *   every 10 s  the management pins (pin.h) added again if they are
- *               gone: br0's MAC static on the CPU port, the ARP copy
- *               (an RG ACL: after 3 re-adds in a row that do not stay,
- *               no longer checked; a failed add is retried every 10 s,
- *               said at the 1st, 2nd, 4th, 8th... failure)
  *   O5 +15, +45, +120 s, then every 600 s  the OLT's upstream VLAN
  *               rules for the LAN port read (/proc/omci/l2, into the
  *               kernel log) for odi show status and probe; a change is
@@ -117,9 +110,6 @@ struct dstate {
 	int sds_port_err; /* failed reads in a row, said once */
 	int sds_reg_err;
 	long long tick_ms; /* 0 under --passes: no real waits */
-	uint32_t pin_pvid; /* the LAN PVID last pinned */
-	int pin_have;      /* pin_pvid is set */
-	int arp_readds;    /* ARP copy re-adds in a row that did not stay */
 	int port_fails;    /* failed adds of eth0.2 to br0 in a row */
  /* the scan of the OLT's VLAN rules (l2hint.h) */
 	int o5_at;   /* the pass the PON entered O5, 0 not in O5 */
@@ -174,7 +164,7 @@ static int reload(struct dstate *d, FILE *o)
  * result is noted when it differs from the last one of its kind, the
  * same one again at most every `every` seconds. A normal build notes
  * nothing. */
-enum { DN_TRAP, DN_STORM, DN_L2, DN_PIN, DN_ARP, DN_N };
+enum { DN_TRAP, DN_STORM, DN_L2, DN_N };
 #define DN_QUIET 300 /* s: an unchanged check result */
 #define DN_ACTION 60 /* s: the same action again */
 
@@ -646,87 +636,6 @@ static void pass_l2(const struct hw *h, FILE *o)
 	}
 }
 
-/* The ARP copy (pin.h), every 10 s: added again when RG's table lacks
- * it. A failed add is retried at the next check, whatever came before;
- * one that worked but did not stay, 3 times in a row, stops the checks
- * (as the trap's), so RG never gets a new copy every 10 s. */
-static void pass_arp(const struct hw *h, struct dstate *d, FILE *o)
-{
-	int r, n;
-
-	if (pin_arp_off())
-		return;
-	if (d->arp_readds >= TRAP_READDS) {
-		DNOTE(DN_ARP, DN_QUIET, "check: the ARP copy is no longer checked");
-		return;
-	}
-	/* a failure is said when the count is a power of two */
-	n = pin_arp_fails() + 1;
-	r = pin_arp(h, 0, "odi daemon: ", (n & (n - 1)) ? NULL : o);
-	if (r > 0) {
-		fprintf(o, "odi daemon: the ARP copy RG ACL was gone; added again\n");
-		DNOTE(DN_ARP, DN_ACTION, "the ARP copy RG ACL was gone; added again");
-		if (++d->arp_readds == TRAP_READDS) {
-			fprintf(o,
-				"odi daemon: the ARP copy did not stay after %d tries; no longer "
-				"checked\n",
-				TRAP_READDS);
-			DNOTE(DN_ARP, DN_ACTION, "the ARP copy did not stay after %d tries",
-			      TRAP_READDS);
-		}
-	} else if (r == 0) {
-		d->arp_readds = 0;
-		DNOTE(DN_ARP, DN_QUIET, "check: the ARP copy RG ACL is there");
-	} else {
-		DNOTE(DN_ARP, DN_ACTION,
-		      "the ARP copy RG ACL is gone and could not be added (%d "
-		      "failed adds)",
-		      n);
-	}
-}
-
-/* The management pins (pin.h). Every 2 s the LAN port's PVID: a new
- * one is pinned at once. full (every 10 s): every pin is checked and
- * what is gone added again. */
-static void pass_pins(const struct hw *h, struct dstate *d, int full, FILE *o)
-{
-	uint32_t pvid, svc = pin_svc_vid(&ca);
-	char what[96];
-	const char *act;
-	int r, moved;
-
-	if (full)
-		pass_arp(h, d, o);
-	if (!pin_enabled() || pin_lan_pvid(&h->rt.ro, &pvid))
-		return;
-	moved = d->pin_have && pvid != d->pin_pvid;
-	if (moved) {
-		act = pvid == svc ? "the PON's VLAN (vlan.vid): not pinned there"
-				  : "pinning br0's MAC there";
-		fprintf(o, "odi daemon: the LAN port's PVID changed %u -> %u (OMCI?): %s\n",
-			(unsigned)d->pin_pvid, (unsigned)pvid, act);
-#ifdef ODI_DEBUG
-		dbg_note("daemon: the LAN port's PVID changed %u -> %u: %s", (unsigned)d->pin_pvid,
-			 (unsigned)pvid, act);
-#endif
-	}
-	if (!full && !moved && d->pin_have)
-		return;
-	d->pin_pvid = pvid;
-	d->pin_have = 1;
-	r = pin_l2(h, pvid, svc, "odi daemon: ", o, what, sizeof(what));
-	if (r > 0) {
-		fprintf(o, "odi daemon: management pin: %d L2 entr%s for br0's MAC added (VLAN %s)\n",
-			r, r == 1 ? "y" : "ies", what);
-		DNOTE(DN_PIN, DN_ACTION, "management pin: %d L2 entr%s added (VLAN %s)", r,
-		      r == 1 ? "y" : "ies", what);
-	} else if (r == 0) {
-		DNOTE(DN_PIN, DN_QUIET, "check: management pins there (VLAN %s)", what);
-	} else {
-		DNOTE(DN_PIN, DN_ACTION, "management pin: an L2 add failed (VLAN %s)", what);
-	}
-}
-
 /* The scans of the OLT's VLAN rules: their start in s after O5, then
  * every L2_SCAN_EVERY; the kernel lines reach logd within L2_SCAN_WAIT. */
 static const int l2_scan_at[] = { 15, 45, 120 };
@@ -865,7 +774,6 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 			pass_link(h, d, o);
 			pass_pon_state(h, d);
 			pass_sds(h, d, o);
-			pass_pins(h, d, n % 10 == 0, o);
 		}
 		pass_l2scan(h, d, n, o);
 		if (n % 5 == 0) {

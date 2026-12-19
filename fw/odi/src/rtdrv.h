@@ -75,7 +75,7 @@ enum rt_call {
 	RT_L2_ADDR_GET,
 	RT_RG_STORM_FIND,
 	RT_RG_METER_GET,
-	/* the O5 capture and the management pins (pin.h) */
+	/* the O5 capture */
 	RT_VLAN_ACCEPT_GET,
 	RT_VLAN_IGRFLT_GET,
 	RT_ACL_ENTRY_GET,
@@ -100,8 +100,7 @@ enum rt_call {
 	RT_L2_LMISS_SET,
 	RT_PON_LED_SET,
 	RT_REG_SET,
-	/* the management pins (pin.h) and the debug image's ladder */
-	RT_L2_ADDR_ADD,
+	/* the debug image's ladder */
 	RT_ACL_FIELD_ADD,
 	RT_ACL_ENTRY_ADD,
 	RT_ACL_ENTRY_DEL,
@@ -405,22 +404,11 @@ void rt_enc_vlan_port_word(uint8_t *buf, enum rt_call c, int port);
 uint32_t rt_dec_vlan_accept(const uint8_t *buf); /* @0x38 */
 uint32_t rt_dec_vlan_igrflt(const uint8_t *buf); /* @0x2c */
 
-/* rtk_l2_ucastAddr_t, 52 bytes at @0x140 of the rtk_l2_addr_get/_add
- * buffer (diag's `l2-table add mac-ucast` handlers). */
+/* rtk_l2_ucastAddr_t, 52 bytes at @0x140 of the rtk_l2_addr_get buffer:
+ * vid @0, MAC @4, fid @0xc, port @0x14, flags @0x1c (0x4 static, 0x40
+ * look up by VLAN), index @0x2c (diag's `l2-table` mac-ucast handlers,
+ * 2IY3 4e4e94, 4e5630, 4e536c). */
 #define RT_L2_UCAST 0x140
-#define RT_L2_STATIC 0x4u /* `... static state enable` */
-#define RT_L2_IVL 0x40u   /* look up by VLAN, not by FID */
-struct rt_l2_ucast {
-	uint32_t vid;      /* @0x0 */
-	uint8_t mac[6];    /* @0x4 */
-	uint32_t fid;      /* @0xc */
-	uint32_t efid;     /* @0x10 */
-	uint32_t port;     /* @0x14 */
-	uint32_t flags;    /* @0x1c */
-	uint32_t index;    /* @0x2c, out */
-};
-void rt_enc_l2_addr(uint8_t *buf, enum rt_call c, const struct rt_l2_ucast *u);
-void rt_dec_l2_addr(const uint8_t *buf, struct rt_l2_ucast *u);
 
 /* The switch's own ingress ACL (rtk_acl_igrRuleEntry_*): a 500-byte
  * buffer with rtk_acl_ingress_entry_t (256 bytes) @0x30 and one
@@ -433,7 +421,7 @@ void rt_dec_l2_addr(const uint8_t *buf, struct rt_l2_ucast *u);
  * rtk_rg_aclFilterAndQos_*), and the one module that does
  * (bdp_00000010.ko) first puts its field in template 1 with
  * rtk_acl_template_set. Which check refuses it is in the kernel, which
- * the dumps lack. The management pins and the ladder use RG ACLs. */
+ * the dumps lack. The management trap and the ladder use RG ACLs. */
 #define RT_ACL_ENTRY 0x30
 #define RT_ACL_FIELD 0x130
 #define RT_ACL_MAX 128 /* indices a walk tries */

@@ -730,22 +730,19 @@ static int step_rg_gwsvc(const struct hw *h, FILE *o)
 	return fails != 0;
 }
 
-/* The management trap. In bridge mode pf_rg's omci_MaintainVlanTable
- * (run on every bridge connection change, never in router mode) moves
- * the LAN port's untagged ingress out of VLAN 4009, so br0's MAC is no
- * longer a known L2 address there; on a Calix line the Dot1RateLimiter
- * the OLT provisions becomes 0-kbps unknown-unicast and broadcast
- * meters on that port, and every frame to the stick is dropped 3-8 s
- * after O5. The 2C3 keeps management because its pf_rtk adds a static
- * L2 entry for br0's MAC on the CPU port. odi adds one RG ACL instead:
- * frames from the LAN port to br0's MAC go to the CPU, whatever the
- * VLAN or the meter. Its weight is above stock's control-packet rules
- * (400). Action 4 (trap to the protocol stack) by default; 2 is the
- * plain trap. Which one reaches Linux only a stick can show, so the
- * debug build reads it from <config dir>/odi-debug/trap-action: "2",
- * "4" or "off". ARP to the stick is broadcast and still meets the
- * meter: on such a line the router needs a static ARP entry
- * (docs/calix-axos.md). */
+/* The management trap: one RG ACL that sends frames from the LAN port
+ * to br0's MAC to the protocol stack, whatever the VLAN pf_rg's
+ * omci_MaintainVlanTable moves the port's untagged ingress to or the
+ * meters the OLT's Dot1RateLimiter puts on it (0 kbps on a Calix line).
+ * It matches only frames for the stick, so it takes nothing from the
+ * PON. Its weight is above stock's control-packet rules (400). Action 4
+ * (trap to the protocol stack) by default; 2 is the plain trap. Which
+ * one reaches Linux only a stick can show, so the debug build reads it
+ * from <config dir>/odi-debug/trap-action: "2", "4" or "off". ARP to
+ * the stick is broadcast and does not match: RG hands ARP for a LAN
+ * interface address to the stack itself (pin.h), but a 0-kbps
+ * broadcast meter may drop it first, so on such a line the router
+ * keeps a static ARP entry (docs/calix-axos.md). */
 #define MGMT_TRAP_WEIGHT 500
 
 int mgmt_trap_action(const char *path)
@@ -849,42 +846,6 @@ int mgmt_trap_check(const struct hw *h, FILE *o)
 		return 0;
 	fprintf(o, "odi daemon: the management trap is gone from RG (OMCI?); adding it again\n");
 	return acl_add(h, o, "management trap", &a) ? -1 : 1;
-}
-
-/* The management pins (pin.h): br0's MAC static on the CPU port in VLAN
- * 4009 and the LAN port's PVID, and ARP from the LAN port to the
- * protocol stack. odi daemon keeps them. The ARP copy failing is a
- * warning, not a failure: odi daemon retries it. */
-static int step_pins(const struct hw *h, const struct cfg *c, FILE *o)
-{
-	uint32_t pvid = 0;
-	char what[96];
-	const char *off = pin_arp_off();
-	int fails = 0;
-
-	if (!pin_enabled()) {
-		fprintf(o, "odi init:   management pins: off (odi-debug/no-l2pin)\n");
-	} else {
-		(void)pin_lan_pvid(&h->rt.ro, &pvid);
-		if (pin_l2(h, pvid, pin_svc_vid(c), "odi init:   ", o, what, sizeof(what)) < 0)
-			fails++;
-		else
-			fprintf(o,
-				"odi init:   management pin: br0's MAC static on the CPU port in "
-				"VLAN %s\n",
-				what);
-	}
-	if (off)
-		fprintf(o, "odi init:   ARP copy: off (%s)\n", off);
-	else if (pin_arp(h, 1, "odi init:   ", o) < 0)
-		fprintf(o, "odi init:   ARP copy: warning: not added; odi daemon retries it "
-			   "(not counted as a failure)\n");
-	else
-		fprintf(o,
-			"odi init:   ARP copy: ARP from the LAN port to the protocol stack "
-			"(RG ACL, weight %d, action %d)\n",
-			PIN_ARP_WEIGHT, RT_ACL_TRAP_TO_PS);
-	return fails;
 }
 
 static int init_steps(const struct hw *h, FILE *o)
@@ -1042,7 +1003,6 @@ rg_done:
 			fails += step_mgmt_trap(h, o, macp);
 		}
 		fails += apply_mgmt(cfg_defaults(), c, h, o) != 0;
-		fails += step_pins(h, c, o);
 	}
 	/* stock startup 402e94..402ecc writes "0" here; boa's "echo 3 >
 	 * /proc/power_flag" is the first thing its firmware upload handler

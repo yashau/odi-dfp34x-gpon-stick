@@ -955,43 +955,29 @@ static void test_rtdrv_rg(void)
 	CHECK(rgio.gets == 3 && rgio.sets == 0);
 }
 
-/* The management pins' calls (pin.h), against the librtk wrappers and
- * diag's l2-table and acl commands (2IY3): rtdrv.c gives the addresses.
- * Not yet seen on a stick: each table entry says unverified. */
+/* The switch ACL and VLAN calls (the O5 capture, the debug build's
+ * ladder), against the librtk wrappers and diag's acl commands (2IY3):
+ * rtdrv.c gives the addresses. Not yet seen on a stick: each table
+ * entry says unverified. */
 static void test_rtdrv_pin(void)
 {
-	static const enum rt_call calls[] = {
-		RT_L2_ADDR_ADD,   RT_ACL_FIELD_ADD,   RT_ACL_ENTRY_ADD,  RT_ACL_ENTRY_DEL,
-		RT_VLAN_PORT_SET, RT_PVID_SET,        RT_VLAN_EN_SET,    RT_ACL_ENTRY_GET,
-		RT_ACL_STATE_GET, RT_VLAN_ACCEPT_GET, RT_VLAN_IGRFLT_GET
-	};
-	struct rt_l2_ucast u = { 0 }, ud;
+	static const enum rt_call calls[] = { RT_ACL_FIELD_ADD,   RT_ACL_ENTRY_ADD,
+					      RT_ACL_ENTRY_DEL,   RT_VLAN_PORT_SET,
+					      RT_PVID_SET,        RT_VLAN_EN_SET,
+					      RT_ACL_ENTRY_GET,   RT_ACL_STATE_GET,
+					      RT_VLAN_ACCEPT_GET, RT_VLAN_IGRFLT_GET };
 	struct rt_acl_entry ad;
 	uint8_t b[RT_BUF_MAX];
 	unsigned k;
 
-	CHECK(rt_calls[RT_L2_ADDR_ADD].opt == 10837 && rt_calls[RT_L2_ADDR_ADD].len == 516 &&
-	      rt_calls[RT_L2_ADDR_ADD].dir == 's');
 	CHECK(rt_calls[RT_ACL_FIELD_ADD].opt == 10222 && rt_calls[RT_ACL_ENTRY_ADD].opt == 10223 &&
 	      rt_calls[RT_ACL_ENTRY_DEL].opt == 10224 && rt_calls[RT_ACL_ENTRY_GET].opt == 10221 &&
 	      rt_calls[RT_ACL_ENTRY_ADD].len == 500 && rt_calls[RT_ACL_ENTRY_GET].dir == 'g');
 	for (k = 0; k < sizeof(calls) / sizeof(calls[0]); k++)
 		CHECK(!rt_calls[calls[k]].verified);
-
-	/* br0's MAC static on the CPU port in VLAN 66, by VLAN */
-	u.vid = 66;
-	memcpy(u.mac, "\x02\xaa\xbb\xcc\xdd\x01", 6);
-	u.fid = 2;
-	u.port = RT_PORT_CPU;
-	u.flags = RT_L2_STATIC | RT_L2_IVL;
-	memset(b, 0xee, sizeof(b));
-	rt_enc_l2_addr(b, RT_L2_ADDR_ADD, &u);
-	BUF_IS(b, RT_L2_ADDR_ADD, { 0x140, 66 }, { 0x144, 0x02aabbcc }, { 0x148, 0xdd010000 },
-	       { 0x14c, 2 }, { 0x154, 3 }, { 0x15c, 0x44 });
-	rt_put32(b + 0x16c, 37);
-	rt_dec_l2_addr(b, &ud);
-	CHECK(ud.vid == 66 && !memcmp(ud.mac, u.mac, 6) && ud.fid == 2 && ud.port == 3 &&
-	      ud.flags == 0x44 && ud.index == 37);
+	/* odi adds nothing to the L2 table: RG keeps br0's MAC (pin.h) */
+	for (k = 0; k < RT_NCALLS; k++)
+		CHECK(strcmp(rt_calls[k].name, "rtk_l2_addr_add") != 0);
 
 	/* an entry get's answer: the index and template are halfwords */
 	memset(b, 0, sizeof(b));
@@ -2506,49 +2492,13 @@ static void test_storm_drift(void)
 	fake.meter_bits = 0;
 }
 
-/* The ARP copy: an RG ACL (LAN port, ethertype 0x0806, weight 500,
- * action 4), looked for in RG's table and added when gone; a failed add
- * is counted. And the fake: with pf_rg.ko loaded, as on every 2IY3, a
- * raw switch ACL entry add answers EPERM, as the stick did. */
-static void test_pin_arp(void)
+/* The fake: with pf_rg.ko loaded, as on every 2IY3, a raw switch ACL
+ * entry add answers EPERM, as the stick did. */
+static void test_raw_acl(void)
 {
 	struct hw *h = fake_hw();
-	struct rt_rg_acl a;
 	uint8_t b[RT_BUF_MAX];
 
-	unlink(odi_path(P_ARPFAIL));
-	pin_arp_rule(&a);
-	CHECK(a.fields_hi == 0 && a.fields_lo == (RT_ACL_F_INGRESS_PORT | RT_ACL_F_ETHERTYPE) &&
-	      a.weight == 500 && a.port_mask == 1 && a.ethertype == 0x0806 &&
-	      a.ethertype_mask == 0xffff && a.action == RT_ACL_TRAP_TO_PS && a.qos_actions == 0);
-	/* there (the fake's index 1): nothing added */
-	fake_reset();
-	CHECK(pin_rg_find(&h->rt.ro, &a) == 1);
-	CHECK(pin_arp(h, 0, "", NULL) == 0 && fake.nsets == 0);
-	/* odi init adds it without looking */
-	CHECK(pin_arp(h, 1, "", NULL) == 1 && fake.nsets == 1 && fake.sets[0].call == RT_RG_ACL_ADD);
-	{
-		struct rt_rg_acl d;
-
-		rt_dec_rg_acl(fake.sets[0].buf, &d);
-		CHECK(d.fields_lo == a.fields_lo && d.weight == 500 && d.port_mask == 1 &&
-		      d.ethertype == 0x0806 && d.action == RT_ACL_TRAP_TO_PS);
-	}
-	/* gone: added again, then found (index 2) */
-	fake_reset();
-	setenv("FAKE_ARP_GONE", "1", 1);
-	CHECK(pin_rg_find(&h->rt.ro, &a) == -1);
-	CHECK(pin_arp(h, 0, "", NULL) == 1 && fake.nsets == 1);
-	CHECK(pin_rg_find(&h->rt.ro, &a) == 2 && pin_arp(h, 0, "", NULL) == 0);
-	/* the add fails: -1, counted */
-	fake_reset();
-	setenv("FAKE_RG_FAIL", "rtk_rg_aclFilterAndQos_add", 1);
-	CHECK(pin_arp_fails() == 0);
-	CHECK(pin_arp(h, 0, "", NULL) == -1 && pin_arp(h, 1, "", NULL) == -1);
-	CHECK(pin_arp_fails() == 2);
-	unsetenv("FAKE_RG_FAIL");
-	unsetenv("FAKE_ARP_GONE");
-	unlink(odi_path(P_ARPFAIL));
 	/* a raw switch ACL add: taken without pf_rg, EPERM with it */
 	fake_reset();
 	memset(b, 0, sizeof(b));
@@ -2617,7 +2567,7 @@ static void test_mgmt_trap(void)
 	fake_reset();
 	CHECK(mgmt_trap_check(h, o) == 0);
 	CHECK(fake.nsets == 0);
-	/* gone (index 0 empty, the ARP copy at 1, a QoS rule at 2): the walk
+	/* gone (index 0 empty, a QoS rule at 2): the walk
 	 * passes the rules that are not it, then the trap is added again, LAN
 	 * port to the kernel's br0 MAC, action 4, and the next check finds it
 	 * (index 3) */
@@ -2784,7 +2734,7 @@ int main(void)
 	test_guard_state();
 	test_snmp();
 	test_health();
-	test_pin_arp(); /* after the tests that set ODI_RUN_DIR: it caches the paths */
+	test_raw_acl();
 	printf("unit: %d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }
