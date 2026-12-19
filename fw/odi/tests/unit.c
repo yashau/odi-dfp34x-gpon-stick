@@ -2567,7 +2567,7 @@ static void test_mgmt_trap(void)
 	fake_reset();
 	CHECK(mgmt_trap_check(h, o) == 0);
 	CHECK(fake.nsets == 0);
-	/* gone (index 0 empty, the ARP copy at 1, a QoS rule at 2): the walk
+	/* gone (index 0 empty, a QoS rule at 2): the walk
 	 * passes the rules that are not it, then the trap is added again, LAN
 	 * port to the kernel's br0 MAC, action 4, and the next check finds it
 	 * (index 3) */

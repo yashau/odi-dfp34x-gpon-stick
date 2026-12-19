@@ -1168,21 +1168,27 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 		fprintf(out, "l2 br0: no MAC\n");
 	} else {
 		for (k = 0; k < 2; k++) {
-			uint32_t vid = k ? 4009 : lanpvid;
+			uint32_t vid = k ? 4009 : lanpvid, fid;
 
 			if (!vid || (k && vid == lanpvid))
 				continue;
+			/* RG keeps br0's MAC as an SVL entry in the VLAN's
+			 * FID, so look it up there (flags 0: by FID) */
+			if ((rc = get_at(h, RT_VLAN_FID_GET, b, 0, vid))) {
+				fprintf(out, "l2 br0 vid %u: no fid (%s)\n", vid, rterr(rc));
+				continue;
+			}
+			fid = rt_be32(b + 8);
 			rt_enc(b, RT_L2_ADDR_GET);
-			rt_put32(b + 0x140, vid);
-			memcpy(b + 0x144, mac, 6);
-			rt_put32(b + 0x15c, 0x40); /* IVL lookup, as diag asks */
+			memcpy(b + RT_L2_UCAST + 4, mac, 6);
+			rt_put32(b + RT_L2_UCAST + 0xc, fid);
 			if ((rc = rt_do_get(&h->rt, RT_L2_ADDR_GET, b)))
-				fprintf(out, "l2 br0 vid %u: miss (%s)\n", vid, rterr(rc));
+				fprintf(out, "l2 br0 vid %u fid %u: miss (%s)\n", vid, fid,
+					rterr(rc));
 			else
 				/* no checksum: the entry's age would change it */
-				fprintf(out, "l2 br0 vid %u: fid=%u port=%u flags=0x%x index=%u\n",
-					vid, rt_be32(b + RT_L2_UCAST + 0xc),
-					rt_be32(b + RT_L2_UCAST + 0x14),
+				fprintf(out, "l2 br0 vid %u fid %u: port=%u flags=0x%x index=%u\n",
+					vid, fid, rt_be32(b + RT_L2_UCAST + 0x14),
 					rt_be32(b + RT_L2_UCAST + 0x1c),
 					rt_be32(b + RT_L2_UCAST + 0x2c));
 		}

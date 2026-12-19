@@ -225,14 +225,17 @@ has '^mib lan inU=1 inM=2 inB=3 outU=7 outM=8 outB=9 outD=6 drop=26 tpD=11$' "$T
 # the LAN PVID, br0's MAC in the L2 table, RG storm control, its meters
 # (each once), the RG ACLs and interfaces, each walk stopping at the end
 has '^pvid lan=1 cpu=1 rg-lan=1 rg-cpu=1 vlan-function=1$' "$T/out"
-has '^vlan 4009 member=9 untag=0 fid=0 rg ivl=1 member=9 untag=0 customer=0$' "$T/out"
+has '^vlan 4009 member=9 untag=0 fid=1 rg ivl=1 member=9 untag=0 customer=0$' "$T/out"
 has '^vlan 4001 ' "$T/out"
 has '^vlan 66 ' "$T/out"
-has '^vlan 1 member=9 untag=9 fid=0 rg ivl=1 member=9 untag=9 customer=0$' "$T/out"
-# (br0's MAC as the fake learnt it in VLAN 1; odi adds no L2 entry)
-has '^l2 br0 vid 1: fid=0 port=0 flags=0x40 index=37$' "$T/out"
-has '^l2 br0 vid 4009: miss (' "$T/out"
+has '^vlan 1 member=9 untag=9 fid=1 rg ivl=1 member=9 untag=9 customer=0$' "$T/out"
+# (br0's MAC: RG's static SVL entry on the CPU port, looked up in each
+# VLAN's FID, the one FID both share; odi adds no L2 entry)
+has '^l2 br0 vid 1 fid 1: port=3 flags=0x4 index=37$' "$T/out"
+has '^l2 br0 vid 4009 fid 1: port=3 flags=0x4 index=37$' "$T/out"
 lacks '^pin l2 \|^pin arp' "$T/out"
+FAKE_L2_GONE=1 run 0 debug-probe switch
+has '^l2 br0 vid 1 fid 1: miss (' "$T/out"
 has '^rg-storm 0 valid=1 port=0 type=3 meter=30$' "$T/out"
 has '^rg-storm 1 valid=1 port=3 type=3 meter=30$' "$T/out"
 lacks '^rg-storm 2 ' "$T/out"
@@ -252,9 +255,9 @@ has '^pvid lan=1 cpu=1 ' "$T/out"
 has '^rg-acl 0 weight=500 ' "$T/out"
 has '^port lan accept=0 igr-filter=1 acl=1$' "$T/out"
 has '^port cpu accept=0 igr-filter=1 acl=1$' "$T/out"
-has '^vlan 0: member=0x9 untag=0x0 fid=0$' "$T/out"
-has '^vlan 1: member=0x9 untag=0x9 fid=0$' "$T/out"
-has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$T/out"
+has '^vlan 0: member=0x9 untag=0x0 fid=1$' "$T/out"
+has '^vlan 1: member=0x9 untag=0x9 fid=1$' "$T/out"
+has '^vlan 2-4095: member=0x9 untag=0x0 fid=1$' "$T/out"
 has '^rg-vlan 2-4095: ivl=1 member=0x9 untag=0x0 customer=0$' "$T/out"
 has '^meter 0-15: rate=1000 ifg=0 mode=pps$' "$T/out"
 # RG's share meters only as far as the switch has them (each failed read

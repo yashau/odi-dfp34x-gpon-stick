@@ -285,13 +285,16 @@ static void sw_save(void)
 	fclose(f);
 }
 
-/* The L2 table: br0's MAC learnt in VLAN 1 on the LAN port, found by
- * an IVL lookup (flags 0x40 @0x1c, as diag asks). */
+/* The L2 table: RG's static entry for br0's MAC on the CPU port, in the
+ * FID every VLAN shares (LAN_FID 1), found by an SVL lookup (no 0x40
+ * @0x1c). $FAKE_L2_GONE: no entry. */
 static int fk_l2_get(uint8_t *b)
 {
-	if (!(rt_be32(b + RT_L2_UCAST + 0x1c) & 0x40) || rt_be32(b + RT_L2_UCAST) != 1)
+	if (getenv("FAKE_L2_GONE") || (rt_be32(b + RT_L2_UCAST + 0x1c) & 0x40) ||
+	    rt_be32(b + RT_L2_UCAST + 0xc) != 1)
 		return -ENOENT;
-	rt_put32(b + RT_L2_UCAST + 0x1c, 0x40);
+	rt_put32(b + RT_L2_UCAST + 0x14, 3);
+	rt_put32(b + RT_L2_UCAST + 0x1c, 0x4);
 	rt_put32(b + RT_L2_UCAST + 0x2c, 37);
 	return 0;
 }
@@ -582,7 +585,7 @@ static int fk_get(void *ctx, int opt, void *vbuf, unsigned len)
 		rt_put32(b + 0x10, 0x9);
 		rt_put32(b + 0x14, rt_be32(b) == 1 ? 0x9 : 0);
 		break;
-	case RT_VLAN_FID_GET: rt_put32(b + 8, 0); break;
+	case RT_VLAN_FID_GET: rt_put32(b + 8, 1); break; /* RG's LAN_FID */
 	case RT_VLAN_EN_GET: rt_put32(b + 0x2c, fake.vlan_off ? 0 : 1); break;
 	case RT_RG_CVLAN_GET:
 		rt_put32(b + 4, 1);
