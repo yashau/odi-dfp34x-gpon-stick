@@ -15,6 +15,14 @@ rm -rf "$D" && mkdir -p "$F/bin" "$F/lib/omci" "$F/lib/features/internal" \
 fails=0
 pass() { echo "test-image: $*: ok"; }
 fail() { echo "test-image: $*: FAIL" >&2; fails=$((fails + 1)); }
+# set -e stops the script at a command that fails outside a check: say so,
+# or the build ends with a bare exit status
+stopped() {
+	rc=$1
+	[ "$rc" -eq 0 ] || [ "$fails" -gt 0 ] ||
+		echo "test-image: stopped by a failing command (exit $rc); run it with sh -x to see which" >&2
+}
+trap 'stopped $?' EXIT
 
 # Vendor-like ELFs: shared libraries with a soname, and dynamic executables
 # using the uClibc loader.
@@ -133,9 +141,11 @@ PY
 mkdir -p "$D/pre"
 cp -R "$F/lib" "$D/pre/"
 for p in "$D/patches"/*.patch; do
-	python3 -I "$FW/scripts/patch-bin.py" "$p" "$D/pre" > /dev/null &&
-		sh "$FW/scripts/patch-proof.sh" "$p" "$D/pre" > "${p%.patch}.proof" 2> /dev/null
-	[ -s "${p%.patch}.proof" ] || fail "proof of $(basename "$p") made"
+	if python3 -I "$FW/scripts/patch-bin.py" "$p" "$D/pre" > /dev/null &&
+		sh "$FW/scripts/patch-proof.sh" --print "$p" "$D/pre" > "${p%.patch}.proof" &&
+		[ -s "${p%.patch}.proof" ]; then :; else
+		fail "proof of $(basename "$p") made"
+	fi
 done
 export PATCHES="$D/patches"
 
