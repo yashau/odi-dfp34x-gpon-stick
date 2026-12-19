@@ -19,7 +19,7 @@
 #define LD_BURST 8
 #define LD_REFILL 3
 #define LD_STATE 192           /* a step's state text */
-#define LD_RG_RATE_MAX 1048575u /* the largest share meter rate (reg.c's storm limit) */
+#define LD_RG_RATE_MAX 524287u /* the largest rate the meter field holds (19 bits) */
 #define LD_PORT_BIT(p) (1u << (p))
 
 static const char *const step_name[LADDER_STEPS] = { "rg-trap",   "acl-trap",  "vlan-off",

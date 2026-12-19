@@ -76,10 +76,24 @@ while read -r p; do
 done < "$WORK/keep.list"
 [ $missing -eq 0 ] || fail "the dump lacks part of the keep set (wrong dump?)"
 mv "$R/bin/nv" "$R/bin/nv.real"
-# The patched copies; the stock files stay as they are.
+# The patched copies; the stock files stay as they are. Each is proven
+# before it ships: patch-bin.py checks the stock file's md5 and bytes and
+# the result's md5; patch-elf.py that the result is a sound ELF file
+# whose relocations and symbols are the stock ones and that no hunk
+# touches a relocated word; patch-proof.sh that its code disassembles to
+# the stock code plus exactly the changes in <name>.proof (printed into
+# the build log); patch-emu.py (the spec's emu) that the patched code
+# does what the patch is for under emulation, and the stock code not.
 for p in "$PATCHES"/*.patch; do
 	[ -e "$p" ] || continue
-	python3 -I "$FW/scripts/patch-bin.py" "$p" "$R" || fail "patch $(basename "$p") not applied"
+	n=$(basename "$p")
+	python3 -I "$FW/scripts/patch-bin.py" "$p" "$R" || fail "patch $n not applied"
+	python3 -I "$FW/scripts/patch-elf.py" "$p" "$R" || fail "patch $n: not a sound ELF file"
+	sh "$FW/scripts/patch-proof.sh" "$p" "$R" || fail "patch $n: code differs from ${n%.patch}.proof"
+	sed 's/^/  /' "${p%.patch}.proof"
+	if grep -q '^emu ' "$p"; then
+		python3 -I "$FW/scripts/patch-emu.py" "$p" "$R" || fail "patch $n: functional test failed"
+	fi
 done
 
 # 2. Our programs and their links.

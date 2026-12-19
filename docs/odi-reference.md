@@ -106,7 +106,7 @@ Defaults are TOML values, as in `odi.toml`.
 |---|---|---|---|---|---|
 | `vlan.mode` | enum | `auto`, `pvid` | `"auto"` | reboot | auto: the OLT's VLAN rules as given, the router tags what they expect; pvid: untagged router, single-VLAN service only (2IY3: the OLT's VLAN translation off) |
 | `vlan.vid` | integer | 0 to 4094 | `0` | reboot | vlan.mode = pvid: the PON-side VID, never the LAN-side one the OLT translates |
-| `vlan.priority` | integer | 0 to 7 | `0` | reboot | 802.1p priority for vlan.mode = pvid |
+| `vlan.priority` | integer | 0 to 7 | `0` | reboot | 802.1p priority for vlan.mode = pvid; that mode needs the OLT's ME 84 VLAN filter for vlan.vid, and downstream frames leave the LAN port untagged only with this p-bit |
 
 ### [host]
 
@@ -138,11 +138,11 @@ Defaults are TOML values, as in `odi.toml`.
 
 | Key | Type | Values | Default | Applies | Description |
 |---|---|---|---|---|---|
-| `switch.storm_control.broadcast` | integer | 0 to 1048575 | `1000` | live | broadcast storm limit; 0 = off |
-| `switch.storm_control.unknown_unicast` | integer | 0 to 1048575 | `1000` | live | unknown-unicast storm limit; 0 = off |
-| `switch.storm_control.unknown_multicast` | integer | 0 to 1048575 | `1000` | live | unknown-multicast storm limit; 0 = off |
-| `switch.storm_control.multicast` | integer | 0 to 1048575 | `0` | live | multicast storm limit; 0 = off |
-| `switch.storm_control.unit` | enum | `pps`, `kbps` | `"pps"` | live | storm limit unit |
+| `switch.storm_control.broadcast` | integer | 0 to 524287 | `1000` | live | broadcast storm limit; 0 = off |
+| `switch.storm_control.unknown_unicast` | integer | 0 to 524287 | `1000` | live | unknown-unicast storm limit; 0 = off |
+| `switch.storm_control.unknown_multicast` | integer | 0 to 524287 | `1000` | live | unknown-multicast storm limit; 0 = off |
+| `switch.storm_control.multicast` | integer | 0 to 524287 | `0` | live | multicast storm limit; 0 = off |
+| `switch.storm_control.unit` | enum | `pps`, `kbps` | `"pps"` | live | storm limit unit; kbps limits act in steps of 8 kbps (rounded down) |
 | `switch.storm_control.ports` | list | 0 to 2 items of up to 3 bytes | `["lan", "pon"]` | live | ingress ports storm control applies to |
 
 ### [switch]

@@ -57,6 +57,7 @@ const char *odi_path(int which)
 		[P_ARPFAIL] = "arp-copy-fails",
 		[P_BRREADD] = "br0-readds",
 		[P_L2RULES] = "omci-l2-rules",
+		[P_EEPROMLOG] = "lan-sds-eeprom",
 		[P_SFPAPP] = "sfp-app",
 	};
 	const char *dir;

@@ -55,6 +55,9 @@ wait_reboot() {
 }
 
 mkdir -p "$R/proc/net" "$R/etc" "$T/cfg"
+# the image's patched rate limiter and pf_rg (extvlan.h): odi init mounts them
+mkdir -p "$R/lib/odi" && echo patched >"$R/lib/odi/mib_Dot1RateLimiter.so" &&
+	echo patched >"$R/lib/odi/pf_rg.ko"
 cat >"$R/proc/mtd" <<'EOF'
 dev:    size   erasesize  name
 mtd1: 00000400 00001000 "env"
@@ -213,10 +216,10 @@ run 0 debug-probe state
 has '^pon O1 initial ' "$T/out"
 rm -f "$R/fake/pon_state"
 run 0 debug-probe switch
-has '^storm en uc=1 umc=1 mc=0 bc=1 dhcp=0 arp=0 igmp=1$' "$T/out"
-has '^storm lan uc=1/m7 umc=1/m7 mc=1/m7 bc=1/m7$' "$T/out"
+lacks '^storm en ' "$T/out"
+has '^storm lan uc=1/m13 umc=1/m13 mc=1/m13 bc=1/m13$' "$T/out"
 has '^storm cpu ' "$T/out"
-has '^meter 7 rate=1000 ifg=0 mode=pps$' "$T/out"
+has '^meter 13 rate=1000 ifg=0 mode=pps$' "$T/out"
 has '^mib lan inU=1 inM=2 inB=3 outU=7 outM=8 outB=9 outD=6 drop=26 tpD=11$' "$T/out"
 # the bridge capture (report section D): PVIDs, VLANs 4009, 4001, 66 and
 # the LAN PVID, br0's MAC in the L2 table, RG storm control, its meters
@@ -246,7 +249,7 @@ has '^mib cpu inU=' "$T/out"
 # the O5 capture's dump: the above, plus each port's VLAN ingress and ACL
 # state, both VLAN tables and every meter as runs, the switch ACLs in use
 run 0 debug-probe pon
-has '^storm lan uc=1/m7 ' "$T/out"
+has '^storm lan uc=1/m13 ' "$T/out"
 has '^pvid lan=1 cpu=1 ' "$T/out"
 has '^rg-acl 0 weight=500 ' "$T/out"
 has '^port lan accept=0 igr-filter=1 acl=1$' "$T/out"
@@ -255,10 +258,10 @@ has '^vlan 0: member=0x9 untag=0x0 fid=0$' "$T/out"
 has '^vlan 1: member=0x9 untag=0x9 fid=0$' "$T/out"
 has '^vlan 2-4095: member=0x9 untag=0x0 fid=0$' "$T/out"
 has '^rg-vlan 2-4095: ivl=1 member=0x9 untag=0x0 customer=0$' "$T/out"
-has '^meter 0-7: rate=1000 ifg=0 mode=pps$' "$T/out"
+has '^meter 0-15: rate=1000 ifg=0 mode=pps$' "$T/out"
 # RG's share meters only as far as the switch has them (each failed read
 # is a kernel log line on the stick), and none after one fails
-has '^rg-meter 0-7: rate=2000 ifg=1$' "$T/out"
+has '^rg-meter 0-15: rate=2000 ifg=1$' "$T/out"
 lacks '^rg-meter .*?(' "$T/out"
 export FAKE_METERS=40
 run 0 debug-probe pon

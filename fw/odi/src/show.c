@@ -12,6 +12,7 @@
 #include "dns.h"
 #include "extvlan.h"
 #include "l2hint.h"
+#include "apply.h"
 #include "omci.h"
 #include "pin.h"
 #include "util.h"
@@ -224,6 +225,21 @@ static void host_a0_lines(const struct hw_ro *h, int w, FILE *out)
 	int k, i, bad = 1;
 
 	snprintf(why, sizeof(why), "%s", unknown);
+	if (n == 0) {
+		/* a read gives nothing back: the driver printed the page to
+		 * the kernel log, which odi daemon kept (l2hint.h) */
+		FILE *lf = fopen(odi_path(P_EEPROMLOG), "r");
+
+		snprintf(why, sizeof(why), "%s",
+			 lf ? "(/proc/lan_sds/eeprom empty; the kernel log's copy: format not "
+			      "recognised)"
+			    : "(/proc/lan_sds/eeprom empty; odi daemon has not read the kernel "
+			      "log's copy yet)");
+		if (lf) {
+			n = (long)fread(buf, 1, sizeof(buf), lf);
+			fclose(lf);
+		}
+	}
 	if (n < 0) {
 		snprintf(why, sizeof(why), "(/proc/lan_sds/eeprom not readable: %s)",
 			 strerror((int)-n));
@@ -411,11 +427,15 @@ int show_status(const struct hw_ro *h, const struct cfg *applied, FILE *out)
 	else
 		fprintf(out, " on br0\n");
 	mac_table_line(h, out);
-	pin_summary(h, out);
+	pin_summary(h, pin_svc_vid(applied), out);
 	snprintf(buf, sizeof(buf), "%-12s%s: ", "vlan", cfg_str(applied, K("vlan.mode")));
 	l2_hint(buf, out);
 	fprintf(out, "%-12sattach: ", "ext-vlan");
 	ev_state(h, applied, out);
+	fprintf(out, "%-12s", "rate-limit");
+	rl_state(h, out);
+	fprintf(out, "%-12s", "pf_rg");
+	rg_state(h, out);
 	sfp_app_line(out);
 	pid = h->find_pid(h->ctx, "omci_app");
 	if (pid)
@@ -686,7 +706,7 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	static const char *const tdiag[] = { "vendor-name", "part-number",  "temperature",
 					     "voltage",     "bias-current", "tx-power",
 					     "rx-power" };
-	uint32_t mode = 0, meters = 0, u, v;
+	uint32_t mode = 0, u, v;
 	char args[48], diag[96];
 	int t, p, rc;
 
@@ -774,7 +794,7 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	rt_enc(b, RT_DEVINFO);
 	if (!pcall(h, RT_DEVINFO, b, "", NULL, verbose, out))
 		fprintf(out, "    value shared meters=%u (@0xb4) learning max=%u (@0x160)\n",
-			meters = rt_dec_devinfo_meters(b), rt_dec_devinfo_learn_max(b));
+			rt_dec_devinfo_meters(b), rt_dec_devinfo_learn_max(b));
 	rt_enc(b, RT_L2_AGING_GET);
 	if (!pcall(h, RT_L2_AGING_GET, b, "", "diag l2-table get aging-time", verbose, out))
 		fprintf(out, "    value aging=%u (@0x38, 0.1 s)\n", rt_dec_l2_aging(b));
@@ -795,42 +815,60 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 		   "diag rg get softwareSourceAddrLearningLimit port_idx 0", verbose, out))
 		fprintf(out, "    value limit=%d (@0x0, -1 none) action=%u (@0x4, 2 drop)\n",
 			(int)(int32_t)rt_be32(b), rt_be32(b + 4));
-	if (meters > 0 && meters <= 1024) {
-		snprintf(args, sizeof(args), "meter %u", meters - 1);
-		snprintf(diag, sizeof(diag), "diag meter get entry %u", meters - 1);
-		rt_enc_meter_get(b, (int)meters - 1);
-		if (!pcall(h, RT_METER_GET, b, args, diag, verbose, out)) {
-			rt_dec_meter(b, &u, &v);
-			fprintf(out, "    value rate=%u (@0x4) ifg=%u (@0x8)\n", u, v);
+	/* Storm control as the switch holds it: each port and type's enable
+	 * and meter index, then the rate and mode of each meter an enabled
+	 * one names, and of odi's first storm meter (apply.h). Not the
+	 * global per-type enable: it does nothing on this chip
+	 * (apply_storm). */
+	{
+		static const char *const sname[] = { "uc", "umc", "mc", "bc" };
+		uint32_t used[2 * 4 + 1], e, m;
+		unsigned nused = 0, k;
+
+		for (p = 0; p < 2; p++) {
+			int port = p ? RT_PORT_PON : RT_PORT_LAN;
+
+			for (t = 0; t < 4; t++) {
+				snprintf(args, sizeof(args), "port %d, type %d %s", port, t,
+					 sname[t]);
+				snprintf(diag, sizeof(diag),
+					 "diag storm-control get <type> port %d", port);
+				rt_enc_storm_port_get(b, port, t);
+				if (pcall(h, RT_STORM_PORT_GET, b, args, diag, verbose, out))
+					continue;
+				e = rt_dec_storm_port(b);
+				fprintf(out, "    value storm %s port %d enable=%u (@0xc)\n",
+					sname[t], port, e);
+				rt_enc_storm_idx_get(b, port, t);
+				if (pcall(h, RT_STORM_IDX_GET, b, args, NULL, verbose, out))
+					continue;
+				m = rt_dec_storm_idx(b);
+				fprintf(out, "    value storm %s port %d meter=%u (@0x1c)\n",
+					sname[t], port, m);
+				for (k = 0; k < nused && used[k] != m; k++)
+					;
+				if (e && k == nused)
+					used[nused++] = m;
+			}
 		}
-		rt_enc_meter_mode_get(b, (int)meters - 1);
-		if (!pcall(h, RT_METER_MODE_GET, b, args, NULL, verbose, out))
-			fprintf(out, "    value mode=%u (@0x34; 0 bits, 1 packets)\n",
-				rt_dec_meter_mode(b));
-	}
-	rt_enc(b, RT_STORM_EN_GET);
-	if (!pcall(h, RT_STORM_EN_GET, b, "", "diag storm-control get broadcast (each type)",
-		   verbose, out)) {
-		uint8_t en[RT_STORM_NTYPES];
-
-		rt_dec_storm_en(b, en);
-		fprintf(out,
-			"    value uc=%u umc=%u mc=%u bc=%u dhcp=%u arp=%u igmp=%u (@0x20..0x26)\n",
-			en[0], en[1], en[2], en[3], en[4], en[5], en[6]);
-	}
-	for (p = 0; p < 2; p++) {
-		int port = p ? RT_PORT_PON : RT_PORT_LAN;
-		static const int types[] = { RT_STORM_UNKNOWN_UC, RT_STORM_UNKNOWN_MC, RT_STORM_BC };
-
-		for (t = 0; t < 3; t++) {
-			snprintf(args, sizeof(args), "port %d, type %d", port, types[t]);
-			rt_enc_storm_port_get(b, port, types[t]);
-			snprintf(diag, sizeof(diag), "diag storm-control get <type> port %d", port);
-			if (!pcall(h, RT_STORM_PORT_GET, b, args, diag, verbose, out))
-				fprintf(out, "    value enable=%u (@0xc)\n", rt_dec_storm_port(b));
-			rt_enc_storm_idx_get(b, port, types[t]);
-			if (!pcall(h, RT_STORM_IDX_GET, b, args, NULL, verbose, out))
-				fprintf(out, "    value meter=%u (@0x1c)\n", rt_dec_storm_idx(b));
+		for (k = 0; k < nused && used[k] != METER_STORM_TOP; k++)
+			;
+		if (k == nused)
+			used[nused++] = METER_STORM_TOP;
+		for (k = 0; k < nused; k++) {
+			snprintf(args, sizeof(args), "meter %u", used[k]);
+			snprintf(diag, sizeof(diag), "diag meter get entry %u", used[k]);
+			rt_enc_meter_get(b, (int)used[k]);
+			if (!pcall(h, RT_METER_GET, b, args, diag, verbose, out)) {
+				rt_dec_meter(b, &u, &v);
+				fprintf(out, "    value meter %u rate=%u (@0x4) ifg=%u (@0x8)\n",
+					used[k], u, v);
+			}
+			rt_enc_meter_mode_get(b, (int)used[k]);
+			if (!pcall(h, RT_METER_MODE_GET, b, args, NULL, verbose, out))
+				fprintf(out,
+					"    value meter %u mode=%u (@0x34; 0 bits, 1 packets)\n",
+					used[k], rt_dec_meter_mode(b));
 		}
 	}
 	/* The bridge-mode capture's calls, raw (the layouts are from diag
@@ -856,10 +894,16 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	pcall(h, RT_RG_CVLAN_GET, b, "vid 4009",
 	      "ivl @0x4, member @0x8, untag @0xc, customer @0x18", verbose, out);
 	rt_enc(b, RT_RG_STORM_FIND);
-	pcall(h, RT_RG_STORM_FIND, b, "index 0 @0x10",
-	      "valid @0x0, port @0x4, type @0x8, meter @0xc", verbose, out);
+	if (!pcall(h, RT_RG_STORM_FIND, b, "index 0 @0x10", NULL, verbose, out))
+		fprintf(out,
+			"    value rg storm index=%u valid=%u (@0x0) port=%u (@0x4) type=%u (@0x8) "
+			"meter=%u (@0xc)\n",
+			rt_be32(b + 0x10), rt_be32(b), rt_be32(b + 4), rt_be32(b + 8),
+			rt_be32(b + 0xc));
 	rt_enc(b, RT_RG_METER_GET);
-	pcall(h, RT_RG_METER_GET, b, "meter 0", "rate @0x4, ifg @0x8", verbose, out);
+	if (!pcall(h, RT_RG_METER_GET, b, "meter 0", NULL, verbose, out))
+		fprintf(out, "    value rg meter 0 rate=%u (@0x4, kbps) ifg=%u (@0x8)\n",
+			rt_be32(b + 4), rt_be32(b + 8));
 	rt_enc(b, RT_RG_ACL_FIND);
 	pcall(h, RT_RG_ACL_FIND, b, "index 0 @0x1a0", NULL, 1, out);
 	pin_port_status(h, out);
@@ -1210,8 +1254,12 @@ void probe_bridge(const struct hw_ro *h, FILE *out)
 		if (!n)
 			fprintf(out, "rg-intf none (%s)\n", rc ? rterr(rc) : "-");
 	}
-	pin_status(h, out);
+	pin_status(h, pin_svc_applied(), out);
 	l2_hint("vlan: ", out);
 	fprintf(out, "omci ext-vlan attach: ");
 	ev_state(h, NULL, out);
+	fprintf(out, "omci rate-limiter: ");
+	rl_state(h, out);
+	fprintf(out, "pf_rg: ");
+	rg_state(h, out);
 }

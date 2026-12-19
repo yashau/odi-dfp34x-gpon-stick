@@ -20,7 +20,6 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_METER_MODE_GET] = { "rtk_rate_shareMeterMode_get", 'g', 12732, 64, 0 },
 	[RT_STORM_PORT_GET] = { "rtk_rate_stormControlPortEnable_get", 'g', 12726, 64, 0 },
 	[RT_STORM_IDX_GET] = { "rtk_rate_stormControlMeterIdx_get", 'g', 12725, 64, 0 },
-	[RT_STORM_EN_GET] = { "rtk_rate_stormControlEnable_get", 'g', 12727, 64, 0 },
 	[RT_MAXPKT_GET] = { "rtk_switch_maxPktLenByPort_get", 'g', 12127, 656, 0 },
 	[RT_DEVINFO] = { "rtk_switch_deviceInfo_get", 'g', 12119, 656, 0 },
 	/* RG: librtk issues every rtk_rg_* call as a getsockopt, the mutating
@@ -104,7 +103,6 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_METER_MODE_SET] = { "rtk_rate_shareMeterMode_set", 's', 12732, 64, 0 },
 	[RT_STORM_PORT_SET] = { "rtk_rate_stormControlPortEnable_set", 's', 12726, 64, 0 },
 	[RT_STORM_IDX_SET] = { "rtk_rate_stormControlMeterIdx_set", 's', 12725, 64, 0 },
-	[RT_STORM_EN_SET] = { "rtk_rate_stormControlEnable_set", 's', 12727, 64, 0 },
 	[RT_MAXPKT_SET] = { "rtk_switch_maxPktLenByPort_set", 's', 12127, 656, 0 },
 	[RT_PORT_ADMIN_SET] = { "rtk_port_adminEnable_set", 's', 11439, 260, 0 },
 	/* odi daemon's PON stall recovery: what stock boa does after a
@@ -485,20 +483,6 @@ void rt_enc_storm_idx_set(uint8_t *buf, int port, int type, int idx)
 	rt_put32(buf + 0x1c, (uint32_t)idx);
 }
 
-/* stormControlEnable_set: the caller's 7 bytes (one per storm type)
- * copied to 0x40..0x46(sp), buffer sp+0x20 (96490..964c8); the get
- * reads them back from 0x44..0x4a(sp) with buffer sp+0x24 (9773c). */
-void rt_enc_storm_en_set(uint8_t *buf, const uint8_t en[RT_STORM_NTYPES])
-{
-	rt_enc(buf, RT_STORM_EN_SET);
-	memcpy(buf + 0x20, en, RT_STORM_NTYPES);
-}
-
-void rt_dec_storm_en(const uint8_t *buf, uint8_t en[RT_STORM_NTYPES])
-{
-	memcpy(en, buf + 0x20, RT_STORM_NTYPES);
-}
-
 /* switch_maxPktLenByPort_get: buffer sp+0x24; port at 0x264(sp)
  * (a3a24); length read from 0x270(sp) (a3a84). The set: buffer
  * sp+0x20, port 0x260(sp), length 0x26c(sp) (a31ec, a31f4). */
@@ -844,17 +828,6 @@ int rt_meters(const struct rtio *io, uint32_t *n)
 	rt_enc(b, RT_DEVINFO);
 	if (!(rc = rt_do_get(io, RT_DEVINFO, b)))
 		*n = rt_dec_devinfo_meters(b);
-	return rc;
-}
-
-int rt_storm_en_get(const struct rtio *io, uint8_t en[RT_STORM_NTYPES])
-{
-	uint8_t b[64];
-	int rc;
-
-	rt_enc(b, RT_STORM_EN_GET);
-	if (!(rc = rt_do_get(io, RT_STORM_EN_GET, b)))
-		rt_dec_storm_en(b, en);
 	return rc;
 }
 

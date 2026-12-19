@@ -74,8 +74,8 @@ static const struct {
 #define NSTORMPORT 2
 
 /* The storm plan: per type its rate (0 = off) and meter index, and the
- * distinct rates, one shared meter each, taken from the top of the
- * meter table (meters - 1 down). -1 if the switch has too few. */
+ * distinct rates, one shared meter each, from METER_STORM_TOP down (the
+ * meter map, apply.h). -1 if the switch has fewer meters than the map. */
 struct storm_plan {
 	uint32_t rate[NSTORM], mrate[NSTORM], nmeter;
 	int midx[NSTORM], mode;
@@ -96,47 +96,45 @@ static int storm_plan(const struct cfg *c, uint32_t meters, struct storm_plan *s
 			;
 		if (m == (int)s->nmeter)
 			s->mrate[s->nmeter++] = s->rate[t];
-		s->midx[t] = (int)meters - 1 - m;
+		s->midx[t] = METER_STORM_TOP - m;
 	}
-	return s->nmeter > meters || meters > 1024 ? -1 : 0;
+	return meters <= METER_OMCI || meters > 1024 ? -1 : 0;
 }
 
 /* As stock libmib RTK_Setup_Storm_Control, generalised to one shared
- * meter per distinct rate (storm_plan): meter rate + mode, the global
- * per-type enable (read-modify-write, so DHCP/ARP/IGMP stay as they
- * are), then per port the meter index and the enable. Port 1 is left
- * alone. */
+ * meter per distinct rate (storm_plan): meter mode, then rate (stock's
+ * order, 0x2dabc then 0x2dad4, and pf_rg's: the switch's rate set scales
+ * the rate by the meter's mode at that moment, rate >> 3 in bit mode, and
+ * a mode set never rescales it), then per port the meter index and the
+ * enable. Port 1 is left alone. Not the global
+ * per-type enable (rtk_rate_stormControlEnable_set) stock also writes:
+ * on the RTL9602C it does nothing (the SDK's dal sets nothing and its
+ * get reports every type on; RG never calls it on this chip), so only
+ * the ports' enables, their meter indexes and the meters count. */
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 {
 	struct storm_plan s;
 	uint32_t meters;
-	uint8_t buf[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	uint8_t buf[RT_BUF_MAX];
 	int t, m, p, rc;
 
 	if ((rc = rt_meters(&rt->ro, &meters)))
 		return rtfail(out, "reading the meter count", rc);
 	if (storm_plan(c, meters, &s)) {
-		fprintf(out, "  storm control needs %u shared meters, the switch reports %u\n",
-			s.nmeter, meters);
+		fprintf(out, "  storm control needs %d shared meters, the switch reports %u\n",
+			METER_OMCI + 1, meters);
 		return -1;
 	}
 	for (m = 0; m < (int)s.nmeter; m++) {
-		int idx = (int)meters - 1 - m;
+		int idx = METER_STORM_TOP - m;
 
-		rt_enc_meter_set(buf, idx, s.mrate[m], 0);
-		if ((rc = rt_do_set(rt, RT_METER_SET, buf)))
-			return rtfail(out, "rtk_rate_shareMeter_set", rc);
 		rt_enc_meter_mode_set(buf, idx, s.mode);
 		if ((rc = rt_do_set(rt, RT_METER_MODE_SET, buf)))
 			return rtfail(out, "rtk_rate_shareMeterMode_set", rc);
+		rt_enc_meter_set(buf, idx, s.mrate[m], 0);
+		if ((rc = rt_do_set(rt, RT_METER_SET, buf)))
+			return rtfail(out, "rtk_rate_shareMeter_set", rc);
 	}
-	if ((rc = rt_storm_en_get(&rt->ro, en)))
-		return rtfail(out, "rtk_rate_stormControlEnable_get", rc);
-	for (t = 0; t < NSTORM; t++)
-		en[storm_keys[t].type] = s.rate[t] ? 1 : 0;
-	rt_enc_storm_en_set(buf, en);
-	if ((rc = rt_do_set(rt, RT_STORM_EN_SET, buf)))
-		return rtfail(out, "rtk_rate_stormControlEnable_set", rc);
 	for (p = 0; p < NSTORMPORT; p++) {
 		int listed = port_listed(c, storm_ports[p].name);
 
@@ -159,15 +157,17 @@ int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 }
 
 /* What apply_storm wrote and the switch no longer holds: each port/type
- * enable, the meter index of each enabled one, the global per-type
- * enables odi manages, and each meter's rate and mode. OMCI changes
+ * enable, the meter index of each enabled one, and each meter's rate and
+ * mode. A rate in kbps (bit mode) is held in steps of 8 kbps (the switch
+ * keeps rate >> 3 and reads back the stored value * 8), so it is compared
+ * as the switch holds it. OMCI changes
  * these: Calix's Dot1RateLimiter becomes RG storm control with its own
  * share meter, rate CIR (0 kbps on that OLT), on the LAN port. */
 int storm_drift(const struct cfg *c, const struct rtio *ro)
 {
 	struct storm_plan s;
 	uint32_t meters, rate, ifg;
-	uint8_t buf[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	uint8_t buf[RT_BUF_MAX];
 	int p, t, m, n = 0;
 
 	if (rt_meters(ro, &meters) || storm_plan(c, meters, &s))
@@ -190,17 +190,13 @@ int storm_drift(const struct cfg *c, const struct rtio *ro)
 			n += rt_dec_storm_idx(buf) != (uint32_t)s.midx[t];
 		}
 	}
-	if (rt_storm_en_get(ro, en))
-		return -1;
-	for (t = 0; t < NSTORM; t++)
-		n += (en[storm_keys[t].type] != 0) != (s.rate[t] != 0);
 	for (m = 0; m < (int)s.nmeter; m++) {
-		rt_enc_meter_get(buf, (int)meters - 1 - m);
+		rt_enc_meter_get(buf, METER_STORM_TOP - m);
 		if (rt_do_get(ro, RT_METER_GET, buf))
 			return -1;
 		rt_dec_meter(buf, &rate, &ifg);
-		n += rate != s.mrate[m];
-		rt_enc_meter_mode_get(buf, (int)meters - 1 - m);
+		n += rate != (s.mode ? s.mrate[m] : s.mrate[m] & ~7u);
+		rt_enc_meter_mode_get(buf, METER_STORM_TOP - m);
 		if (rt_do_get(ro, RT_METER_MODE_GET, buf))
 			return -1;
 		n += rt_dec_meter_mode(buf) != (uint32_t)s.mode;
@@ -491,7 +487,7 @@ int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out)
 		return -1;
 	}
 	/* a failure is said; omci_app still restarts */
-	bad = ev_sync(c, hw, "  ", out) != 0;
+	bad = (ev_sync(c, hw, "  ", out) != 0) + (rl_sync(hw, "  ", out) != 0);
 	if (hw->omci_restart(hw->ctx, a.argv, err, sizeof(err))) {
 		fprintf(out, "  omci_app restart failed: %s\n", err);
 		return -1;

@@ -15,6 +15,14 @@ rm -rf "$D" && mkdir -p "$F/bin" "$F/lib/omci" "$F/lib/features/internal" \
 fails=0
 pass() { echo "test-image: $*: ok"; }
 fail() { echo "test-image: $*: FAIL" >&2; fails=$((fails + 1)); }
+# set -e stops the script at a command that fails outside a check: say so,
+# or the build ends with a bare exit status
+stopped() {
+	rc=$1
+	[ "$rc" -eq 0 ] || [ "$fails" -gt 0 ] ||
+		echo "test-image: stopped by a failing command (exit $rc); run it with sh -x to see which" >&2
+}
+trap 'stopped $?' EXIT
 
 # Vendor-like ELFs: shared libraries with a soname, and dynamic executables
 # using the uClibc loader.
@@ -47,9 +55,14 @@ exe "$F/bin/omcicli" -lomci_gos -lomci_api -l:libc.so.0
 exe "$F/bin/nv" -l:libc.so.0
 solib "$F/lib/omci/me_a.so" me_a.so -lomci_mib -lrtk -l:libc.so.0
 solib "$F/lib/omci/mib_ExtVlanTagOperCfgData.so" mib_ExtVlanTagOperCfgData.so -lomci_mib -l:libc.so.0
+solib "$F/lib/omci/mib_Dot1RateLimiter.so" mib_Dot1RateLimiter.so -lomci_mib -l:libc.so.0
 solib "$F/lib/features/internal/bdp_00000080.so" bdp_00000080.so -lomci_mib -l:libc.so.0
+# a kernel module as pf_rg.ko is: a relocatable object, a section per
+# function, with relocations (the call and the global's address)
+printf 'extern int g; int h(int);\nint f(int x) { return h(x) + g; }\n' > "$D/ko.c"
+"$T-gcc" -c -O1 -fno-pic -mno-abicalls -ffunction-sections -o "$F/lib/modules/pf_rg.ko" "$D/ko.c"
 for f in lib/omci/me_b.so lib/modules/features/me_00100000.ko lib/modules/omcidrv.ko \
-	lib/modules/pf_rg.ko etc/omci_mib.cfg etc/omci_custom_opt.conf etc/version etc/buildtime; do
+	etc/omci_mib.cfg etc/omci_custom_opt.conf etc/version etc/buildtime; do
 	echo "fake $f" > "$F/$f"
 done
 # Never shipped.
@@ -75,8 +88,65 @@ md5 = hashlib.md5(d).hexdigest()
 d[o:o + 8] = bytes.fromhex(new)
 open(sys.argv[2], "w").write(
     "in lib/omci/mib_ExtVlanTagOperCfgData.so\nout lib/odi/mib_ExtVlanTagOperCfgData.so\n"
-    "md5 %s\noffset %d\nold %s\nnew %s\nmd5_out %s\n" % (md5, o, old, new, hashlib.md5(d).hexdigest()))
+    "md5 %s\noffset %d\nold %s\nnew %s\nmd5_out %s\nproof %d:16\n"
+    % (md5, o, old, new, hashlib.md5(d).hexdigest(), o))
 PY
+# a spec with two hunks, as rate-limiter-pir.patch has five: the first
+# and third word of the fake rate limiter's .text become nops
+RL=lib/omci/mib_Dot1RateLimiter.so
+RLOFF=$(( 0x$("$T-readelf" -SW "$F/$RL" | sed -n 's/.* \.text  *PROGBITS  *[0-9a-f]* \([0-9a-f]*\) .*/\1/p') ))
+python3 -I - "$F/$RL" "$D/patches/rl.patch" "$RLOFF" <<'PY'
+import hashlib, sys
+d = bytearray(open(sys.argv[1], "rb").read())
+o = int(sys.argv[3])
+md5 = hashlib.md5(d).hexdigest()
+spec = "in lib/omci/mib_Dot1RateLimiter.so\nout lib/odi/mib_Dot1RateLimiter.so\nmd5 %s\n" % md5
+for at in (o, o + 8):
+    spec += "offset %d\nold %s\nnew 00000000\n" % (at, bytes(d[at:at + 4]).hex())
+    d[at:at + 4] = bytes(4)
+open(sys.argv[2], "w").write(spec + "md5_out %s\nproof %d:16\n" % (hashlib.md5(d).hexdigest(), o))
+PY
+# a spec that moves a module's section to the end of the file and grows
+# it, as pf-rg-untag.patch does: a copy of .text.f, 8 bytes of code after
+# it ("jr ra; nop"), and the section header's sh_offset and sh_size.
+# rgbad.patch also overwrites a word a relocation writes.
+RG=lib/modules/pf_rg.ko
+python3 -I - "$F/$RG" "$D/patches/rg.patch" "$D/rgbad.patch" <<'PY'
+import hashlib, struct, sys
+d = open(sys.argv[1], "rb").read()
+shoff, = struct.unpack_from(">I", d, 0x20)
+shnum, shstrndx = struct.unpack_from(">HH", d, 0x30)
+sh = [struct.unpack_from(">10I", d, shoff + 40 * i) for i in range(shnum)]
+name = lambda i: d[sh[shstrndx][4] + sh[i][0]:].split(b"\0")[0].decode()
+t = next(i for i in range(shnum) if name(i) == ".text.f")
+rel = next(s for s in sh if s[1] == 9 and s[7] == t)
+roff = struct.unpack_from(">I", d, rel[4])[0]
+off, size = sh[t][4], sh[t][5]
+to = (len(d) + 3) & ~3
+hdr = shoff + 40 * t + 16
+out = bytearray(d) + bytes(to - len(d)) + d[off:off + size] + bytes.fromhex("03e0000800000000")
+out[hdr:hdr + 8] = struct.pack(">II", to, size + 8)
+spec = ("in lib/modules/pf_rg.ko\nout lib/odi/pf_rg.ko\nmd5 %s\nsize %d\ncopy %d:%d:%d\n"
+        "offset %d\nold %s\nnew %s\noffset %d\nold 0000000000000000\nnew 03e0000800000000\n"
+        "proof_section .text.f\n" % (hashlib.md5(d).hexdigest(), len(out), off, size, to, hdr,
+                                      d[hdr:hdr + 8].hex(), out[hdr:hdr + 8].hex(), to + size))
+open(sys.argv[2], "w").write(spec + "md5_out %s\n" % hashlib.md5(out).hexdigest())
+w = to + roff
+bad = bytearray(out)
+bad[w:w + 4] = bytes(4)
+open(sys.argv[3], "w").write(spec + "offset %d\nold %s\nnew 00000000\nmd5_out %s\n" % (
+    w, out[w:w + 4].hex(), hashlib.md5(bad).hexdigest()))
+PY
+# each fake patch's proof: the difference its own copy shows
+mkdir -p "$D/pre"
+cp -R "$F/lib" "$D/pre/"
+for p in "$D/patches"/*.patch; do
+	if python3 -I "$FW/scripts/patch-bin.py" "$p" "$D/pre" > /dev/null &&
+		sh "$FW/scripts/patch-proof.sh" --print "$p" "$D/pre" > "${p%.patch}.proof" &&
+		[ -s "${p%.patch}.proof" ]; then :; else
+		fail "proof of $(basename "$p") made"
+	fi
+done
 export PATCHES="$D/patches"
 
 A="$FW/scripts/assemble-rootfs.sh"
@@ -90,7 +160,8 @@ for want in "/bin/nv.real" "/bin/nv -> odi" "/etc/scripts/flash -> /bin/odi" \
 	"/.ssh/authorized_keys -> /var/run/odi/authorized_keys" "/etc/odi/authorized_keys" "/etc/odi/manifest" \
 	"/etc/passwd" "/bin/flash -> odi" "/dev/console" "/sbin -> bin" "/bin/sh -> busybox" \
 	"/bin/dropbear -> dropbearmulti" "/etc/init.d/rcS" "/lib/omci/me_a.so" "/$EV" \
-	"/lib/odi/mib_ExtVlanTagOperCfgData.so"; do
+	"/lib/odi/mib_ExtVlanTagOperCfgData.so" "/$RL" "/lib/odi/mib_Dot1RateLimiter.so" "/$RG" \
+	"/lib/odi/pf_rg.ko"; do
 	if [ -f "$tree" ] && awk '{ $1 = ""; print substr($0, 2) }' "$tree" | grep -qxF "$want"; then
 		pass "has $want"
 	else
@@ -103,13 +174,66 @@ done
 
 # The patched copy has the new bytes; the stock library is untouched.
 P=$D/p
-rm -rf "$P" && unsquashfs -n -d "$P" "$D/rootfs.bin" lib/omci lib/odi > /dev/null 2>&1 || true
+rm -rf "$P" && unsquashfs -n -d "$P" "$D/rootfs.bin" lib/omci lib/odi lib/modules > /dev/null 2>&1 || true
 if [ "$(od -An -tx1 -j "$EVOFF" -N 8 "$P/lib/odi/mib_ExtVlanTagOperCfgData.so" 2>/dev/null | tr -d ' \n')" = 03e0000800001021 ] &&
 	cmp -s "$P/$EV" "$F/$EV"; then
 	pass "patched copy beside the untouched stock library"
 else
 	fail "patched copy beside the untouched stock library"
 fi
+if [ "$(od -An -tx1 -j "$RLOFF" -N 12 "$P/lib/odi/mib_Dot1RateLimiter.so" 2>/dev/null |
+	tr -d ' \n' | sed 's/^00000000\(........\)00000000$/x/')" = x ] && cmp -s "$P/$RL" "$F/$RL"; then
+	pass "every hunk of a two-hunk patch applied"
+else
+	fail "every hunk of a two-hunk patch applied"
+fi
+
+# The moved and grown section: the copy loads it from its new place,
+# and the stock module is untouched.
+secf() { "$T-readelf" -SW "$1" | sed -n 's/.* \.text\.f  *PROGBITS  *[0-9a-f]* \([0-9a-f]*\) \([0-9a-f]*\) .*/\1 \2/p'; }
+# shellcheck disable=SC2046 # two words (offset, size) each
+set -- $(secf "$F/$RG") $(secf "$P/lib/odi/pf_rg.ko")
+if [ $# -eq 4 ] && [ $((0x$4)) -eq $((0x$2 + 8)) ] && [ $((0x$3)) -gt $((0x$1)) ] &&
+	"$T-objdump" -d -j .text.f "$P/lib/odi/pf_rg.ko" | grep -q "^ *$(printf %x $((0x$2))):.*jr" &&
+	cmp -s "$P/$RG" "$F/$RG"; then
+	pass "a module's section moved and grown"
+else
+	fail "a module's section moved and grown"
+fi
+# Each patch is proven: a code difference that is not in its .proof, and
+# a hunk on a word a relocation writes, fail the build.
+mkdir -p "$D/patches.proof"
+cp "$D/patches/ev.patch" "$D/patches.proof/"
+sed '$s/^/</' "$D/patches/ev.proof" > "$D/patches.proof/ev.proof"
+if PATCHES=$D/patches.proof sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/proof.log" 2>&1; then
+	fail "patch whose code is not its proof rejected"
+elif grep -qF 'patch ev.patch: code differs from ev.proof' "$D/proof.log"; then
+	pass "patch whose code is not its proof rejected"
+else
+	cat "$D/proof.log" >&2; fail "patch whose code is not its proof rejected (for the right reason)"
+fi
+mkdir -p "$D/patches.rel"
+cp "$D/rgbad.patch" "$D/patches.rel/rg.patch"
+cp "$D/patches/rg.proof" "$D/patches.rel/"
+if PATCHES=$D/patches.rel sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/rel.log" 2>&1; then
+	fail "patch over a relocated word rejected"
+elif grep -qF 'overwrites the word a relocation' "$D/rel.log" &&
+	grep -qF 'patch rg.patch: not a sound ELF file' "$D/rel.log"; then
+	pass "patch over a relocated word rejected"
+else
+	cat "$D/rel.log" >&2; fail "patch over a relocated word rejected (for the right reason)"
+fi
+# The real patches (fw/image/patches) each have a proof and a functional
+# test; the image build runs them on the stock files.
+for p in "$FW/image/patches"/*.patch; do
+	n=$(basename "$p" .patch)
+	if [ -s "$FW/image/patches/$n.proof" ] && grep -q '^emu ' "$p" &&
+		grep -qF "\"$(sed -n 's/^emu  *//p' "$p")\": test_" "$FW/scripts/patch-emu.py"; then
+		pass "$n has a proof and a functional test"
+	else
+		fail "$n has a proof and a functional test"
+	fi
+done
 
 # A patch refuses a library that is not the one it is for: the real
 # patch on the fake library (md5), and one whose md5 matches but whose
@@ -121,6 +245,16 @@ elif grep -qF "$EV: md5 " "$D/md5.log" && grep -qF 'want 4476e9c85ba913fbdde7440
 	pass "patch on another build of the library rejected"
 else
 	cat "$D/md5.log" >&2; fail "patch on another build of the library rejected (for the right reason)"
+fi
+mkdir -p "$D/patches.rl"
+cp "$FW/image/patches/rate-limiter-pir.patch" "$D/patches.rl/"
+if PATCHES=$D/patches.rl sh "$A" "$D/dump.bin" "$D/keys" "$D/bad.bin" > "$D/rl.log" 2>&1; then
+	fail "rate-limiter patch on another build of the library rejected"
+elif grep -qF "$RL: md5 " "$D/rl.log" && grep -qF 'want ecb4b0bcd979fa17d838f3323efa547b' "$D/rl.log" &&
+	grep -qF 'patch rate-limiter-pir.patch not applied' "$D/rl.log"; then
+	pass "rate-limiter patch on another build of the library rejected"
+else
+	cat "$D/rl.log" >&2; fail "rate-limiter patch on another build of the library rejected (for the right reason)"
 fi
 mkdir -p "$D/patches.old"
 sed 's/^old .*/old 0000000000000000/' "$D/patches/ev.patch" > "$D/patches.old/ev.patch"

@@ -130,15 +130,15 @@ has 'broadcast = 500' "$T/cfg/odi.toml"
 
 # -- a plain apply with a failing step: the steps that worked are rolled
 # back, as under --confirm; applied.toml and the hardware stay as they were
-# and the pending config is kept (storm control fails: three rates, two
-# meters; max frame, after it, worked)
+# and the pending config is kept (storm control fails: the switch refuses
+# the new rate's meter; max frame, after it, worked)
 cp "$T/run/applied.toml" "$T/applied.before"
 run 0 set switch.storm_control.broadcast 600
 run 0 set switch.storm_control.multicast 700
 run 0 set switch.max_frame 1600
 : >"$T/log"
-FAKE_METERS=2 run 1 config apply
-has 'storm control needs 3 shared meters, the switch reports 2' "$T/out"
+FAKE_METER_FAIL=600 run 1 config apply
+has 'rtk_rate_shareMeter_set' "$T/out"
 has 'max frame 1600: the PON profile and the one lan, port 1 and cpu share' "$T/out"
 has '1 step failed; rolling back' "$T/out"
 has '^rolling back 3 keys$' "$T/out"
@@ -479,7 +479,7 @@ lacks '^dot3StatsFcsErrors' "$T/out"
 run 0 probe
 has 'value state=5' "$T/out"
 has 'pvid=1' "$T/out"
-has 'shared meters=8 (@0xb4) learning max=2048 (@0x160)' "$T/out"
+has 'shared meters=16 (@0xb4) learning max=2048 (@0x160)' "$T/out"
 has 'value aging=3000 (@0x38, 0.1 s)' "$T/out"
 has 'rtk_l2_portLimitLearningCnt_get(port 0)  get opt 10828 len 516: ok' "$T/out"
 has 'diag l2-table get link-down-flush state' "$T/out"

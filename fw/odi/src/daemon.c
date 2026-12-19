@@ -690,8 +690,9 @@ static void pass_arp(const struct hw *h, struct dstate *d, FILE *o)
  * what is gone added again. */
 static void pass_pins(const struct hw *h, struct dstate *d, int full, FILE *o)
 {
-	uint32_t pvid;
+	uint32_t pvid, svc = pin_svc_vid(&ca);
 	char what[96];
+	const char *act;
 	int r, moved;
 
 	if (full)
@@ -700,20 +701,20 @@ static void pass_pins(const struct hw *h, struct dstate *d, int full, FILE *o)
 		return;
 	moved = d->pin_have && pvid != d->pin_pvid;
 	if (moved) {
-		fprintf(o,
-			"odi daemon: the LAN port's PVID changed %u -> %u (OMCI?): pinning br0's "
-			"MAC there\n",
-			(unsigned)d->pin_pvid, (unsigned)pvid);
+		act = pvid == svc ? "the PON's VLAN (vlan.vid): not pinned there"
+				  : "pinning br0's MAC there";
+		fprintf(o, "odi daemon: the LAN port's PVID changed %u -> %u (OMCI?): %s\n",
+			(unsigned)d->pin_pvid, (unsigned)pvid, act);
 #ifdef ODI_DEBUG
-		dbg_note("daemon: the LAN port's PVID changed %u -> %u: pinning br0's MAC there",
-			 (unsigned)d->pin_pvid, (unsigned)pvid);
+		dbg_note("daemon: the LAN port's PVID changed %u -> %u: %s", (unsigned)d->pin_pvid,
+			 (unsigned)pvid, act);
 #endif
 	}
 	if (!full && !moved && d->pin_have)
 		return;
 	d->pin_pvid = pvid;
 	d->pin_have = 1;
-	r = pin_l2(h, pvid, "odi daemon: ", o, what, sizeof(what));
+	r = pin_l2(h, pvid, svc, "odi daemon: ", o, what, sizeof(what));
 	if (r > 0) {
 		fprintf(o, "odi daemon: management pin: %d L2 entr%s for br0's MAC added (VLAN %s)\n",
 			r, r == 1 ? "y" : "ies", what);
@@ -739,13 +740,15 @@ static void l2_scan_done(FILE *o)
 {
 	struct l2rule r[L2_MAX], was[L2_MAX];
 	char lead[64];
-	int n = l2_scan_end(r), k = n < L2_MAX ? n : L2_MAX, m = l2_load(was);
+	int vid = !strcmp(cfg_str(&ca, K("vlan.mode")), "pvid") ? (int)cfg_int(&ca, K("vlan.vid"))
+								: 0;
+	int was_vid, n = l2_scan_end(r), k = n < L2_MAX ? n : L2_MAX, m = l2_load(was, &was_vid);
 
 	if (n < 0)
 		return;
-	if (n == m && !memcmp(r, was, (size_t)k * sizeof(r[0])))
+	if (n == m && vid == was_vid && !memcmp(r, was, (size_t)k * sizeof(r[0])))
 		return;
-	if (l2_save(r, n))
+	if (l2_save(r, n, vid))
 		fprintf(o, "odi daemon: keeping the OLT's VLAN rules: %s\n", strerror(errno));
 	snprintf(lead, sizeof(lead), "odi daemon: vlan %s: ", cfg_str(&ca, K("vlan.mode")));
 	l2_hint(lead, o);
@@ -827,6 +830,24 @@ static void pass_sfp_app(const struct hw *h, int n)
 	atomic_write(odi_path(P_SFPAPP), line, strlen(line));
 }
 
+/* /proc/lan_sds/eeprom read back from the kernel log (l2hint.h): once,
+ * EEP_AT passes after the daemon starts (logd reads the kernel log by
+ * then), kept L2_SCAN_WAIT passes later. */
+#define EEP_AT 5
+static void pass_eeprom(const struct hw *h, int n)
+{
+	char buf[64];
+
+	if (n == EEP_AT) {
+		eep_scan_start();
+		/* the read makes the driver print the page; what it returns
+		 * is nothing */
+		(void)h->read_file(h->ctx, "/proc/lan_sds/eeprom", buf, sizeof(buf));
+	} else if (n == EEP_AT + L2_SCAN_WAIT) {
+		(void)eep_scan_end();
+	}
+}
+
 /* One pass: the timed work, every tick. */
 static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 {
@@ -870,6 +891,7 @@ static void pass(const struct hw *h, struct dstate *d, int n, FILE *o)
 		ladder_pass(h, &d->ladder, 0, o);
 #endif
 	pass_sfp_app(h, n);
+	pass_eeprom(h, n);
 	agent_pass(h, n, locked ? &s : NULL, reloaded, o);
 	if (n % 5 == 0)
 		pass_health(h, now);

@@ -13,7 +13,12 @@ int ev_want(const struct cfg *c)
 
 int ev_mounted(const struct hw_ro *h)
 {
-	static const char dir[] = EV_STOCK;
+	return lib_mounted(h, EV_STOCK);
+}
+
+int lib_mounted(const struct hw_ro *h, const char *dir)
+{
+	size_t len = strlen(dir);
 	char m[4096], *line, *next;
 	const char *f;
 	long n = h->read_file(h->ctx, "/proc/mounts", m, sizeof(m) - 1);
@@ -27,8 +32,7 @@ int ev_mounted(const struct hw_ro *h)
 			*next++ = 0;
 		else
 			next = line + strlen(line);
-		if ((f = strchr(line, ' ')) && !strncmp(f + 1, dir, sizeof(dir) - 1) &&
-		    f[sizeof(dir)] == ' ')
+		if ((f = strchr(line, ' ')) && !strncmp(f + 1, dir, len) && f[1 + len] == ' ')
 			return 1;
 	}
 	return 0;
@@ -81,4 +85,57 @@ void ev_state(const struct hw_ro *h, const struct cfg *c, FILE *out)
 		fprintf(out, "; vlan.mode %s wants it %s from omci_app's next start",
 			cfg_str(c, K("vlan.mode")), on ? "on" : "off");
 	fprintf(out, "\n");
+}
+
+/* Mount a patched copy over the stock file unless it is, logging it on o
+ * after pfx as "<what>: ...". 0, or -1 when that failed. */
+static int patch_sync(const struct hw *h, const char *stock, const char *patched, const char *what,
+		      const char *stock_effect, const char *effect, const char *pfx, FILE *o)
+{
+	struct hw_ro r = hw_readonly(h);
+	char b[4];
+	int rc;
+
+	if (lib_mounted(&r, stock))
+		return 0;
+	if (h->read_file(h->ctx, patched, b, sizeof(b)) <= 0) {
+		fprintf(o, "%s%s: %s is not in the image: %s\n", pfx, what, patched, stock_effect);
+		return -1;
+	}
+	if ((rc = h->bind_mount(h->ctx, patched, stock))) {
+		fprintf(o, "%s%s: mounting %s over %s: %s\n", pfx, what, patched, stock,
+			strerror(-rc));
+		return -1;
+	}
+	fprintf(o, "%s%s: %s mounted over %s: %s\n", pfx, what, patched, stock, effect);
+	return 0;
+}
+
+int rl_sync(const struct hw *h, const char *pfx, FILE *o)
+{
+	return patch_sync(h, RL_STOCK, RL_PATCHED, "omci rate limiter",
+			  "the OLT's rate limits use CIR alone (0 kbps when it sets only PIR)",
+			  "the OLT's rate limits use max(CIR,PIR)", pfx, o);
+}
+
+void rl_state(const struct hw_ro *h, FILE *out)
+{
+	fprintf(out, "%s\n",
+		lib_mounted(h, RL_STOCK) ? "max(CIR,PIR) (patched)"
+					 : "CIR (stock; 0 kbps when the OLT sets only PIR)");
+}
+
+int rg_sync(const struct hw *h, const char *pfx, FILE *o)
+{
+	return patch_sync(h, RG_STOCK, RG_PATCHED, "pf_rg",
+			  "VLANs keep the untag set RG had (a VLAN the OLT adds to "
+			  "untagged frames reaches the LAN port tagged)",
+			  "VLAN untag sets as the OLT's rules ask", pfx, o);
+}
+
+void rg_state(const struct hw_ro *h, FILE *out)
+{
+	fprintf(out, "%s\n",
+		lib_mounted(h, RG_STOCK) ? "untag-write patch loaded"
+					 : "stock (VLAN untag sets not written)");
 }

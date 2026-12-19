@@ -35,8 +35,9 @@ reboot() { rm -rf "${T:?}/run" "$R/fake/clock" "$R/proc/mounts"; : >"$T/log"; }
 
 # The 2IY3 flash layout (sizes scaled down: 16 KiB kernels, 64 KiB rootfs).
 mkdir -p "$R/proc" "$R/etc" "$R/dev" "$T/cfg"
-# the image's patched ME 171 library (extvlan.h)
-mkdir -p "$R/lib/odi" && echo patched >"$R/lib/odi/mib_ExtVlanTagOperCfgData.so"
+# the image's patched ME 171 and rate-limiter libraries and pf_rg (extvlan.h)
+mkdir -p "$R/lib/odi" && echo patched >"$R/lib/odi/mib_ExtVlanTagOperCfgData.so" &&
+	echo patched >"$R/lib/odi/mib_Dot1RateLimiter.so" && echo patched >"$R/lib/odi/pf_rg.ko"
 cat >"$R/proc/mtd" <<'EOF'
 dev:    size   erasesize  name
 mtd0: 00040000 00001000 "boot"
@@ -171,8 +172,8 @@ has 'RG LAN interface 0: 192.168.1.1/24, vlan 4009, untagged on the host port' "
 # storm control, the ACLs (the meter before the DHCPv6 ones), omcidrv,
 # pf_rg; then br0, dev_port_mapping, the LAN interface, the gateway
 # service ports, the management trap, the address, the ARP copy
-order=$(grep -E '^(write /proc/rg/|rg |set 12727 |set 13253 |insmod |bridge |write /proc/rtl8686gmac|mgmt )' "$T/log" |
-	sed 's/^set 12727 .*/storm/; s/^mgmt .*/mgmt/' | uniq | tr '\n' ,)
+order=$(grep -E '^(write /proc/rg/|rg |set 1272[5-9] |set 12732 |set 13253 |insmod |bridge |write /proc/rtl8686gmac|mgmt )' "$T/log" |
+	sed 's/^set 127[23][0-9] .*/storm/; s/^mgmt .*/mgmt/' | uniq | tr '\n' ,)
 want="write /proc/rg/layer2LookupMissFlood2CPU 1,$rg_init,write /proc/rg/port_range_used_by_ps 10000 12000,write /proc/rg/proc_to_pipe 1,storm,$acls,insmod /lib/modules/omcidrv.ko,insmod /lib/modules/pf_rg.ko,bridge br0 eth0.2 mac 02:aa:bb:cc:dd:01,write /proc/rtl8686gmac/dev_port_mapping 0 eth0.2,$rg_lan,$rg_dns,$rg_ntp,$rg_trap,mgmt,$rg_arp,"
 if [ "$order" = "$want" ]; then ok; else bad "RG order: $order"; fi
 has 'omci_restart /bin/omci_app -s WXYZ00000001 .* -p 0a1b2c00000000000000 -l us&r1 .*-iot_vid 100 ' "$T/log"
@@ -548,23 +549,115 @@ has 'the ARP copy RG ACL was gone; added again' "$T/out"
 FAKE_PIN_GONE=1 FAKE_ARP_GONE=1 run 0 show status
 has '^mgmt pins   br0 port eth0.2 ok, L2 0 of 4 in VLAN 4009 and 66 (LAN PVID), ARP copy missing (unverified)$' "$T/out"
 rm -f "$R/fake/lan_pvid"
-# -- vlan.mode pvid (extvlan.h): the patched ME 171 library is
-# bind-mounted over the stock one before omci_app starts, in pvid mode
-# only; any other mode unmounts it. vlan.* applies at the next boot:
-# apply restarts nothing and mounts nothing
-EV=/lib/omci/mib_ExtVlanTagOperCfgData.so EVP=/lib/odi/mib_ExtVlanTagOperCfgData.so
-evorder() { grep '^bind \|^umount \|^omci_restart ' "$T/log" | cut -d' ' -f1 | tr '\n' ,; }
+# vlan.mode pvid: the PON's VLAN (vlan.vid) is pf_rg's; the LAN PVID
+# moving there gets no pin
+run 0 set vlan.mode pvid
+run 0 set vlan.vid 66
+run 0 config apply
+reboot
+run 0 init
+: >"$T/log"
+ODI_DAEMON_TICK_MS=20 "$ODI" daemon --passes 150 >"$T/out" 2>&1 </dev/null &
+dpid=$!
+i=0
+while ! grep -q 'odi daemon: started' "$T/out" 2>/dev/null && [ $i -lt 100 ]; do
+	sleep 0.05
+	i=$((i + 1))
+done
+sleep 0.3
+echo 66 >"$R/fake/lan_pvid"
+wait $dpid
+has "odi daemon: the LAN port's PVID changed 1 -> 66 (OMCI?): the PON's VLAN (vlan.vid): not pinned there$" "$T/out"
+lacks '^l2 add vid 66 ' "$T/log"
+run 0 show status
+lacks '^mgmt pins   .* and 66 ' "$T/out"
+rm -f "$R/fake/lan_pvid"
 run 0 set vlan.mode auto
 run 0 unset vlan.vid
 run 0 config apply
 reboot
 run 0 init
-lacks '^bind \|^umount ' "$T/log"
+# -- vlan.mode pvid (extvlan.h): the patched ME 171 library is
+# bind-mounted over the stock one before omci_app starts, in pvid mode
+# only; any other mode unmounts it. vlan.* applies at the next boot:
+# apply restarts nothing and mounts nothing
+EV=/lib/omci/mib_ExtVlanTagOperCfgData.so EVP=/lib/odi/mib_ExtVlanTagOperCfgData.so
+evorder() { grep "^bind $EVP \|^umount $EV\$\|^omci_restart " "$T/log" | cut -d' ' -f1 | tr '\n' ,; }
+# the patched rate limiter (extvlan.h), in every mode: before omci_app
+RL=/lib/omci/mib_Dot1RateLimiter.so RLP=/lib/odi/mib_Dot1RateLimiter.so
+rlorder() { grep "^bind $RLP \|^omci_restart " "$T/log" | cut -d' ' -f1 | tr '\n' ,; }
+run 0 set vlan.mode auto
+run 0 unset vlan.vid
+run 0 config apply
+reboot
+run 0 show status
+has '^rate-limit  CIR (stock; 0 kbps when the OLT sets only PIR)$' "$T/out"
+run 0 init
+lacks "^bind $EVP \|^umount " "$T/log"
+if [ "$(rlorder)" = "bind,omci_restart," ]; then ok; else bad "auto boot, rate limiter: $(rlorder)"; fi
+has "^bind $RLP on $RL\$" "$T/log"
+has "^odi init:   omci rate limiter: $RLP mounted over $RL: the OLT.s rate limits use max(CIR,PIR)$" "$T/out"
+has 'done, 0 failures' "$T/out"
 run 0 show status
 has '^ext-vlan    attach: on (stock)$' "$T/out"
+has '^rate-limit  max(CIR,PIR) (patched)$' "$T/out"
 lacks '^reboot ' "$T/out"
 run 0 probe
 has '^omci ext-vlan attach: on (stock)$' "$T/out"
+has '^omci rate-limiter: max(CIR,PIR) (patched)$' "$T/out"
+# not in the image: said, and a failure; omci_app still starts
+mv "$R$RLP" "$T/rlp"
+reboot
+run 1 init
+has "^odi init:   omci rate limiter: $RLP is not in the image: the OLT.s rate limits use CIR alone (0 kbps when it sets only PIR)$" "$T/out"
+has '^omci_restart ' "$T/log"
+mv "$T/rlp" "$R$RLP"
+# a mount that fails: said, and a failure
+reboot
+FAKE_BIND_FAIL=1 run 1 init
+has "^odi init:   omci rate limiter: mounting $RLP over $RL: " "$T/out"
+# the patched pf_rg.ko (extvlan.h), in every mode: mounted over the stock
+# module before its insmod, which then loads the patched copy
+RG=/lib/modules/pf_rg.ko RGP=/lib/odi/pf_rg.ko
+rgorder() { grep "^bind $RGP \|^insmod $RG\$" "$T/log" | cut -d' ' -f1 | tr '\n' ,; }
+reboot
+run 0 show status
+has '^pf_rg       stock (VLAN untag sets not written)$' "$T/out"
+run 0 init
+if [ "$(rgorder)" = "bind,insmod," ]; then ok; else bad "pf_rg order: $(rgorder)"; fi
+has "^bind $RGP on $RG\$" "$T/log"
+has "^odi init:   pf_rg: $RGP mounted over $RG: VLAN untag sets as the OLT.s rules ask$" "$T/out"
+has 'done, 0 failures' "$T/out"
+run 0 show status
+has '^pf_rg       untag-write patch loaded$' "$T/out"
+run 0 probe
+has '^pf_rg: untag-write patch loaded$' "$T/out"
+# not in the image: said, and a failure; the stock module still loads
+mv "$R$RGP" "$T/rgp"
+reboot
+run 1 init
+has "^odi init:   pf_rg: $RGP is not in the image: VLANs keep the untag set RG had " "$T/out"
+has "^insmod $RG\$" "$T/log"
+mv "$T/rgp" "$R$RGP"
+# a mount that fails: said, and a failure
+reboot
+FAKE_BIND_FAIL=1 run 1 init
+has "^odi init:   pf_rg: mounting $RGP over $RG: " "$T/out"
+has "^insmod $RG\$" "$T/log"
+reboot
+run 0 init
+# a switch with fewer than the RTL9602C's 16 shared meters: storm control
+# is refused, said once, and counted as one failure; no meter is touched
+reboot
+: >"$T/log"
+FAKE_METERS=8 run 1 init
+has '^  storm control needs 16 shared meters, the switch reports 8$' "$T/out"
+has 'done, 1 failure$' "$T/out"
+lacks '^set 1272[5-9] \|^set 12732 ' "$T/log"
+reboot
+run 0 init
+reboot
+run 0 init
 run 0 set vlan.mode pvid
 run 0 set vlan.vid 66
 : >"$T/log"
@@ -584,6 +677,7 @@ has '^reboot      needed for: vlan.mode vlan.vid $' "$T/out"
 reboot
 run 0 init
 if [ "$(evorder)" = "bind,omci_restart," ]; then ok; else bad "pvid boot: $(evorder)"; fi
+if [ "$(rlorder)" = "bind,omci_restart," ]; then ok; else bad "pvid boot, rate limiter: $(rlorder)"; fi
 has "^bind $EVP on $EV\$" "$T/log"
 has "odi init:   vlan.mode pvid: $EVP mounted over $EV" "$T/out"
 has '^omci_restart .* -iot_vid 66 ' "$T/log"
@@ -615,6 +709,7 @@ lacks '^bind \|^umount \|^omci_restart ' "$T/log"
 reboot
 run 0 init
 if [ "$(evorder)" = "omci_restart," ]; then ok; else bad "auto boot: $(evorder)"; fi
+if [ "$(rlorder)" = "bind,omci_restart," ]; then ok; else bad "auto boot, rate limiter: $(rlorder)"; fi
 run 0 show status
 has '^ext-vlan    attach: on (stock)$' "$T/out"
 # at boot: a failure; status says what pvid mode wants
@@ -631,7 +726,7 @@ mv "$R$EVP" "$T/evp"
 reboot
 run 1 init
 has "odi init:   vlan.mode pvid: $EVP is not in the image: the OLT.s ME 171 stays attached and the manual PVID has no effect$" "$T/out"
-lacks '^bind ' "$T/log"
+lacks "^bind $EVP " "$T/log"
 mv "$T/evp" "$R$EVP"
 run 0 set vlan.mode auto
 run 0 unset vlan.vid
@@ -645,34 +740,55 @@ run 0 init
 # 120 s, then every 600 s, keeps the upstream rules for the LAN port
 # and says a change; show status and probe give one line. It changes
 # nothing.
-l2rules() { # <rule for the LAN port: "<cvid|-> <ponvid>">...
+# pf_rg's layout, as a stick printed it (Calix, 2026-12-18): a "=" line
+# before and after "Index: N", a "#" line after a service's last rule,
+# then "End."; $L2_FIRST is the first rule's index (128)
+l2rules() { # <rule for the LAN port: "<cvid|-> <ponvid> [<Ctag VID action>]">...
 	{
+		sep='<4>==========================================\n'
+		i=${L2_FIRST:-128}
 		printf '<4>======== OMCI L2 Service Rule ============\n'
-		printf '<4>Application ID: 0, uniMask: 1, dsCf=129 usCf[0]=128 \n'
-		i=128
+		printf '<4>Application ID: 0, uniMask: 1, dsCf=129 usCf[0]=%d ' "$i"
+		printf 'usCf[1]=4294967295 \n'
 		for r in "$@"; do
-			printf '<4>==========================================\n<4>Index: %d\n' $i
+			printf '%b<4>Index: %d\n%b' "$sep" "$i" "$sep"
 			printf '<4>      direction: Upstream\n'
-			[ "${r% *}" = - ] || printf '<4>         TagVID: %s\n' "${r% *}"
-			printf '<4>            UNI: 0\n<4>Upstream action: \n<4>Ctag action: Tagging\n'
-			printf '<4>Ctag VID action: Assign\n<4>Ctag VID: %s\n' "${r#* }"
-			printf '<4>Ctag PRI action: Copy from 1st tag\n'
+			cv=${r%% *} pv=${r#* } act=Assign
+			case $pv in *' '*) act=${pv#* } pv=${pv%% *} ;; esac
+			cbit=0
+			if [ "$cv" != - ]; then
+				printf '<4>         TagVID: %s\n' "$cv"
+				cbit=1
+			fi
+			printf '<4>          S Bit: 0\n<4>          C Bit: %d\n' "$cbit"
+			printf '<4>            UNI: 0\n<4>Upstream action: \n<4>Stag action: Transparent\n'
+			printf '<4>Ctag action: Tagging\n<4>Ctag VID action: %s\n' "$act"
+			printf '<4>Ctag VID: %s\n' "$pv"
+			printf '<4>Ctag PRI action: Assign\n<4>Ctag PRI: 0\n<4>SID action: ASSIGN to SID\n'
+			printf '<4>Assign ID: 0\n<4>Classf PRI action: Follow switch core\n<4>CF PRI: 0\n'
+			printf '<4>DSCP remarking action: DISABLE\n<4>Drop action: DISABLE\n'
+			printf '<4>logging action: DISABLE\n'
 			i=$((i + 2))
 		done
 		# not the LAN port's upstream: a downstream rule, another UNI's
 		# rule, and an internal-VID assign
-		printf '<4>==========================================\n<4>Index: 129\n'
-		printf '<4>      direction: Downstream\n<4>         TagVID: 66\n'
-		printf '<4>Downstream action: \n<4>Ctag VID action: Assign\n<4>Ctag VID: 10\n'
+		printf '%b<4>Index: 129\n%b' "$sep" "$sep"
+		printf '<4>      direction: Downstream\n<4>         TagVID: 66\n<4>         TagPri: 0\n'
+		printf '<4>          S Bit: 0\n<4>          C Bit: 1\n'
+		printf '<4>Downstream action: \n<4>Stag action: Transparent\n<4>Ctag VID action: Assign\n'
+		printf '<4>Ctag VID: 10\n<4>UNI action: Forward\n<4>UNI ports: 0,3\n'
+		printf '<4>DSCP remarking action: DISABLE\n<4>###################################\n'
 		printf '<4>Application ID: 1, uniMask: 8, dsCf=131 usCf[0]=200 \n'
-		printf '<4>==========================================\n<4>Index: 200\n'
+		printf '%b<4>Index: 200\n%b' "$sep" "$sep"
 		printf '<4>      direction: Upstream\n<4>         TagVID: 30\n'
 		printf '<4>Upstream action: \n<4>Ctag VID action: Assign\n<4>Ctag VID: 99\n'
+		printf '<4>###################################\n'
 		printf '<4>Application ID: 2, uniMask: 1, dsCf=135 usCf[0]=202 \n'
-		printf '<4>==========================================\n<4>Index: 202\n'
+		printf '%b<4>Index: 202\n%b' "$sep" "$sep"
 		printf '<4>      direction: Downstream\n'
 		printf '<4>Downstream action: \n<4>Ctag VID action: Assign from internal VID\n'
 		printf '<4>Ctag VID: 98\n'
+		printf '<4>###################################\n'
 		printf '<4>=======================================End.\n'
 	} >"$R/fake/omci-l2"
 }
@@ -699,6 +815,12 @@ has '^odi daemon: vlan auto: OLT has 2 upstream rules for the LAN port: C-VID 10
 run 0 show status
 has '^vlan        auto: OLT has 2 upstream rules for the LAN port: C-VID 10 -> PON 66 (rule 128), C-VID 20 -> PON 77 (rule 130)$' "$T/out"
 lacks 'untagged router possible' "$T/out"
+# the VID of every action that sets one: the copies and the internal VID
+# too; Transparent sends the frame's own
+l2rules '10 66 Copy from 1st tag' '20 77 Copy from 2nd tag' '- 88 Assign from internal VID' \
+	'30 0 Transparent'
+run 0 daemon --passes 20
+has '^odi daemon: vlan auto: OLT has 4 upstream rules for the LAN port: C-VID 10 -> PON 66 (rule 128), C-VID 20 -> PON 77 (rule 130), untagged -> PON 88 (rule 132), C-VID 30 -> PON as is (rule 134)$' "$T/out"
 # untagged on the LAN already: no suggestion
 l2rules '- 66'
 run 0 daemon --passes 20
@@ -716,7 +838,63 @@ has '^vlan        auto: no upstream OLT rule for the LAN port$' "$T/out"
 run 0 daemon --passes 50
 if [ "$(grep -c '^read /proc/omci/l2$' "$T/log")" = 2 ]; then ok; else bad "want 2 reads in 50 s"; fi
 lacks 'odi daemon: vlan auto:' "$T/out"
+# vlan.mode pvid: the rule omci_app's manual rewrite leaves, as a stick
+# printed it (untagged on UNI 0 -> VID 66, rule 255), and what is not it;
+# vlan.* is the booted config's
+run 0 set vlan.mode pvid
+run 0 set vlan.vid 66
+run 0 config apply
+reboot
+run 0 init
+L2_FIRST=255 l2rules '- 66'
+run 0 daemon --passes 20
+has '^odi daemon: vlan pvid: upstream untagged UNI 0 -> VID 66 (rule 255)$' "$T/out"
+run 0 show status
+has '^vlan        pvid: upstream untagged UNI 0 -> VID 66 (rule 255)$' "$T/out"
+run 0 probe
+has '^vlan: upstream untagged UNI 0 -> VID 66 (rule 255)$' "$T/out"
+L2_FIRST=255 l2rules '10 66'
+run 0 daemon --passes 20
+has '^odi daemon: vlan pvid: upstream C-VID 10 UNI 0 -> VID 66 (rule 255); not the manual PVID rule: want untagged -> VID 66$' "$T/out"
+l2rules
+run 0 daemon --passes 20
+has '^odi daemon: vlan pvid: no upstream rule for the LAN port; want untagged -> VID 66$' "$T/out"
+run 0 set vlan.mode auto
+run 0 unset vlan.vid
+run 0 config apply
+reboot
+run 0 init
 rm -f "$R/fake/omci-l2" "$T/run/omci-l2-rules"
+
+# -- /proc/lan_sds/eeprom gives a read nothing back on a stick; the page
+# goes to the kernel log, which odi daemon keeps for show optics
+# (l2hint.h): the level and stamp cut, every line in order
+python3 -I -c '
+a = bytearray(96)
+a[0] = 3
+a[20:36] = b"ODI".ljust(16)
+a[40:56] = b"DFP-34X-2IY3".ljust(16)
+for o in range(0, 96, 16):
+    print("<4>[   12.345678] %04x: %s" % (o, " ".join("%02x" % b for b in a[o:o + 16])))
+' >"$R/fake/eeprom-kmsg"
+reboot
+run 0 show optics
+has '^part          (/proc/lan_sds/eeprom empty; odi daemon has not read the kernel log.s copy yet)$' "$T/out"
+: >"$T/log"
+run 0 daemon --passes 10
+if [ "$(grep -c '^read /proc/lan_sds/eeprom$' "$T/log")" = 1 ]; then ok; else bad "want 1 read of /proc/lan_sds/eeprom"; fi
+has '^0000: 03 00 ' "$T/run/lan-sds-eeprom"
+lacks '<4>\|12.345678' "$T/run/lan-sds-eeprom"
+run 0 show optics
+has '^vendor        ODI$' "$T/out"
+has '^part          DFP-34X-2IY3$' "$T/out"
+# a page the parser can't read: said
+printf '<4>garbage\n' >"$R/fake/eeprom-kmsg"
+reboot
+run 0 daemon --passes 10
+run 0 show optics
+has '^part          (/proc/lan_sds/eeprom empty; the kernel log.s copy: format not recognised)$' "$T/out"
+rm -f "$R/fake/eeprom-kmsg"
 
 # -- br0's port (pin.h): omci_app's mib_EthUni runs `brctl delif br0
 # eth0.2` when the OLT sets the PPTP UNI to bridged, which leaves br0
@@ -1179,6 +1357,9 @@ reboot
 KEEP_BOOTS=1 run 0 init
 has 'SAFE MODE: 3 boots in a row were not healthy' "$T/out"
 has 'SAFE MODE: omci_app not started' "$T/out"
+# safe mode loads the stock pf_rg.ko
+lacks '^bind /lib/odi/pf_rg.ko ' "$T/log"
+has '^insmod /lib/modules/pf_rg.ko$' "$T/log"
 has 'taken from odi.toml' "$T/out"
 lacks 'omci_restart' "$T/log"
 has '^4$' "$T/cfg/odi.boots"

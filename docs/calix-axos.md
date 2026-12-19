@@ -180,7 +180,15 @@ The cause, from the stock binaries (static analysis, not yet proven on a stick):
 - The 2C3 keeps unicast because its `pf_rtk` pins br0's MAC with a static L2
   entry. Its broadcasts are dropped all the same (above).
 
-yMod does two things about it:
+yMod does three things about it:
+
+- **The OLT's rate limits as it asks.** The stock `mib_Dot1RateLimiter.so`
+  reads each TrafficDescriptor's CIR alone; Calix sets only PIR, hence the
+  0-kbps meters. yMod mounts a patched copy that uses max(CIR, PIR) (and
+  max(CBS, PBS) for the burst), in every mode
+  ([custom-firmware.md](custom-firmware.md#patched-stock-binaries)). pf_rg
+  turns PIR 3000 into a meter of about 23 kbps (3000 × 8 / 1024), not 0. The
+  rate on a stick is still to be read (`diag meter get`).
 
 - **The management trap.** An RG ACL sends frames from the LAN port to br0's
   MAC to the CPU, whatever the VLAN or the meter. `odi init` adds it, and
@@ -192,7 +200,9 @@ yMod does two things about it:
   broadcasts through again: PPPoE PADI, DHCP and ARP. On yMod it does the
   job of the
   [examples/calix-axos-2iy3-rc.local](../examples/calix-axos-2iy3-rc.local)
-  watchdog.
+  watchdog. With the rate-limiter patch the OLT's meters are no longer 0
+  kbps, so it is not needed for that; it still restores the configured limits
+  in place of the OLT's. Its meaning and default (`false`) are unchanged.
 
 ```sh
 odi set switch.enforce_storm_control true
@@ -201,9 +211,10 @@ odi config apply
 
 **Add a static ARP entry for the stick on the router.** The trap matches
 frames addressed to br0's MAC. The router's ARP request for the stick is a
-broadcast, which the 0-kbps broadcast meter drops for as long as it is in
+broadcast, which a 0-kbps broadcast meter drops for as long as it is in
 place: at least until `enforce_storm_control`'s next pass, and for good with it
-off. Without an ARP entry the router never learns the MAC, and management fails
+off. With the rate-limiter patch the meter is about 23 kbps, which should let
+ARP through; until a stick shows it, keep the entry. Without an ARP entry the router never learns the MAC, and management fails
 even with the trap. On a MikroTik, with the stick's management address and the
 MAC `odi init` logs on its `management trap:` line (br0's MAC, the identity
 MAC):

@@ -46,7 +46,8 @@ struct fake {
 	int find_last; /* RG storm and interface finds answer index INT32_MAX */
 	int wan_intf; /* the interface find has a WAN interface at index 1 */
 	uint32_t meter_rate; /* every shared meter's rate; 0 = 1000 (or $FAKE_METER_RATE) */
-	int storm_idx; /* every port/type's meter index; 0 = 7 (or $FAKE_STORM_IDX) */
+	int meter_bits; /* every shared meter reads bit mode (0), not packets (1) */
+	int storm_idx; /* every port/type's meter index; 0 = 13 (or $FAKE_STORM_IDX) */
 	/* the switch state the debug build's ladder (src/ladder.c) changes,
 	 * served back by the gets once a set came (the *_set flags);
 	 * fake_hw.c's frame_recv answers by it with $FAKE_MGMT */

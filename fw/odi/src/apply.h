@@ -28,6 +28,19 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 	      const struct hw *hw, FILE *out);
 
 /* Individual backends (exported for tests). 0 or -1. */
+/* The switch's 16 shared meters, as odi and OMCI's pf_rg use them:
+ * - 15, METER_OMCI: pf_rg's own (platform_db_init: (cpu port % UTP
+ *   ports) * 8 + 7); OMCI hands out the others from 0 upward (the OLT's
+ *   rate limiters, Dot1RateLimiter's storm meters);
+ * - 14, METER_ACL: the DHCPv6 control-packet ACLs' meter (boot.c);
+ * - 13 down to 10, METER_STORM_TOP - n: odi's storm control, one per
+ *   distinct rate (at most NSTORM).
+ * So odi's meters stay clear of each other and of OMCI's while OMCI uses
+ * fewer than ten. */
+#define METER_OMCI 15
+#define METER_ACL 14
+#define METER_STORM_TOP 13
+
 int apply_storm(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out);
 /* switch.learning_limit, as RG's software learning limit on the LAN

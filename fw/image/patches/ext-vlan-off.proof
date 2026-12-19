@@ -1,0 +1,6 @@
+1,2c1,2
+< 2bb0:	3c1c0002 	lui	gp,0x2
+< 2bb4:	279c9470 	addiu	gp,gp,-27536
+---
+> 2bb0:	03e00008 	jr	ra
+> 2bb4:	00001021 	move	v0,zero

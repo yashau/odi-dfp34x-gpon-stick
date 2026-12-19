@@ -176,7 +176,8 @@ static void kmsg_line_in(struct logd *l, char *s)
 	struct lrec r;
 	long long kts;
 
-	l2_kmsg(s); /* the scan of the OLT's VLAN rules (l2hint.h) */
+	l2_kmsg(s);  /* the scan of the OLT's VLAN rules (l2hint.h) */
+	eep_kmsg(s); /* /proc/lan_sds/eeprom's dump (l2hint.h) */
 	log_parse_kmsg(s, &r, &kts);
 	stamp(l, &r, kts);
 	ring_put(&l->ring, &r);

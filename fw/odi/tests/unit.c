@@ -951,7 +951,7 @@ static void test_rtdrv_rg(void)
 	CHECK(rt_do_get(&io.ro, RT_RG_LAN_ADD, b) == -22);
 	CHECK(rt_do_set(&io, RT_RG_INIT_SET, b) == -22);
 	CHECK(rt_do_rg(&io, RT_RG_INIT_GET, b) == -22);
-	CHECK(rt_do_rg(&io, RT_STORM_EN_SET, b) == -22);
+	CHECK(rt_do_rg(&io, RT_STORM_PORT_SET, b) == -22);
 	CHECK(rgio.gets == 3 && rgio.sets == 0);
 }
 
@@ -1025,7 +1025,7 @@ static void test_rtdrv_pin(void)
 
 static void test_rtdrv(void)
 {
-	uint8_t b[RT_BUF_MAX], en[RT_STORM_NTYPES];
+	uint8_t b[RT_BUF_MAX];
 	uint32_t x, y;
 	char sn[13];
 	double v;
@@ -1036,7 +1036,7 @@ static void test_rtdrv(void)
 	CHECK(rt_calls[RT_STAT_GET].opt == 11822 && rt_calls[RT_STAT_GET].len == 376);
 	CHECK(rt_calls[RT_PVID_GET].opt == 12434 && rt_calls[RT_PVID_GET].len == 132);
 	CHECK(rt_calls[RT_MAXPKT_SET].opt == 12127 && rt_calls[RT_MAXPKT_SET].len == 656);
-	CHECK(rt_calls[RT_STORM_EN_SET].opt == 12727 && rt_calls[RT_STORM_EN_SET].dir == 's');
+	CHECK(rt_calls[RT_STORM_PORT_SET].opt == 12726 && rt_calls[RT_STORM_PORT_SET].dir == 's');
 	CHECK(rt_calls[RT_DEVINFO].opt == 12119 && rt_calls[RT_DEVINFO].dir == 'g');
 	CHECK(rt_calls[RT_RG_INIT_GET].opt == 13218 && rt_calls[RT_RG_INIT_GET].len == 156 &&
 	      rt_calls[RT_RG_INIT_GET].dir == 'g');
@@ -1083,13 +1083,6 @@ static void test_rtdrv(void)
 	BUF_IS(b, RT_STORM_IDX_SET, { 0x18, 1 }, { 0x1c, 7 });
 	rt_enc_storm_idx_get(b, 2, 0);
 	BUF_IS(b, RT_STORM_IDX_GET, { 0, 2 });
-	{
-		static const uint8_t pat[7] = { 1, 1, 0, 1, 0, 1, 0 };
-
-		memcpy(en, pat, sizeof(pat));
-	}
-	rt_enc_storm_en_set(b, en);
-	BUF_IS(b, RT_STORM_EN_SET, { 0x20, 0x01010001 }, { 0x24, 0x00010000 });
 	rt_enc_maxpkt_set(b, 2, 1536);
 	BUF_IS(b, RT_MAXPKT_SET, { 0x240, 2 }, { 0x24c, 1536 });
 	rt_enc_maxpkt_get(b, 0);
@@ -1172,13 +1165,6 @@ static void test_rtdrv(void)
 	rt_put32(b + 0x34, 1);
 	CHECK(rt_dec_meter_mode(b) == 1);
 	memset(b, 0, sizeof(b));
-	{
-		static const uint8_t pat[7] = { 1, 0, 1, 1, 0, 0, 1 };
-
-		memcpy(b + 0x20, pat, sizeof(pat));
-		rt_dec_storm_en(b, en);
-		CHECK(!memcmp(en, pat, sizeof(pat)));
-	}
 	rt_put32(b + 0x24c, 1536);
 	CHECK(rt_dec_maxpkt(b) == 1536);
 	rt_put32(b + 0xb4, 8);
@@ -1329,21 +1315,21 @@ static void test_apply_storm(void)
 	fake_reset();
 	cfg_init(&c1);
 	CHECK(apply_storm(&c1, &h->rt, null) == 0);
-	/* one meter (8 meters: index 7), packets, global enable, then per port */
-	CHECK(set_is(0, RT_METER_SET, 0x1c, 7, 4, 1000, 8, 0));
-	CHECK(set_is(1, RT_METER_MODE_SET, 0x1c, 7, 0x34, 1, 0, 0));
-	CHECK(fake.sets[2].call == RT_STORM_EN_SET &&
-	      !memcmp(fake.sets[2].buf + 0x20, "\1\1\0\1\0\0\1", 7)); /* igmp kept from the get */
+	/* one meter (index 13, the meter map's first storm meter): its mode (packets) before its rate,
+	 * which the switch scales by the mode it has then; no global per-type
+	 * enable (a no-op on this chip); then per port */
+	CHECK(set_is(0, RT_METER_MODE_SET, 0x1c, 13, 0x34, 1, 0, 0));
+	CHECK(set_is(1, RT_METER_SET, 0x1c, 13, 4, 1000, 8, 0));
 	/* lan: uu (idx, enable), umc (idx, enable), mc (disable), bc (idx, enable) */
-	CHECK(set_is(3, RT_STORM_IDX_SET, 0, 0, 0x18, 0, 0x1c, 7));
-	CHECK(set_is(4, RT_STORM_PORT_SET, 0, 0, 0x18, 0, 0xc, 1));
-	CHECK(set_is(5, RT_STORM_IDX_SET, 0, 0, 0x18, 1, 0x1c, 7));
-	CHECK(set_is(6, RT_STORM_PORT_SET, 0, 0, 0x18, 1, 0xc, 1));
-	CHECK(set_is(7, RT_STORM_PORT_SET, 0, 0, 0x18, 2, 0xc, 0));
-	CHECK(set_is(8, RT_STORM_IDX_SET, 0, 0, 0x18, 3, 0x1c, 7));
-	CHECK(set_is(9, RT_STORM_PORT_SET, 0, 0, 0x18, 3, 0xc, 1));
-	CHECK(set_is(10, RT_STORM_IDX_SET, 0, 2, 0x18, 0, 0x1c, 7));
-	CHECK(fake.nsets == 3 + 2 * 7);
+	CHECK(set_is(2, RT_STORM_IDX_SET, 0, 0, 0x18, 0, 0x1c, 13));
+	CHECK(set_is(3, RT_STORM_PORT_SET, 0, 0, 0x18, 0, 0xc, 1));
+	CHECK(set_is(4, RT_STORM_IDX_SET, 0, 0, 0x18, 1, 0x1c, 13));
+	CHECK(set_is(5, RT_STORM_PORT_SET, 0, 0, 0x18, 1, 0xc, 1));
+	CHECK(set_is(6, RT_STORM_PORT_SET, 0, 0, 0x18, 2, 0xc, 0));
+	CHECK(set_is(7, RT_STORM_IDX_SET, 0, 0, 0x18, 3, 0x1c, 13));
+	CHECK(set_is(8, RT_STORM_PORT_SET, 0, 0, 0x18, 3, 0xc, 1));
+	CHECK(set_is(9, RT_STORM_IDX_SET, 0, 2, 0x18, 0, 0x1c, 13));
+	CHECK(fake.nsets == 2 + 2 * 7);
 
 	/* distinct rates get distinct meters; unlisted port disabled */
 	fake_reset();
@@ -1352,24 +1338,45 @@ static void test_apply_storm(void)
 	set1(&c1, "switch.storm_control.unit", "kbps", err, sizeof(err));
 	set1(&c1, "switch.storm_control.ports", "[\"pon\"]", err, sizeof(err));
 	CHECK(apply_storm(&c1, &h->rt, null) == 0);
-	CHECK(set_is(0, RT_METER_SET, 0x1c, 7, 4, 1000, 8, 0));
-	CHECK(set_is(1, RT_METER_MODE_SET, 0x1c, 7, 0x34, 0, 0, 0));
-	CHECK(set_is(2, RT_METER_SET, 0x1c, 6, 4, 200, 8, 0));
-	CHECK(fake.sets[4].call == RT_STORM_EN_SET &&
-	      !memcmp(fake.sets[4].buf + 0x20, "\1\1\1\1\0\0\1", 7));
-	for (i = 5; i < 9; i++) /* lan: all four disabled, no index set */
-		CHECK(set_is(i, RT_STORM_PORT_SET, 0, 0, 0xc, 0, 0x18, (uint32_t)(i - 5)));
-	CHECK(set_is(15, RT_STORM_IDX_SET, 0, 2, 0x18, 3, 0x1c, 6)); /* pon bc -> meter 6 */
+	CHECK(set_is(0, RT_METER_MODE_SET, 0x1c, 13, 0x34, 0, 0, 0));
+	CHECK(set_is(1, RT_METER_SET, 0x1c, 13, 4, 1000, 8, 0));
+	CHECK(set_is(2, RT_METER_MODE_SET, 0x1c, 12, 0x34, 0, 0, 0));
+	CHECK(set_is(3, RT_METER_SET, 0x1c, 12, 4, 200, 8, 0));
+	for (i = 4; i < 8; i++) /* lan: all four disabled, no index set */
+		CHECK(set_is(i, RT_STORM_PORT_SET, 0, 0, 0xc, 0, 0x18, (uint32_t)(i - 4)));
+	CHECK(set_is(14, RT_STORM_IDX_SET, 0, 2, 0x18, 3, 0x1c, 12)); /* pon bc -> meter 12 */
 
-	/* all off: no meters, global enables cleared */
+	/* four distinct rates: meters 13 down to 10, never the DHCPv6 ACLs'
+	 * (14) or pf_rg's own (15); a switch with fewer than 16 is refused */
+	fake_reset();
+	set1(&c1, "switch.storm_control.unknown_unicast", "300", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unknown_multicast", "400", err, sizeof(err));
+	CHECK(apply_storm(&c1, &h->rt, null) == 0);
+	for (i = 0; i < 8; i += 2)
+		CHECK(set_is(i, RT_METER_MODE_SET, 0x1c, (uint32_t)(13 - i / 2), 0x34, 0, 0, 0));
+	for (i = 0; i < fake.nsets; i++)
+		CHECK(fake.sets[i].call != RT_STORM_IDX_SET ||
+		      (rt_be32(fake.sets[i].buf + 0x1c) >= 10 &&
+		       rt_be32(fake.sets[i].buf + 0x1c) <= 13));
+	fake_reset();
+	fake.meters = 8;
+	CHECK(apply_storm(&c1, &h->rt, null) != 0);
+	CHECK(fake.nsets == 0);
+
+	/* all off: no meters; each port/type disabled, nothing else */
 	fake_reset();
 	cfg_init(&c1);
 	set1(&c1, "switch.storm_control.broadcast", "0", err, sizeof(err));
 	set1(&c1, "switch.storm_control.unknown_unicast", "0", err, sizeof(err));
 	set1(&c1, "switch.storm_control.unknown_multicast", "0", err, sizeof(err));
 	CHECK(apply_storm(&c1, &h->rt, null) == 0);
-	CHECK(fake.sets[0].call == RT_STORM_EN_SET &&
-	      !memcmp(fake.sets[0].buf + 0x20, "\0\0\0\0\0\0\1", 7));
+	CHECK(fake.nsets == 2 * 4);
+	for (i = 0; i < fake.nsets; i++)
+		CHECK(set_is(i, RT_STORM_PORT_SET, 0, i < 4 ? 0 : 2, 0xc, 0, 0x18, (uint32_t)(i % 4)));
+
+	/* the largest rate the packet-mode field holds (19 bits) */
+	CHECK(set1(&c1, "switch.storm_control.broadcast", "524287", err, sizeof(err)) == 0);
+	CHECK(set1(&c1, "switch.storm_control.broadcast", "524288", err, sizeof(err)) != 0);
 
 	/* a kernel error stops the sequence and is reported */
 	fake_reset();
@@ -2475,13 +2482,28 @@ static void test_storm_drift(void)
 	CHECK(storm_drift(&c1, &h->rt.ro) == 2 + 1);
 	fake.meter_rate = 0;
 	/* the multicast limit on: its enables now match, and it shares the
-	 * 1000 meter */
+	 * 1000 meter; no global per-type enable is read */
 	set1(&c1, "switch.storm_control.multicast", "1000", err, sizeof(err));
-	CHECK(storm_drift(&c1, &h->rt.ro) == 1);
-	/* a second rate takes the next meter down (index 6): every port/type
-	 * on it reads 7, and its meter reads 1000 */
+	CHECK(storm_drift(&c1, &h->rt.ro) == 0);
+	/* a second rate takes the next meter down (index 12): every port/type
+	 * on it reads 13, and its meter reads 1000 */
 	set1(&c1, "switch.storm_control.multicast", "64", err, sizeof(err));
-	CHECK(storm_drift(&c1, &h->rt.ro) == 1 + 2 + 1);
+	CHECK(storm_drift(&c1, &h->rt.ro) == 2 + 1);
+	/* kbps: the switch holds a bit-mode rate in steps of 8 (rate >> 3)
+	 * and reads back 1000 for 1001; that is no drift. 999 reads back 992,
+	 * so a switch reading 1000 drifted. */
+	cfg_init(&c1);
+	set1(&c1, "switch.storm_control.unit", "kbps", err, sizeof(err));
+	set1(&c1, "switch.storm_control.broadcast", "1001", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unknown_unicast", "1001", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unknown_multicast", "1001", err, sizeof(err));
+	fake.meter_bits = 1;
+	CHECK(storm_drift(&c1, &h->rt.ro) == 2);
+	set1(&c1, "switch.storm_control.broadcast", "999", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unknown_unicast", "999", err, sizeof(err));
+	set1(&c1, "switch.storm_control.unknown_multicast", "999", err, sizeof(err));
+	CHECK(storm_drift(&c1, &h->rt.ro) == 2 + 1);
+	fake.meter_bits = 0;
 }
 
 /* The ARP copy: an RG ACL (LAN port, ethertype 0x0806, weight 500,
