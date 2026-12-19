@@ -8,6 +8,7 @@
 #define FAKE_MAXSETS 64
 #define FAKE_MAXLOG 64
 #define FAKE_MAXSTATE 128
+#define FAKE_RG_INTF 8 /* RG LAN interface indices the fake hands out */
 /* switch ACL entries; 0..3 and 94..95 hold RG's rules. On a 2IY3 odi's
  * highest-free walk picked 93: 96 entries with the top two in use is
  * an inference from that, not read from a stick */
@@ -32,7 +33,11 @@ struct fake {
 	long long clock_off;
 	int pon;        /* ONU state served; 0 = 5 (or $FAKE_PON) */
 	int port_down;  /* port 0 admin-disabled */
-	int rg_idx;     /* the next RG LAN interface index */
+	/* RG's LAN interfaces (fake_hw.c's rgif_*) */
+	struct {
+		int valid;
+		uint8_t conf[RT_RG_LAN_CONF];
+	} rgif[FAKE_RG_INTF];
 	unsigned rg_calls[RT_NCALLS]; /* calls of each RG wrapper ($FAKE_RG_FAIL=<call>@<n>) */
 	int rg_acl;     /* RG ACLs added; the next one's index is rg_acl + 2 */
 	int rg_dead[FAKE_MAXSETS]; /* that set's RG ACL was deleted (rtk_rg_aclFilterAndQos_del) */

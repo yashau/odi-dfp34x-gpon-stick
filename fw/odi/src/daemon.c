@@ -40,9 +40,9 @@
  *               said (l2hint.h). Changes nothing.
  *   every 10 s  storm control re-asserted if OMCI changed a port
  *               enable, meter index or meter rate
- *               (switch.enforce_storm_control); the MAC table
- *               keys likewise (switch.enforce_mac_table: the 2C3's
- *               pf_rtk.ko writes the OLT's ageing and limit to the chip)
+ *               (switch.enforce_storm_control); RG's learning limit
+ *               on lan likewise (switch.enforce_mac_table: pf_rg sends
+ *               the OLT's MAC learning depth to the same RG call)
  *   every 60 s  fake-hwclock: the clock saved once a day (clock.h)
  *   every 1 s   the debug build only: the management ladder (ladder.h)
  *               counts br0's unicast and, once management is lost
@@ -632,15 +632,14 @@ static void pass_health(const struct hw *h, long long now)
 
 static void pass_l2(const struct hw *h, FILE *o)
 {
-	int n;
-
 	if (!cfg_int(&ca, K("switch.enforce_mac_table")))
 		return;
-	if ((n = l2_drift(&ca, &h->rt.ro)) > 0) {
-		fprintf(o, "odi daemon: %d MAC table setting%s changed (OMCI?); re-asserting\n", n,
-			n == 1 ? "" : "s");
-		DNOTE(DN_L2, DN_ACTION, "MAC table: %d setting%s changed (OMCI?); re-asserted", n,
-		      n == 1 ? "" : "s");
+	if (l2_drift(&ca, &h->rt.ro) > 0) {
+		fprintf(o,
+			"odi daemon: RG's learning limit on lan changed (OMCI?); re-asserting\n");
+		DNOTE(DN_L2, DN_ACTION,
+		      "MAC table: RG's learning limit on lan changed (OMCI?); "
+		      "re-asserted");
 		apply_l2(cfg_defaults(), &ca, &h->rt, o);
 	}
 }

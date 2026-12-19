@@ -341,42 +341,28 @@ void show_reboot_line(FILE *out)
 	fprintf(out, "%-12sneeded for: %s\n", "reboot", buf);
 }
 
-/* MAC table: ageing, the LAN port's learning limit, flush on link down.
- * A limit at the chip maximum is how the chip (and OMCI) says none. */
+/* MAC table: RG learns the LAN port's MACs in software, so the limit
+ * is RG's (rtdrv.h, rt_enc_rg_salimit_set); -1 is none. */
 static void mac_table_line(const struct hw_ro *h, FILE *out)
 {
 	static uint8_t b[RT_BUF_MAX];
-	uint32_t max = 0, lim;
+	uint32_t act;
+	int32_t lim;
 	int rc;
 
 	fprintf(out, "%-12s", "mac table");
-	rt_enc(b, RT_L2_AGING_GET);
-	if ((rc = rt_do_get(&h->rt, RT_L2_AGING_GET, b)))
-		fprintf(out, "ageing %s", rterr(rc));
-	else
-		fprintf(out, "ageing %u.%u s", rt_dec_l2_aging(b) / 10, rt_dec_l2_aging(b) % 10);
-	rt_enc(b, RT_DEVINFO);
-	if (!rt_do_get(&h->rt, RT_DEVINFO, b))
-		max = rt_dec_devinfo_learn_max(b);
-	rt_enc_l2_limit_get(b, RT_L2_LIMIT_GET, RT_PORT_LAN);
-	if ((rc = rt_do_get(&h->rt, RT_L2_LIMIT_GET, b)))
-		fprintf(out, ", learning limit %s", rterr(rc));
-	else if ((lim = rt_dec_l2_limit(b)) == max)
-		fprintf(out, ", learning limit none");
-	else {
-		fprintf(out, ", learning limit %u", lim);
-		rt_enc_l2_limit_get(b, RT_L2_LIMACT_GET, RT_PORT_LAN);
-		if (!rt_do_get(&h->rt, RT_L2_LIMACT_GET, b))
-			fprintf(out, " then %s",
-				rt_dec_l2_limact(b) < 3 ? en_limit_action[rt_dec_l2_limact(b)]
-							: "copy");
+	rt_enc_rg_salimit_get(b, RT_PORT_LAN);
+	if ((rc = rt_do_get(&h->rt, RT_RG_SALIMIT_GET, b))) {
+		fprintf(out, "RG learning limit on lan %s", rterr(rc));
+	} else {
+		rt_dec_rg_salimit(b, &lim, &act);
+		if (lim < 0)
+			fprintf(out, "RG learning limit on lan none");
+		else
+			fprintf(out, "RG learning limit on lan %d, then %s", (int)lim,
+				act == RT_RG_SA_DROP ? "drop" : "action ?");
 	}
-	rt_enc(b, RT_L2_FLUSH_GET);
-	if ((rc = rt_do_get(&h->rt, RT_L2_FLUSH_GET, b)))
-		fprintf(out, ", flush on link down %s", rterr(rc));
-	else
-		fprintf(out, ", flush on link down %s", rt_dec_l2_flush(b) ? "on" : "off");
-	fprintf(out, "%s\n", UNV(RT_L2_AGING_GET));
+	fprintf(out, "%s\n", UNV(RT_RG_SALIMIT_GET));
 }
 
 /* The host port MAC: forced or not, and the forced ability. */
@@ -807,6 +793,11 @@ int probe_run(const struct hw_ro *h, int verbose, FILE *out)
 	rt_enc(b, RT_L2_FLUSH_GET);
 	if (!pcall(h, RT_L2_FLUSH_GET, b, "", "diag l2-table get link-down-flush state", verbose, out))
 		fprintf(out, "    value enable=%u (@0x0)\n", rt_dec_l2_flush(b));
+	rt_enc_rg_salimit_get(b, RT_PORT_LAN);
+	if (!pcall(h, RT_RG_SALIMIT_GET, b, "port 0",
+		   "diag rg get softwareSourceAddrLearningLimit port_idx 0", verbose, out))
+		fprintf(out, "    value limit=%d (@0x0, -1 none) action=%u (@0x4, 2 drop)\n",
+			(int)(int32_t)rt_be32(b), rt_be32(b + 4));
 	if (meters > 0 && meters <= 1024) {
 		snprintf(args, sizeof(args), "meter %u", meters - 1);
 		snprintf(diag, sizeof(diag), "diag meter get entry %u", meters - 1);

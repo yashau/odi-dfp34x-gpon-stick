@@ -52,7 +52,6 @@ const char *odi_path(int which)
 		[P_OMCIOUT] = "omci-out",
 		[P_RESOLV] = "resolv.conf",
 		[P_RECOVERY] = "pon-recovery",
-		[P_L2CHIP] = "l2-chip",
 		[P_BOOTS] = "odi.boots",
 		[P_SAFE] = "safe-mode",
 		[P_RGLAN] = "rg-lan",

@@ -527,9 +527,11 @@ static int step_rg_acls(const struct hw *h, FILE *o, const unsigned char *macp)
 }
 
 /* Stock Init_RG_ELan's VLAN: it writes LAN_VLAN_ID1 = 4009 into the MIB
- * and into the interface on every boot (2IY3 367cc, 36aa0, 36ac0). It
- * is RG-internal: the host port is an untagged member. */
-#define RG_LAN_VLAN 4009
+ * and into the interface on every boot (2IY3 367cc, 36aa0, 36ac0). The
+ * host port is an untagged member. It is not private to RG: in bridge
+ * mode pf_rg's omci_MaintainVlanTable adds the PON port to every VLAN
+ * RG already has, 4009 too (it skips only 4002 and 4008). */
+#define RG_LAN_VLAN RT_RG_LAN_VLAN
 /* The LAN (host) port, plus 0x18 (CPU port 3 and port 4) as stock adds
  * them (36b20). Untagged: the LAN port and, as stock leaves it, the CPU
  * port. Startup calls Init_RG_ELan(0, 0) (402420), then on every normal
@@ -548,8 +550,9 @@ static int rg_lan_add(const struct hw *h, FILE *o, const char *pfx, const unsign
 	struct rt_rg_lan c;
 	uint8_t buf[RT_BUF_MAX];
 	unsigned long a;
+	int32_t got;
 	char e[48];
-	int p, rc;
+	int p, rc, i, dup = 0;
 
 	if (parse_cidr(cidr, &a, &p)) {
 		fprintf(o, "%sRG LAN interface for %s: not an address; failed\n", pfx, cidr);
@@ -573,9 +576,19 @@ static int rg_lan_add(const struct hw *h, FILE *o, const char *pfx, const unsign
 			rt_strerr(rc, e, sizeof(e)));
 		return 1;
 	}
-	idx[(*n)++] = rt_dec_rg_lan_idx(buf);
-	fprintf(o, "%sRG LAN interface %d: %s, vlan %u, %s\n", pfx, rt_dec_rg_lan_idx(buf), cidr,
-		c.vlan, vlan ? "tagged on the host port" : "untagged on the host port");
+	/* RG answers an add that matches a live interface in everything but
+	 * the address (IP version, MAC, ports, VLAN, priority, IVL) with
+	 * that interface's index, the address added to it as another
+	 * subnet; one interface_del of the index removes every subnet. So
+	 * an index is recorded once. */
+	got = rt_dec_rg_lan_idx(buf);
+	for (i = 0; i < *n; i++)
+		dup |= idx[i] == got;
+	if (!dup)
+		idx[(*n)++] = got;
+	fprintf(o, "%sRG LAN interface %d: %s, vlan %u, %s%s\n", pfx, (int)got, cidr, c.vlan,
+		vlan ? "tagged on the host port" : "untagged on the host port",
+		dup ? ", another subnet" : "");
 	return 0;
 }
 
@@ -616,8 +629,12 @@ static int rg_lan_save(const int32_t *idx, int n)
  * reach the CPU: management.address (tagged on management.vlan if that
  * is set, else untagged), then each of management.extra_addresses,
  * untagged. A second subnet on a VLAN goes in with replace_subnet 0,
- * which diag's help calls "add new subnet". An interface whose delete
- * fails stays recorded, so the next call tries it again. */
+ * which diag's help calls "add new subnet": RG adds it to the interface
+ * already on that VLAN and answers that interface's index, and deleting
+ * the index removes every subnet on it, so the list holds each index
+ * once (a second delete of an index answers RT_ERR_RG_INVALID_PARAM).
+ * An interface whose delete fails stays recorded, so the next call
+ * tries it again. */
 int rg_lan_set(const struct hw *h, const struct cfg *c, const unsigned char *macp, const char *pfx,
 	       FILE *o)
 {
@@ -921,8 +938,9 @@ static int init_steps(const struct hw *h, FILE *o)
 	/* Debug build: odi-debug/skip-rg boots without RG, to test it: no
 	 * /proc/rg writes, no RG calls (initParam_set, the control-packet
 	 * ACLs and their share meter here; the LAN interface, the gateway
-	 * service ports and the management trap below, and the daemon's
-	 * trap check), no pf_rg.ko. Storm control is the switch's. */
+	 * service ports, the management trap and the learning limit below,
+	 * and the daemon's trap check), no pf_rg.ko. Storm control is the
+	 * switch's. */
 	if (skip_rg) {
 		fprintf(
 		    o,
@@ -992,7 +1010,10 @@ rg_done:
 
 	STEP(o, "switch");
 	fails += apply_maxframe(c, &h->rt, o) != 0;
-	fails += apply_l2(NULL, c, &h->rt, o) != 0;
+#ifdef ODI_DEBUG
+	if (!skip_rg) /* the learning limit is RG's */
+#endif
+		fails += apply_l2(NULL, c, &h->rt, o) != 0;
 	/* stock never forces the host MAC: only touched when configured */
 	if (port_forced(c))
 		fails += apply_port(c, &h->rt, o) != 0;

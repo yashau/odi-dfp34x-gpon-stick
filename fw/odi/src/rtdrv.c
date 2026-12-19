@@ -32,10 +32,11 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_RG_ACL_FIND] = { "rtk_rg_aclFilterAndQos_find", 'g', 13251, 424, 0 },
 	/* the SFP host side's admin state: odi daemon's host link drop */
 	[RT_PORT_ADMIN_GET] = { "rtk_port_adminEnable_get", 'g', 11442, 260, 0 },
-	/* MAC table: switch.aging, learning_limit(_action), flush_on_link_down.
-	 * Verified: both sticks' librtk.so agree, and both sticks' diag issue
-	 * all eight (`l2-table get/set aging-time`, `limit-learning port ...
-	 * count`, `... action`, `link-down-flush state`). */
+	/* The switch's MAC table settings, for `odi probe` (RG owns them:
+	 * rtdrv.h, rt_enc_rg_salimit_set). Verified: both sticks' librtk.so
+	 * agree, and both sticks' diag issue all four (`l2-table get
+	 * aging-time`, `limit-learning port ... count`, `... action`,
+	 * `link-down-flush state`). */
 	[RT_L2_AGING_GET] = { "rtk_l2_aging_get", 'g', 10830, 516, 1 },
 	[RT_L2_LIMIT_GET] = { "rtk_l2_portLimitLearningCnt_get", 'g', 10828, 516, 1 },
 	[RT_L2_LIMACT_GET] = { "rtk_l2_portLimitLearningCntAction_get", 'g', 10829, 516, 1 },
@@ -92,6 +93,11 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	[RT_VLAN_IGRFLT_GET] = { "rtk_vlan_portIgrFilterEnable_get", 'g', 12430, 132, 0 },
 	[RT_ACL_ENTRY_GET] = { "rtk_acl_igrRuleEntry_get", 'g', 10221, 500, 0 },
 	[RT_ACL_STATE_GET] = { "rtk_acl_igrState_get", 'g', 10223, 500, 0 },
+	/* switch.learning_limit (rt_enc_rg_salimit_set): the 2IY3's librtk
+	 * wrappers c9f9c (set) and cf494 (get), which its diag imports for
+	 * `rg add/get softwareSourceAddrLearningLimit`. No stick has run
+	 * them. */
+	[RT_RG_SALIMIT_GET] = { "rtk_rg_softwareSourceAddrLearningLimit_get", 'g', 13275, 12, 0 },
 	[RT_CDR_RESET] = { "rtk_ponmac_serdesCdr_reset", 's', 11325, 100, 0 },
 	[RT_STAT_RESET] = { "rtk_stat_port_reset", 's', 11821, 376, 0 },
 	[RT_METER_SET] = { "rtk_rate_shareMeter_set", 's', 12729, 64, 0 },
@@ -105,10 +111,7 @@ const struct rtcall rt_calls[RT_NCALLS] = {
 	 * PLOAM password or serial change (deActivate, then activate O1) */
 	[RT_GPON_DEACT] = { "rtk_gpon_deActivate", 's', 12520, 4, 0 },
 	[RT_GPON_ACT] = { "rtk_gpon_activate", 's', 12519, 4, 0 },
-	[RT_L2_AGING_SET] = { "rtk_l2_aging_set", 's', 10829, 516, 1 },
-	[RT_L2_LIMIT_SET] = { "rtk_l2_portLimitLearningCnt_set", 's', 10827, 516, 1 },
-	[RT_L2_LIMACT_SET] = { "rtk_l2_portLimitLearningCntAction_set", 's', 10828, 516, 1 },
-	[RT_L2_FLUSH_SET] = { "rtk_l2_flushLinkDownPortAddrEnable_set", 's', 10820, 516, 1 },
+	[RT_RG_SALIMIT_SET] = { "rtk_rg_softwareSourceAddrLearningLimit_set", 's', 13239, 12, 0 },
 	[RT_MACFORCE_SET] = { "rtk_port_macForceAbility_set", 's', 11445, 260, 0 },
 	[RT_MACFORCE_ST_SET] = { "rtk_port_macForceAbilityState_set", 's', 11446, 260, 0 },
 	/* only the two laser pin writes stock startup makes (boot.c) */
@@ -600,18 +603,11 @@ uint32_t rt_dec_devinfo_learn_max(const uint8_t *buf)
 	return rt_be32(buf + 0x160);
 }
 
-/* L2 (all 516 bytes; gets: buffer sp+0x24, sets: sp+0x20).
- * aging_set: time 0x58(sp) (adc70) -> 0x38; aging_get reads 0x5c(sp)
- * (b02f4) -> 0x38. The unit is 0.1 s on both sticks: the 2C3's
- * pf_rtk.ko (pf_rtl96xx_SetMacAgeTime) passes OMCI's seconds times 10;
- * the 2IY3's pf_rg.ko (pf_rtl96xx_GetBridgeTblPerPort) reports an
- * entry's age as age * (aging / 70), seconds per step of the 3-bit age
- * (its fallback, 42, is 300 s / 7). */
-void rt_enc_l2_aging_set(uint8_t *buf, uint32_t tenths)
-{
-	rt_enc(buf, RT_L2_AGING_SET);
-	rt_put32(buf + 0x38, tenths);
-}
+/* L2 gets (516 bytes, buffer sp+0x24), read by `odi probe` only.
+ * aging_get reads 0x5c(sp) (b02f4) -> 0x38, in 0.1 s: the 2IY3's
+ * pf_rg.ko (pf_rtl96xx_GetBridgeTblPerPort) reports an entry's age as
+ * age * (aging / 70), seconds per step of the 3-bit age (its fallback,
+ * 42, is 300 s / 7). */
 uint32_t rt_dec_l2_aging(const uint8_t *buf)
 {
 	return rt_be32(buf + 0x38);
@@ -634,32 +630,34 @@ uint32_t rt_dec_l2_limact(const uint8_t *buf)
 	return rt_be32(buf + 0x30);
 }
 
-/* portLimitLearningCnt_set: port 0x54(sp) (addd0) -> 0x34, count
- * 0x4c(sp) (addd8) -> 0x2c. The action set: port 0x54(sp) (add1c),
- * action 0x50(sp) (add24) -> 0x30. */
-void rt_enc_l2_limit_set(uint8_t *buf, int port, uint32_t count)
-{
-	rt_enc(buf, RT_L2_LIMIT_SET);
-	rt_put32(buf + 0x34, (uint32_t)port);
-	rt_put32(buf + 0x2c, count);
-}
-void rt_enc_l2_limact_set(uint8_t *buf, int port, int action)
-{
-	rt_enc(buf, RT_L2_LIMACT_SET);
-	rt_put32(buf + 0x34, (uint32_t)port);
-	rt_put32(buf + 0x30, (uint32_t)action);
-}
-
-/* flushLinkDownPortAddrEnable: set 0x20(sp) (ae350) -> 0, get reads
- * 0x24(sp) (b0db0) -> 0. */
-void rt_enc_l2_flush_set(uint8_t *buf, int enable)
-{
-	rt_enc(buf, RT_L2_FLUSH_SET);
-	rt_put32(buf, (uint32_t)enable);
-}
+/* flushLinkDownPortAddrEnable_get reads 0x24(sp) (b0db0) -> 0. */
 uint32_t rt_dec_l2_flush(const uint8_t *buf)
 {
 	return rt_be32(buf);
+}
+
+/* rtk_rg_softwareSourceAddrLearningLimit_set(info, port) (2IY3 librtk
+ * c9f9c): the struct comes by value in a0/a1 and is stored at 0x20(sp)
+ * and 0x24(sp), the port from a2 at 0x28(sp), then setsockopt 13239
+ * with sp+0x20 and length 12. The _get (cf494) stores the struct's two
+ * words at 0x24(sp) and 0x28(sp) and the port at 0x2c(sp), getsockopt
+ * 13275 with sp+0x24 and length 12, and copies @0 and @4 back. */
+void rt_enc_rg_salimit_set(uint8_t *buf, int port, int32_t limit)
+{
+	rt_enc(buf, RT_RG_SALIMIT_SET);
+	rt_put32(buf, (uint32_t)limit);
+	rt_put32(buf + 4, RT_RG_SA_DROP);
+	rt_put32(buf + 8, (uint32_t)port);
+}
+void rt_enc_rg_salimit_get(uint8_t *buf, int port)
+{
+	rt_enc(buf, RT_RG_SALIMIT_GET);
+	rt_put32(buf + 8, (uint32_t)port);
+}
+void rt_dec_rg_salimit(const uint8_t *buf, int32_t *limit, uint32_t *action)
+{
+	*limit = (int32_t)rt_be32(buf);
+	*action = rt_be32(buf + 4);
 }
 
 /* port_macForceAbility_get: buffer sp+0x24, port at 0x24(sp) (b75f0);
@@ -991,6 +989,21 @@ void rt_dec_rg_init(const uint8_t *buf, struct rt_rg_init *p)
 	p->fwd_vlan_proto_block = rt_be32(buf + 0x0c);
 	p->fwd_vlan_bind_internet = rt_be32(buf + 0x10);
 	p->fwd_vlan_bind_other = rt_be32(buf + 0x14);
+}
+
+const char *rt_rg_vlan_use(long long vid)
+{
+	switch (vid) {
+	case RT_RG_VLAN_PROTO_BLOCK: return "RG's protocol-block VLAN";
+	case RT_RG_VLAN_CPU: return "RG's CPU VLAN";
+	case RT_RG_VLAN_CPU_SVLAN: return "RG's CPU SVLAN";
+	case RT_RG_VLAN_BIND_INTERNET: return "RG's bind-internet VLAN";
+	case RT_RG_LAN_VLAN: return "the untagged LAN interface's VLAN";
+	default: break;
+	}
+	if (vid >= RT_RG_VLAN_BIND_OTHER && vid <= RT_RG_VLAN_BIND_OTHER + RT_RG_BIND_LAN_OFFSET)
+		return "in RG's bind range";
+	return NULL;
 }
 
 /* lanInterface_add: libmib Init_RG_ELan (2IY3) memsets 72 bytes at

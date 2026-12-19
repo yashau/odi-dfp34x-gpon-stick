@@ -227,111 +227,26 @@ int apply_maxframe(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 	return 0;
 }
 
-static int l2_differs(const struct cfg *from, const struct cfg *to, const char *key)
-{
-	return !from || !cfg_key_equal(from, to, K(key));
-}
-
-/* The chip's own ageing (0.1 s) and flush enable, from P_L2CHIP. */
-static int l2_chip(uint32_t *aging, uint32_t *flush, FILE *out)
-{
-	FILE *f = fopen(odi_path(P_L2CHIP), "r");
-	char line[32], *p = NULL, *e = NULL;
-	int n = 0;
-
-	if (f) {
-		if (fgets(line, sizeof(line), f)) {
-			*aging = (uint32_t)strtoul(line, &p, 10);
-			*flush = (uint32_t)strtoul(p, &e, 10);
-			n = p != line && e != p && *e == '\n' ? 2 : 0;
-		}
-		fclose(f);
-	}
-	if (n != 2)
-		fprintf(out,
-			"  the chip's own MAC table values were not read at boot (%s); "
-			"a reboot returns to them\n",
-			odi_path(P_L2CHIP));
-	return n == 2 ? 0 : -1;
-}
-
+/* switch.learning_limit. RG learns the LAN port's MACs in software
+ * (rtdrv.h, rt_enc_rg_salimit_set), so the limit is RG's: beyond it RG
+ * drops frames from new MACs, the only action it takes. Setting it
+ * clears the MACs RG learnt on the port. 0 leaves RG's default, none,
+ * at boot, and puts it back when a limit is taken off. */
 int apply_l2(const struct cfg *from, const struct cfg *to, const struct rtio_rw *rt, FILE *out)
 {
-	long long age = cfg_int(to, K("switch.aging"));
 	long long lim = cfg_int(to, K("switch.learning_limit"));
-	int act = enum_index(en_limit_action, cfg_str(to, K("switch.learning_limit_action")));
-	int fl = enum_index(en_chip_onoff, cfg_str(to, K("switch.flush_on_link_down")));
 	uint8_t buf[RT_BUF_MAX];
-	uint32_t chip_age = 0, chip_flush = 0, max;
-	char rec[32];
-	int rc, n;
+	int rc;
 
-	if (!from) {
-		rt_enc(buf, RT_L2_AGING_GET);
-		if ((rc = rt_do_get(&rt->ro, RT_L2_AGING_GET, buf)))
-			return rtfail(out, "rtk_l2_aging_get", rc);
-		chip_age = rt_dec_l2_aging(buf);
-		rt_enc(buf, RT_L2_FLUSH_GET);
-		if ((rc = rt_do_get(&rt->ro, RT_L2_FLUSH_GET, buf)))
-			return rtfail(out, "rtk_l2_flushLinkDownPortAddrEnable_get", rc);
-		chip_flush = rt_dec_l2_flush(buf);
-		n = snprintf(rec, sizeof(rec), "%u %u\n", chip_age, chip_flush);
-		if (atomic_write(odi_path(P_L2CHIP), rec, (size_t)n) < 0) {
-			fprintf(out, "  %s: %s\n", odi_path(P_L2CHIP), strerror(errno));
-			return -1;
-		}
-	}
-	if (l2_differs(from, to, "switch.aging") && (from || age)) {
-		if (!age && l2_chip(&chip_age, &chip_flush, out))
-			return -1;
-		rt_enc_l2_aging_set(buf, age ? (uint32_t)age * 10 : chip_age);
-		if ((rc = rt_do_set(rt, RT_L2_AGING_SET, buf)))
-			return rtfail(out, "rtk_l2_aging_set", rc);
-		if (age)
-			fprintf(out, "  MAC ageing %lld s\n", age);
-		else
-			fprintf(out, "  MAC ageing back to the chip's own\n");
-	}
-	/* the action matters only under a limit */
-	if ((l2_differs(from, to, "switch.learning_limit") ||
-	     (lim && l2_differs(from, to, "switch.learning_limit_action"))) &&
-	    (from || lim)) {
-		max = (uint32_t)lim;
-		if (!lim) { /* unlimited, as OMCI sets it: the chip maximum, forward */
-			rt_enc(buf, RT_DEVINFO);
-			if ((rc = rt_do_get(&rt->ro, RT_DEVINFO, buf)))
-				return rtfail(out, "rtk_switch_deviceInfo_get", rc);
-			max = rt_dec_devinfo_learn_max(buf);
-			if (!max || max > 65535) {
-				fprintf(out,
-					"  the chip's learning maximum reads %u: "
-					"learning limit left as it is\n",
-					max);
-				return -1;
-			}
-			act = RT_LIMACT_FORWARD;
-		}
-		rt_enc_l2_limit_set(buf, RT_PORT_LAN, max);
-		if ((rc = rt_do_set(rt, RT_L2_LIMIT_SET, buf)))
-			return rtfail(out, "rtk_l2_portLimitLearningCnt_set", rc);
-		rt_enc_l2_limact_set(buf, RT_PORT_LAN, act);
-		if ((rc = rt_do_set(rt, RT_L2_LIMACT_SET, buf)))
-			return rtfail(out, "rtk_l2_portLimitLearningCntAction_set", rc);
-		if (lim)
-			fprintf(out, "  learning limit %lld on lan, then %s\n", lim,
-				en_limit_action[act]);
-		else
-			fprintf(out, "  learning limit off on lan (chip maximum %u)\n", max);
-	}
-	if (l2_differs(from, to, "switch.flush_on_link_down") && (from || fl)) {
-		if (!fl && l2_chip(&chip_age, &chip_flush, out))
-			return -1;
-		rt_enc_l2_flush_set(buf, fl ? fl == 1 : (int)chip_flush);
-		if ((rc = rt_do_set(rt, RT_L2_FLUSH_SET, buf)))
-			return rtfail(out, "rtk_l2_flushLinkDownPortAddrEnable_set", rc);
-		fprintf(out, "  flush on link down %s\n",
-			cfg_str(to, K("switch.flush_on_link_down")));
-	}
+	if ((from && cfg_key_equal(from, to, K("switch.learning_limit"))) || (!from && !lim))
+		return 0;
+	rt_enc_rg_salimit_set(buf, RT_PORT_LAN, lim ? (int32_t)lim : RT_RG_SA_UNLIMITED);
+	if ((rc = rt_do_set(rt, RT_RG_SALIMIT_SET, buf)))
+		return rtfail(out, "rtk_rg_softwareSourceAddrLearningLimit_set", rc);
+	if (lim)
+		fprintf(out, "  learning limit %lld on lan, then drop\n", lim);
+	else
+		fprintf(out, "  learning limit off on lan\n");
 	return 0;
 }
 
@@ -386,36 +301,18 @@ int apply_port(const struct cfg *c, const struct rtio_rw *rt, FILE *out)
 
 int l2_drift(const struct cfg *c, const struct rtio *ro)
 {
-	long long age = cfg_int(c, K("switch.aging"));
 	long long lim = cfg_int(c, K("switch.learning_limit"));
-	int act = enum_index(en_limit_action, cfg_str(c, K("switch.learning_limit_action")));
-	int fl = enum_index(en_chip_onoff, cfg_str(c, K("switch.flush_on_link_down")));
 	uint8_t buf[RT_BUF_MAX];
-	int n = 0;
+	uint32_t act;
+	int32_t got;
 
-	if (age) {
-		rt_enc(buf, RT_L2_AGING_GET);
-		if (rt_do_get(ro, RT_L2_AGING_GET, buf))
-			return -1;
-		n += rt_dec_l2_aging(buf) != (uint32_t)age * 10;
-	}
-	if (lim) {
-		rt_enc_l2_limit_get(buf, RT_L2_LIMIT_GET, RT_PORT_LAN);
-		if (rt_do_get(ro, RT_L2_LIMIT_GET, buf))
-			return -1;
-		n += rt_dec_l2_limit(buf) != (uint32_t)lim;
-		rt_enc_l2_limit_get(buf, RT_L2_LIMACT_GET, RT_PORT_LAN);
-		if (rt_do_get(ro, RT_L2_LIMACT_GET, buf))
-			return -1;
-		n += rt_dec_l2_limact(buf) != (uint32_t)act;
-	}
-	if (fl) {
-		rt_enc(buf, RT_L2_FLUSH_GET);
-		if (rt_do_get(ro, RT_L2_FLUSH_GET, buf))
-			return -1;
-		n += rt_dec_l2_flush(buf) != (uint32_t)(fl == 1);
-	}
-	return n;
+	if (!lim)
+		return 0;
+	rt_enc_rg_salimit_get(buf, RT_PORT_LAN);
+	if (rt_do_get(ro, RT_RG_SALIMIT_GET, buf))
+		return -1;
+	rt_dec_rg_salimit(buf, &got, &act);
+	return got != (int32_t)lim || act != RT_RG_SA_DROP;
 }
 
 /* management.extra_addresses: untagged aliases br0:0..3, like stock's
@@ -615,8 +512,15 @@ int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to
 		bad += apply_storm(to, &hw->rt, out) != 0;
 	if (HAS(BK_MAXFRAME))
 		bad += apply_maxframe(to, &hw->rt, out) != 0;
-	if (HAS(BK_L2))
-		bad += apply_l2(from, to, &hw->rt, out) != 0;
+	if (HAS(BK_L2)) {
+#ifdef ODI_DEBUG
+		/* skip-rg: no RG, so no RG learning limit (boot.c) */
+		if (dbg_skip_rg())
+			fprintf(out, "  debug: skip-rg: the learning limit left alone\n");
+		else
+#endif
+			bad += apply_l2(from, to, &hw->rt, out) != 0;
+	}
 	if (HAS(BK_PORT))
 		bad += apply_port(to, &hw->rt, out) != 0;
 	if (HAS(BK_SSHKEYS))

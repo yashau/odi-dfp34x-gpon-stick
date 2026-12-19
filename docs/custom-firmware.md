@@ -159,10 +159,11 @@ wrappers were extracted (601 get, 581 set); the ones the design needs:
 | `rtk_vlan_portPvid_get(port, &pvid)` | get | 12434 | 132 | port @0x34, pvid @0x44 |
 | `rtk_vlan_portPvid_set(port, pvid)` | set | 12438 | 132 | port @0x34, pvid @0x44 |
 | `rtk_l2_portLookupMissAction_set(port, type, action)` | set | 10832 | 516 | port @0x34, type @0x3c, action @0x40 |
-| `rtk_l2_aging_get/set(time)` | get 10830, set 10829 | — | 516 | time @0x38, in 0.1 s on both sticks (the 2C3's `pf_rtk.ko` passes OMCI's seconds times 10; the 2IY3's `pf_rg.ko` turns it into seconds per age step as `aging / 70`) |
-| `rtk_l2_portLimitLearningCnt_get/set(port, count)` | get 10828, set 10827 | — | 516 | port @0x34, count @0x2c; the chip maximum means no limit |
-| `rtk_l2_portLimitLearningCntAction_get/set(port, action)` | get 10829, set 10828 | — | 516 | port @0x34, action @0x30 (0 forward, 1 drop, 2 trap, 3 copy) |
-| `rtk_l2_flushLinkDownPortAddrEnable_get/set(en)` | get 10819, set 10820 | — | 516 | enable @0 |
+| `rtk_l2_aging_get(&time)` | get | 10830 | 516 | time @0x38, in 0.1 s on both sticks (the 2C3's `pf_rtk.ko` passes OMCI's seconds times 10); `odi probe` only, see below |
+| `rtk_l2_portLimitLearningCnt_get(port, &count)` | get | 10828 | 516 | port @0x34, count @0x2c; the chip maximum means no limit; `odi probe` only |
+| `rtk_l2_portLimitLearningCntAction_get(port, &action)` | get | 10829 | 516 | port @0x34, action @0x30 (0 forward, 1 drop, 2 trap, 3 copy); `odi probe` only |
+| `rtk_l2_flushLinkDownPortAddrEnable_get(&en)` | get | 10819 | 516 | enable @0; `odi probe` only |
+| `rtk_rg_softwareSourceAddrLearningLimit_get/set(info, port)` | get 13275, set 13239 | — | 12 | limit (int, -1 none) @0, action @4 (2 drop, the only one RG takes), port @8 (2IY3 `librtk` cf494, c9f9c; the stock `diag` imports both); unverified on a stick |
 | `rtk_l2_addr_add(&ucast)` | set | 10837 | 516 | the 52-byte `rtk_l2_ucastAddr_t` @0x140: vid @0, MAC @4, fid @0xc, efid @0x10, port @0x14, flags @0x1c (0x4 static, 0x40 by VLAN), index @0x2c; the [management pins](#management-pins); unverified |
 | `rtk_acl_igrRuleEntry_get(&entry)` | get | 10221 | 500 | the entry @0x30: index (u16) @0, template (u16) @0x48, port mask @0x84, forward enable @0x98, action @0xd0 (0 copy, 3 trap), its port mask @0xd4, valid @0xfc; unverified |
 | `rtk_acl_igrRuleEntry_add(&entry)` | set 10222 per field, then 10223 | — | 500 | the entry as the get; the field @0x130: type @0 (1 DMAC: the MAC @4, mask @10; 9 ethertype: value @4, mask @8). `odi` makes no raw ACL adds: on the 2IY3 the add answers RT_ERR_FAILED, which shows as EPERM, while RG runs (a stick, 2026-12-18). No stock 2IY3 program but `diag` adds one; `pf_rg.ko`, `libmib` and `omci_app` use RG ACLs, and the one module that adds raw rules (`bdp_00000010.ko`) first puts its field in template 1 (`rtk_acl_template_set`). The kernel, which holds the check, is not in the dumps |
@@ -644,12 +645,29 @@ are in it):
 | @0x3c | MTU | 1500 | 1500 |
 | @0x40, @0x44 | IVL, replace subnet | 0, 0 | 0, 0 |
 
+VLAN 4009 is not private to RG: in bridge mode `pf_rg`'s
+`omci_MaintainVlanTable` walks VIDs 0..4094 and adds the PON port to every
+VLAN RG has, 4009 included; it skips only 4002 and 4008.
+
 Stock adds one interface, for `LAN_IP_ADDR`. `odi` adds one for
 `management.address` (tagged with `management.vlan` on the host port if
 that is set, else untagged on 4009), then one for each of
 `management.extra_addresses`, untagged on 4009. It runs where stock's
 `startup` runs it: after `br0` gets `eth0.2`, its MAC and
 `dev_port_mapping`, before the address goes on `br0`.
+
+RG answers an add whose IP version, MAC, port masks, VLAN, priority and
+IVL match an existing LAN interface with that interface's index, and adds
+the address as another subnet of it (replace subnet is 0). So the extra
+addresses, all untagged on 4009 with `br0`'s MAC, share one index with an
+untagged `management.address`; `odi` records each index once.
+
+`management.vlan` must not be one RG keeps: with the MAC-based tag
+decision `odi init` turns on, `rtk_rg_lanInterface_add` refuses
+4000 (protocol block), 4001 (CPU), 4002 (CPU SVLAN), 4005 (bind internet)
+and 4012-4017 (bind other, 4012 plus the 5 LAN bindings of a build
+without WLAN0; `pf_rg.ko`'s 28-byte VLAN entry shows ours is one).
+`odi config` refuses those and 4009, the untagged interface's.
 
 **`rtk_rg_interface_del`** (set 13219, 4 bytes: the index; the get side's
 13219 is `initParam_set`). `Init_RG_ELan` starts with libmib's
@@ -665,7 +683,7 @@ cuts off management is rolled back when the confirm runs out, and
 fails does not stop the others; the apply then fails and rolls back at
 once, which deletes what was added and adds the old set again. An
 interface whose delete fails stays in the list, so the next change
-deletes it. `management.gateway` alone leaves RG alone. `br0`'s MAC
+deletes it. A delete takes the interface with all of its subnets. `management.gateway` alone leaves RG alone. `br0`'s MAC
 (`identity.mac`) changes only at a boot, so the management trap stays as
 `odi init` added it.
 
@@ -704,8 +722,10 @@ again. After three checks in a row that don't find it, it stops checking
 and says so, so a table that can't hold the rule doesn't get a new copy
 every 10 s.
 
-Which action reaches Linux, 4 or the plain trap 2, only a stick can show.
-The debug build reads it from `/var/config/odi-debug/trap-action`, which
+Action 4 (`TRAP_TO_PS`) is the one RG's forwarding engine hands to the
+protocol stack (it returns `RG_FWDENGINE_RET_TO_PS`); the plain trap 2 only
+sends the frame to the CPU, where RG's forwarding engine handles it, so it
+is not a guaranteed hand-off to Linux. The debug build reads the action from `/var/config/odi-debug/trap-action`, which
 holds `2`, `4` or `off` (no rule, no check). Without that file, and in
 every normal build, the action is 4.
 
@@ -990,7 +1010,7 @@ One process, one thread, a `poll()` loop with a 1-second pass:
 | O5 +15, +45, +120 s, then 600 s | the OLT's upstream VLAN rules for the LAN port read and kept for `show status` and `probe`; a change is logged ([The LAN port's VLAN](#the-lan-ports-vlan)) |
 | 10 s | a [management pin](#management-pins) gone (an L2 entry, the ARP copy RG ACL) → added again |
 | 10 s | storm control differs from the config → re-asserted (`switch.enforce_storm_control`). It compares each port/type enable, the meter index of each enabled one, the per-type global enables, and each meter's rate and mode. Calix's `Dot1RateLimiter` can change any of these: an RG share meter at 0 kbps on the LAN port |
-| 10 s | MAC table keys off their defaults differ from the chip → re-asserted (`switch.enforce_mac_table`; the 2C3's OMCI rewrites ageing and the limit) |
+| 10 s | RG's learning limit on the LAN port differs from `switch.learning_limit` → re-asserted (`switch.enforce_mac_table`; `pf_rg.ko` sends the OLT's MAC learning depth to RG) |
 | 60 s | the fake-hwclock: the clock saved if a day has passed ([No RTC](#no-rtc-what-the-clock-says)) |
 | 1 s | the status snapshot (ONU state, alarms, PON link; optics every 5 s), [events](#snmp-and-events) to the log and SNMP traps, the [host link drop](#host-link-drop); outside the lock, so events keep coming while a command runs |
 | always | the SNMP agent and [`/metrics`](#prometheus-metrics): their sockets are in the same `poll`, requests are answered from the snapshot |
@@ -1292,10 +1312,9 @@ calls above. v1 = exposed in the first release.
 | `switch.enforce_storm_control` | (`rc.local` loop today) | `odi daemon` | live | yes |
 | `switch.max_frame` | `MTU` | `rtk_switch_maxPktLenByPort_set` | live | yes |
 | — (fixed) | (`startup`: ip-mcast lookup-miss flood-in-vlan) | `odi init`, `rtk_l2_portLookupMissAction_set` on ports 2 and 0 | boot | fixed |
-| `switch.aging` | (`BR_AGEING_TIME` is `br0`'s, not the switch's) | `rtk_l2_aging_set` | live | yes |
-| `switch.learning_limit`, `learning_limit_action` | — | `rtk_l2_portLimitLearningCnt(Action)_set` on port 0 | live + confirm | yes |
-| `switch.flush_on_link_down` | — | `rtk_l2_flushLinkDownPortAddrEnable_set` | live | yes |
-| `switch.enforce_mac_table` | — (the 2C3's `pf_rtk.ko` writes the OLT's ageing and limit) | `odi daemon` | live | yes |
+| `switch.learning_limit` | — (`pf_rg.ko`'s `SetMacLimit` from OMCI) | `rtk_rg_softwareSourceAddrLearningLimit_set` on port 0, drop beyond it | live + confirm | yes |
+| `switch.enforce_mac_table` | — (`pf_rg.ko` sends the OLT's learning depth to RG) | `odi daemon` | live | yes |
+| — (RG's) | (`BR_AGEING_TIME` is `br0`'s) | MAC ageing and the flush on link down: RG does both in software, with the chip's own off; no key | — | no |
 | — (dropped) | — | port rate limits not offered: shaping belongs at the ISP or the router | — | no |
 | `rg.*` rate limits | — | `/proc/rg/*` | live | no |
 | — (dropped) | `/proc/rg/igmpSnooping`, `mcast_protocol`, 2C3 `igmpd` | not offered: IPTV is not supported, and the stick has one host port | — | no |
@@ -1917,7 +1936,8 @@ what `odi` decodes.
 | `portPvid_get` | `diag vlan get pvid port 0` (and `2`) | same PVID |
 | `maxPktLenByPort_get` | `diag switch get max-pkt-len port 0` (and `2`) | same length |
 | `deviceInfo_get` | — | `shared meters` is a small nonzero count (tens); 0 or a huge number means the offset is wrong. `learning max` is the L2 table's learning maximum (hundreds to a few thousand) |
-| `l2_aging_get` | `diag l2-table get aging-time` | same number (`odi` shows it in 0.1 s; `odi show status` divides by 10) |
+| `l2_aging_get` | `diag l2-table get aging-time` | same number (`odi` shows it in 0.1 s) |
+| `rg_softwareSourceAddrLearningLimit_get` (port 0) | `diag rg get softwareSourceAddrLearningLimit port_idx 0` | same limit (-1 none) and action (2 drop) |
 | `l2_portLimitLearningCnt_get`, `Action_get` | `diag l2-table get limit-learning port 0 count` (and `action`) | same count and action; with no limit the count equals `learning max` |
 | `l2_flushLinkDownPortAddrEnable_get` | `diag l2-table get link-down-flush state` | same state |
 | `macForceAbilityState_get`, `macForceAbility_get` (port 0) | 2C3: `diag port get mac-force port 0`; the 2IY3's `diag` has no such command | `state` and the words match `diag`'s Force, Speed (0 = 10, 1 = 100, 2 = 1000), Duplex, Link, TX_FC, RX_FC, NWAY columns; on a stock stick `state=0` |
@@ -1952,21 +1972,19 @@ Delete `/var/tmp/odi` when done (or reboot: `/var/tmp` is RAM).
 
 ### MAC table
 
-The eight `rtk_l2_*` calls are settled from the stock binaries: both sticks'
-`librtk.so` agree on options and layouts, both sticks' `diag` issue them, and
-both OMCI modules confirm the 0.1 s unit and the learning maximum at
-deviceInfo 0x160. What only a stick shows:
+RG learns, ages and flushes the LAN port's MACs in software, so `odi`
+only sets RG's limit. What only a stick shows:
 
-1. **Real timing**: `odi set switch.aging 30; odi config apply`, stop traffic
-   from one host, and time how long until `diag l2-table get entry address
-   valid` no longer lists its MAC (the chip ages in steps, so expect 26–34 s).
+1. **The RG calls**: `odi probe`'s `rg_softwareSourceAddrLearningLimit_get`
+   against `diag rg get softwareSourceAddrLearningLimit port_idx 0`, before
+   and after `odi set switch.learning_limit 4; odi config apply --confirm 5m`.
+   Then from a fifth host MAC no frames pass.
 2. **What the live OLT sends**: after the OLT provisions the MAC bridge, read
-   the `mac table` line of `odi show status`. On a 2C3, `pf_rtk.ko` writes
-   the OLT's ageing and limit to the chip; report them, then set
-   `switch.enforce_mac_table = true` with a non-default `switch.aging` and
-   check that `odi daemon` logs the re-assert within 10 s of a
-   re-provisioning. On a 2IY3 the line should not change (`pf_rg.ko` sends
-   them to the RG software).
+   the `mac table` line of `odi show status`; with
+   `switch.enforce_mac_table = true` and a limit set, check that `odi daemon`
+   logs the re-assert within 10 s when the OLT's depth replaces it.
+3. **Ageing**: whether `/proc/rg/l2_timeout` exists and sets RG's MAC idle
+   time (no stock userland call does).
 
 ### OMCI options
 
