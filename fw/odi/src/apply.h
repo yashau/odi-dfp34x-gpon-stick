@@ -20,8 +20,8 @@ struct plan {
 
 void plan_build(const struct cfg *from, const struct cfg *to, struct plan *p);
 
-/* Run the backends for the plan: live calls now, omci_app's files for
- * the next boot (never a restart).
+/* Run the backends for the plan: live calls now; for omci_app only a
+ * check that its arguments and files would build (never a restart).
  * Reboot-class keys only take effect from the startup config, which the
  * caller writes. Returns 0, or the number of backends that failed. */
 int apply_run(const struct plan *p, const struct cfg *from, const struct cfg *to,
@@ -42,8 +42,9 @@ int port_forced(const struct cfg *c);
 int apply_mgmt(const struct cfg *from, const struct cfg *to, const struct hw *hw, FILE *out);
 int apply_sshkeys(const struct cfg *c, FILE *out);
 int apply_omci(const struct cfg *c, const struct hw *hw, FILE *out);
-/* The files only, and a check that the arguments build: the next boot
- * starts omci_app with them. */
+/* A check that omci_app's files and arguments build from c; nothing is
+ * written: odi init writes them from the startup config at the next
+ * boot, and a restart in between uses the running config. */
 int apply_omci_next_boot(const struct cfg *c, const struct hw *hw, FILE *out);
 /* omci_custom_opt.conf and omci_mib.cfg in /var/config (omci.h); a copy
  * marked DEBUG_MODE non-zero is kept. apply_omci does it first. */

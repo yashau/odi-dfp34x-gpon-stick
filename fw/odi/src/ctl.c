@@ -117,6 +117,54 @@ int load_applied(struct cfg *c)
 	return r < 0 ? -1 : 0;
 }
 
+int load_running(struct cfg *c)
+{
+	static struct cfg booted;
+	char e[256];
+	int k, r;
+
+	if (load_applied(c))
+		return -1;
+	if ((r = load(&booted, P_BOOTED)) != 0)
+		return r < 0 ? -1 : 0;
+	for (k = 0; k < reg_nkeys; k++)
+		if (reg_keys[k].aclass == AC_REBOOT && cfg_copy_key(c, &booted, k, e, sizeof(e))) {
+			err1("%s: %s", odi_path(P_BOOTED), e);
+			return -1;
+		}
+	return 0;
+}
+
+int write_booted(const struct cfg *c)
+{
+	static struct cfg b;
+	char e[256];
+	int k;
+
+	cfg_init(&b);
+	for (k = 0; k < reg_nkeys; k++)
+		if (reg_keys[k].aclass == AC_REBOOT && cfg_copy_key(&b, c, k, e, sizeof(e)))
+			return err1("%s: %s", odi_path(P_BOOTED), e);
+	return write_cfg(P_BOOTED, &b);
+}
+
+int reboot_pending(int *keys)
+{
+	static struct cfg run, start;
+	int k, n = 0;
+
+	/* safe mode runs on the defaults whatever odi.toml says, and a
+	 * reboot alone does not leave it */
+	if (safe_active(NULL, 0))
+		return 0;
+	if (load_running(&run) || load(&start, P_STARTUP) < 0)
+		return -1;
+	for (k = 0; k < reg_nkeys; k++)
+		if (reg_keys[k].aclass == AC_REBOOT && !cfg_key_equal(&run, &start, k))
+			keys[n++] = k;
+	return n;
+}
+
 int load_pending(struct cfg *c, int *have)
 {
 	int r = load(c, P_PENDING);
@@ -198,7 +246,7 @@ int state_save(const struct cstate *s)
 /* Carry out confirm-machine actions (s already stepped). */
 int run_actions(const struct cstate *s, unsigned act, FILE *o)
 {
-	int bad = 0;
+	int bad = 0, rc;
 
 	if (act & CA_RESTORE_APPLIED) {
 		struct plan p;
@@ -214,20 +262,18 @@ int run_actions(const struct cstate *s, unsigned act, FILE *o)
 		}
 	}
 	if (act & CA_RESTORE_STARTUP) {
-		if (rename(odi_path(P_STARTUP_PREV), odi_path(P_STARTUP)) < 0) {
+		/* no odi.toml.prev: there was no odi.toml before the apply */
+		if (rename(odi_path(P_STARTUP_PREV), odi_path(P_STARTUP)) < 0 &&
+		    (errno != ENOENT || (unlink(odi_path(P_STARTUP)) < 0 && errno != ENOENT))) {
 			fprintf(o, "odi: restoring %s: %s\n", odi_path(P_STARTUP), strerror(errno));
 			bad++;
 		} else {
 			fprintf(o, "startup config restored\n");
 		}
-		/* what waited for a reboot before the apply waits again */
-		if (rename(odi_path(P_REBOOTREQ_PREV), odi_path(P_REBOOTREQ)) < 0)
-			unlink(odi_path(P_REBOOTREQ));
 	}
 	if (act & CA_DROP_POINT) {
 		unlink(odi_path(P_ROLLBACK));
 		unlink(odi_path(P_STARTUP_PREV));
-		unlink(odi_path(P_REBOOTREQ_PREV));
 	}
 	bad += state_save(s) != 0;
 	if (act & CA_REBOOT) {
@@ -238,7 +284,10 @@ int run_actions(const struct cstate *s, unsigned act, FILE *o)
 			       ? "config apply --confirm: rolling back"
 			       : "config apply: a reboot-class change");
 #endif
-		sys_reboot(odi_hw());
+		if ((rc = sys_reboot(odi_hw()))) {
+			fprintf(o, "odi: reboot: %s\n", strerror(-rc));
+			bad++;
+		}
 	}
 	return bad ? 1 : 0;
 }
@@ -334,12 +383,11 @@ int do_boot(FILE *o)
 	if (lock_run())
 		return 1;
 	state_load(&s);
+	/* never CA_REBOOT: the boot itself goes on with what it restored */
 	act = confirm_step(&s, CE_BOOT, mono_now(), 0, 0);
 	if (!act)
 		return 0;
 	rc = run_actions(&s, act, o);
-	if (act & CA_REBOOT)
-		return 2;
 	if (act & CA_START_TIMER) {
 		fprintf(o, "trial boot: run `odi config confirm` within %u s, or the previous config comes back\n",
 			s.timeout);

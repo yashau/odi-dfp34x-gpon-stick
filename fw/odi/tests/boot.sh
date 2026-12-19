@@ -23,8 +23,9 @@ run() {
 	rc=$?
 	if [ "$rc" = "$want" ]; then ok; else bad "odi $* -> rc $rc, want $want"; cat "$T/out" >&2; fi
 }
-has() { if grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
-lacks() { if grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
+# has/lacks on a file that is not there fail: a missing file proves nothing
+has() { if [ ! -e "$2" ]; then bad "no file $2 (has $1)"; elif grep -q -- "$1" "$2"; then ok; else bad "$2 lacks: $1"; cat "$2" >&2; fi; }
+lacks() { if [ ! -e "$2" ]; then bad "no file $2 (lacks $1)"; elif grep -q -- "$1" "$2"; then bad "$2 has: $1"; cat "$2" >&2; else ok; fi; }
 exists() { if [ -e "$1" ]; then ok; else bad "missing $1"; fi; }
 absent() { if [ -e "$1" ]; then bad "should not exist: $1"; else ok; fi; }
 same() { if cmp -s "$1" "$2"; then ok; else bad "$1 differs from $2"; fi; }
@@ -225,19 +226,18 @@ run 0 init
 same "$R/etc/omci_mib.cfg" "$T/cfg/omci_mib.cfg"
 has 'DEBUG_MODE=1' "$T/cfg/omci_custom_opt.conf"
 has 'DEBUG_MODE set: kept' "$T/out"
-# omci.feature_options and omci.mib_cfg: written at boot and on apply
+# omci.feature_options and omci.mib_cfg: written at boot, not on apply
+# (what omci_app reads before the reboot stays what this boot runs)
 rm "$T/cfg/omci_custom_opt.conf"
 run 0 set omci.feature_options 'rdp:00000020=2'
 run 0 set omci.mib_cfg '! 277 65280 0x01' '277 65281 0x02'
 run 0 config apply
 has 'omci_app: takes effect at the next boot' "$T/out"
-has '^1 00000020 2$' "$T/cfg/omci_custom_opt.conf"
-lacks '00000080' "$T/cfg/omci_custom_opt.conf"
+absent "$T/cfg/omci_custom_opt.conf"
 has '^mib v2$' "$T/cfg/omci_mib.cfg"
-has '^! 277 65280 0x01$' "$T/cfg/omci_mib.cfg"
-has '^277 65281 0x02$' "$T/cfg/omci_mib.cfg"
+lacks '277 6528' "$T/cfg/omci_mib.cfg"
 run 0 config save
-rm "$T/cfg/omci_mib.cfg" "$T/cfg/omci_custom_opt.conf"
+rm "$T/cfg/omci_mib.cfg"
 reboot
 run 0 init
 has '^277 65281 0x02$' "$T/cfg/omci_mib.cfg"
@@ -381,12 +381,25 @@ run 0 flash get HW_HWVER
 has '^HW_HWVER=RTL960x$' "$T/out"
 # generic mode: versions from the U-Boot env; the unset one is stock
 # 2IY3's version, not the image's /etc/version (V2.0.0-odi here)
+# (reboot-class: the shim answers what this boot runs until the reboot)
 run 0 set omci.olt_mode generic
 run 0 config apply
+fl get OMCI_SW_VER1
+has '^OMCI_SW_VER1=V1R007C00S001$' "$T/out"
+reboot
+run 0 init
 fl get OMCI_SW_VER1
 has '^OMCI_SW_VER1=V1$' "$T/out"
 fl get OMCI_SW_VER2
 has '^OMCI_SW_VER2=V1.1.4-250620$' "$T/out"
+# bad usage is exit 2, as for odi
+fl
+has '^2$' "$T/rc"
+has '^usage: flash ' "$T/out"
+fl set OMCI_FAKE_OK
+has '^2$' "$T/rc"
+fl set bad-key 1
+has '^2$' "$T/rc"
 
 # -- odi import: into the pending config, for review
 run 0 set identity.gpon_sn ABCD12345678
@@ -562,7 +575,8 @@ has '^startup config written; reboot to use it$' "$T/out"
 has 'mode = "pvid"' "$T/cfg/odi.toml"
 run 0 show status
 has '^reboot      needed for: vlan.mode vlan.vid $' "$T/out"
-has '^ext-vlan    attach: on (stock); vlan.mode pvid wants it off from omci_app.s next start$' "$T/out"
+has '^vlan        auto: ' "$T/out"
+has '^ext-vlan    attach: on (stock)$' "$T/out"
 run 0 config diff
 has '^reboot      needed for: vlan.mode vlan.vid $' "$T/out"
 # the boot mounts it before omci_app starts, with the new arguments
@@ -809,6 +823,39 @@ if [ "$(grep -c omci_restart "$T/log")" = 1 ]; then ok; else bad "want one resta
 : >"$T/log"
 FAKE_OMCI=0 run 0 daemon --passes 40
 if [ "$(grep -c omci_restart "$T/log")" = 1 ]; then ok; else bad "restarted more than once a minute"; fi
+# a reboot-class apply waits for the reboot: a restart (supervision, PON
+# stall recovery) runs omci_app as this boot started it (booted.toml),
+# not from applied.toml; the flash shim and show answer the same
+run 0 set identity.gpon_sn WXYZ00000009
+run 0 set vlan.mode pvid
+run 0 set vlan.vid 66
+run 0 config apply
+has 'gpon_sn = "WXYZ00000009"' "$T/run/applied.toml"
+: >"$T/log"
+FAKE_OMCI=0 run 0 daemon --passes 10
+has 'omci_restart /bin/omci_app -s ABCD12345678 .*-iot_vt 0 ' "$T/log"
+lacks 'WXYZ00000009' "$T/log"
+lacks '^bind ' "$T/log"
+fl get GPON_SN
+has '^GPON_SN=ABCD12345678$' "$T/out"
+run 0 show omci
+has ' -s ABCD12345678 ' "$T/out"
+run 0 show status
+has '^reboot      needed for: identity.gpon_sn vlan.mode vlan.vid $' "$T/out"
+# from the next boot on, the new values
+reboot
+run 0 init
+has 'omci_restart /bin/omci_app -s WXYZ00000009 .*-iot_vid 66 ' "$T/log"
+fl get GPON_SN
+has '^GPON_SN=WXYZ00000009$' "$T/out"
+run 0 show status
+lacks '^reboot ' "$T/out"
+run 0 set identity.gpon_sn ABCD12345678
+run 0 set vlan.mode auto
+run 0 unset vlan.vid
+run 0 config apply
+reboot
+run 0 init
 # storm control re-asserted when OMCI turned it off
 : >"$T/log"
 FAKE_STORM_OFF=1 run 0 daemon --passes 10

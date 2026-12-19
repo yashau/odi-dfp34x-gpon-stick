@@ -348,12 +348,11 @@ static void test_cfg(void)
 	CHECK(!cfg_is_set(&c1, K("omci.custom.me")));
 	CHECK(c1.nunk == 2);
 	CHECK(cfg_write(&c1, text, sizeof(text)) != (size_t)-1);
-	CHECK_STR(text,
-		  "# odi configuration: change it with `odi set`, see docs/custom-firmware.md\n"
-		  "\n[identity]\ngpon_sn = \"ABCD12345678\"\n"
-		  "\n[omci.custom]\nbdp = 200\n"
-		  "\n[omci]\nfuture_knob = 8\n"
-		  "\n[future]\nlist = [\"a\", \"b\"]\n");
+	CHECK_STR(text, "# odi configuration: change it with `odi set`, see docs/odi-toml.md\n"
+			"\n[identity]\ngpon_sn = \"ABCD12345678\"\n"
+			"\n[omci.custom]\nbdp = 200\n"
+			"\n[omci]\nfuture_knob = 8\n"
+			"\n[future]\nlist = [\"a\", \"b\"]\n");
 	CHECK(cfg_load_text(&c2, text, strlen(text), "again", NULL, err, sizeof(err)) == 0);
 	CHECK(cfg_unknown_equal(&c1, &c2));
 

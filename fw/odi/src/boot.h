@@ -27,8 +27,7 @@ struct gstate;
 #endif
 
 /* Every boot step in order; returns the number of steps that failed
- * (each failure is printed and the rest still run), or -1 if the boot
- * was handed to a reboot (an unconfirmed trial was rolled back). */
+ * (each failure is printed and the rest still run). */
 int odi_init(const struct hw *h, FILE *out);
 
 /* The resident loop. passes > 0 runs that many 1-second passes without

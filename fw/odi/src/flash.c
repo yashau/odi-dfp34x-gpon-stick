@@ -188,7 +188,8 @@ static void prepare(struct answers *a)
 	if (a->loaded)
 		return;
 	a->loaded = 1;
-	if (load_applied(&ca) < 0)
+	/* what this boot runs, not an apply waiting for the next one */
+	if (load_running(&ca) < 0)
 		cfg_init(&ca); /* a broken file: answer the defaults */
 	if (env_load(&ro, &ep) == 0 && ep.pick >= 0) {
 		env[0] = env_get(&ep.e[ep.pick], "sw_version0");
@@ -224,7 +225,7 @@ static int flash_set(int argc, char **argv)
 
 	if (argc < 4 || !valid_key(argv[2])) {
 		fprintf(stderr, "usage: flash set MIB-NAME MIB-VALUE\n");
-		return 1;
+		return 2;
 	}
 	/* Several values: the vendor script joins them with commas. */
 	for (i = 3; i < argc; i++) {
@@ -275,5 +276,5 @@ int flash_main(int argc, char **argv)
 		return 0;
 	}
 	fprintf(stderr, "usage: flash get|set|all (odi's flash shim)\n");
-	return 1;
+	return 2;
 }
